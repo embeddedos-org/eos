@@ -32,18 +32,19 @@
  * @brief Check whether a tick deadline has expired (overflow-safe).
  *
  * Uses unsigned subtraction so that the comparison works correctly
- * even when the 32-bit tick counter wraps past UINT32_MAX.  This is
- * the standard technique used by FreeRTOS, Zephyr, and the Linux
- * kernel (time_after macro).  Valid for deadline distances up to
- * INT32_MAX ticks (~24.8 days at 1 kHz).
+ * even when the 64-bit tick counter passes 2^32 — the boundary where
+ * the old 32-bit counter wrapped. This is the standard technique used
+ * by FreeRTOS, Zephyr, and the Linux kernel (time_after macro).
+ * Valid for deadline distances up to INT64_MAX ticks — effectively
+ * unbounded at 1 kHz.
  *
  * @param current  The current tick value.
  * @param deadline The target tick at which the event should fire.
  * @return true if the deadline has passed.
  */
-static inline bool tick_expired(uint32_t current, uint32_t deadline)
+static inline bool tick_expired(uint64_t current, uint64_t deadline)
 {
-    return (int32_t)(current - deadline) >= 0;
+    return (int64_t)(current - deadline) >= 0;
 }
 
 /* Stack canary value — placed at bottom of each task's stack */
@@ -85,8 +86,9 @@ static int task_cpu(int i)
     return -1;
 }
 
-/* Tick counter — updated by SysTick_Handler */
-volatile uint32_t g_tick = 0;
+/* Tick counter — 64-bit milliseconds since boot (T64 slice 2), updated
+ * by SysTick_Handler. Read only through eos_tick_get64(). */
+volatile uint64_t g_tick64 = 0;
 
 /* Reschedule flag */
 volatile uint8_t g_needs_reschedule = 0;
@@ -118,7 +120,7 @@ typedef struct {
     uint8_t auto_reload;
     const char *name;
     uint32_t period_ticks;
-    uint32_t next_tick;
+    uint64_t next_tick;
     eos_swtimer_callback_t callback;
     void *ctx;
 } swtimer_t;
@@ -276,15 +278,16 @@ void eos_schedule(void)
  * @brief Wake blocked tasks whose delay has expired.
  * Called from SysTick_Handler.
  */
-void eos_task_wake_check(uint32_t current_tick)
+void eos_task_wake_check(uint64_t current_tick)
 {
 #if EOS_SMP_CORES > 1
     bool woke = false;
 #endif
     for (int i = 0; i < EOS_MAX_TASKS; i++) {
         eos_task_t *t = &g_tasks[i];
-        /* wake_armed, not wake_tick > 0: a deadline of 0 is valid when
-         * g_tick + timeout wraps. WAIT_FOREVER leaves wake_armed clear. */
+        /* wake_armed, not wake_tick > 0: a deadline of 0 is a real
+         * deadline (e.g. timeout 0 at tick 0), not "no deadline".
+         * WAIT_FOREVER leaves wake_armed clear. */
         if (t->state == EOS_TASK_BLOCKED && t->wake_armed &&
             tick_expired(current_tick, t->wake_tick)) {
             t->state = EOS_TASK_READY;
@@ -338,7 +341,7 @@ int eos_kernel_init(void)
     memset(g_timers, 0, sizeof(g_timers));
     g_task_count = 0;
     g_running = 0;
-    g_tick = 0;
+    g_tick64 = 0;
 #if EOS_SMP_CORES > 1
     for (int c = 0; c < EOS_SMP_CORES; c++) {
         g_cur[c] = -1;
@@ -459,7 +462,7 @@ bool eos_kernel_is_running(void)
 
 void eos_kernel_tick(void)
 {
-    g_tick++;
+    g_tick64++;
 }
 
 int eos_task_create(const char *name, eos_task_func_t entry, void *arg,
@@ -616,7 +619,7 @@ void eos_task_delay_ms(uint32_t ms)
 {
     if (g_current >= 0) {
         uint32_t crit = eos_port_enter_critical();
-        g_tasks[g_current].wake_tick = g_tick + ms;
+        g_tasks[g_current].wake_tick = eos_tick_get64() + ms;
         g_tasks[g_current].wake_armed = 1;
         g_tasks[g_current].state = EOS_TASK_BLOCKED;
         eos_port_exit_critical(crit);
@@ -688,7 +691,7 @@ int eos_swtimer_create(eos_swtimer_handle_t *out, const char *name,
 int eos_swtimer_start(eos_swtimer_handle_t h)
 {
     if (h >= EOS_MAX_TIMERS || !g_timers[h].in_use) return EOS_KERN_INVALID;
-    g_timers[h].next_tick = g_tick + g_timers[h].period_ticks;
+    g_timers[h].next_tick = eos_tick_get64() + g_timers[h].period_ticks;
     g_timers[h].active = 1;
     return EOS_KERN_OK;
 }
@@ -703,7 +706,7 @@ int eos_swtimer_stop(eos_swtimer_handle_t h)
 int eos_swtimer_reset(eos_swtimer_handle_t h)
 {
     if (h >= EOS_MAX_TIMERS || !g_timers[h].in_use) return EOS_KERN_INVALID;
-    g_timers[h].next_tick = g_tick + g_timers[h].period_ticks;
+    g_timers[h].next_tick = eos_tick_get64() + g_timers[h].period_ticks;
     return EOS_KERN_OK;
 }
 
@@ -718,7 +721,7 @@ int eos_swtimer_delete(eos_swtimer_handle_t h)
 /**
  * @brief Process software timers — called from SysTick_Handler.
  */
-void eos_swtimer_tick(uint32_t current_tick)
+void eos_swtimer_tick(uint64_t current_tick)
 {
     for (int i = 0; i < EOS_MAX_TIMERS; i++) {
         swtimer_t *t = &g_timers[i];
@@ -744,7 +747,32 @@ void eos_swtimer_tick(uint32_t current_tick)
 
 uint32_t eos_tick_get(void)
 {
-    return g_tick;
+    /* Low word only; see kernel.h. A single 32-bit load is atomic on a
+     * 32-bit MCU, so no masking is needed for this half. */
+    return (uint32_t)g_tick64;
+}
+
+/**
+ * @brief Read the 64-bit tick with interrupts masked (T64 slice 2).
+ *
+ * A 64-bit load is two 32-bit ops on a 32-bit MCU, and the tick ISR can
+ * land between them — so the load runs inside the port's critical
+ * section (PRIMASK save-restore on Cortex-M, interrupt-level raise on
+ * Xtensa), which blocks ALL interrupts including SysTick. The tick is
+ * read on wake-check and timer paths, not in a cycle-counted inner
+ * loop, so the few cycles of bounded IRQ latency are affordable.
+ * The double-read consistency check was rejected: lock-free, but its
+ * worst case is unbounded under a hostile interrupt rate, and it would
+ * be a second code path per port. The separate-32-bit-uptime-counter
+ * alternative was rejected too: two sources of truth, and wake
+ * comparisons would still wrap at 49.7 days unless widened anyway.
+ */
+uint64_t eos_tick_get64(void)
+{
+    uint32_t crit = eos_port_enter_critical();
+    uint64_t now = g_tick64;
+    eos_port_exit_critical(crit);
+    return now;
 }
 
 uint8_t eos_task_get_priority_internal(eos_task_handle_t h)
@@ -767,7 +795,7 @@ void eos_task_block_with_timeout(eos_task_handle_t h, uint32_t timeout_ms)
         g_tasks[h].wake_tick = 0;
         g_tasks[h].wake_armed = 0;  /* Never auto-wake */
     } else {
-        g_tasks[h].wake_tick = g_tick + timeout_ms;
+        g_tasks[h].wake_tick = eos_tick_get64() + timeout_ms;
         g_tasks[h].wake_armed = 1;
     }
 }

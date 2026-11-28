@@ -54,11 +54,12 @@ contract is first exercised.
   smaller meaning more urgent. At most `EOS_MAX_TASKS`
   (16, `kernel.h`) tasks exist, idle included.
 - **Tick = 1 ms.** `eos_task_delay_ms(ms)` sets
-  `wake_tick = g_tick + ms` (`task.c`), i.e. ticks are
+  `wake_tick = g_tick64 + ms` (`task.c`), i.e. ticks are
   milliseconds; `kernel_internal.h` states the same
-  ("about 24.9 days at 1 ms per tick") for the 32-bit
-  wrap-safe deadline comparison. `g_tick` increments in
-  `eos_task_tick()`, driven by the port's SysTick handler,
+  (valid while the deadline is less than 2^63 ticks ahead —
+  effectively unbounded) for the 64-bit signed-difference
+  deadline comparison. `g_tick64` increments in
+  `eos_kernel_tick()`, driven by the port's SysTick handler,
   which also runs the blocked-task wake check
   (`eos_task_wake_check()`) and software timers.
 - **Preemption points observed in `task.c`.** A task is
@@ -78,7 +79,7 @@ contract is first exercised.
   immediately; a wait with `EOS_WAIT_FOREVER` arms no
   wake deadline (`wake_armed` stays clear in
   `eos_task_block_with_timeout()`). Finite waits arm
-  `wake_tick = g_tick + timeout_ms` with the overflow-safe
+  `wake_tick = g_tick64 + timeout_ms` with the overflow-safe
   comparison above. (This is the kernel convention as
   read. The #202 question concerns the compat layer's
   receive-timeout reading and is NOT decided here.)
@@ -163,7 +164,7 @@ decision or an implementation before it can be claimed.
   can express. Verification method (not a claim of
   measurement): EoSim tick-count tests driving the
   rover adapter, plus on-target logging of the control
-  task's wake-to-wake intervals against `g_tick`
+  task's wake-to-wake intervals against `g_tick64`
   (per-task `run_count` statistics in `kernel.h` give
   the counting hook). If measurement shows the budget
   unmet, the budget does not move silently — the

@@ -27,8 +27,9 @@ extern "C" {
 
 /* POSIX shape: time_t tv_sec (signed) + long tv_nsec. Both 64-bit (T64
  * slice 1): tv_sec held only 32 bits, so no EoS time past 2106 was
- * representable and the type did not match the host time_t. The 32-bit
- * millisecond tick (g_tick) is unchanged — see clock_gettime(). */
+ * representable and the type did not match the host time_t. The
+ * millisecond tick itself is 64-bit since T64 slice 2 (g_tick64) — see
+ * clock_gettime(). */
 struct timespec {
     int64_t tv_sec;
     int64_t tv_nsec;
@@ -60,8 +61,10 @@ struct sigevent {
 /**
  * Get the current time for the specified clock.
  * Only CLOCK_MONOTONIC is supported (from eos_get_tick_ms).
- * tv_sec is 64-bit, but the value still comes from the 32-bit millisecond
- * tick, so it wraps every ~49.7 days until the tick slice of T64 lands.
+ * tv_sec is 64-bit, but the value still comes from the 32-bit tick
+ * path, so it wraps every ~49.7 days until a follow-up switches this
+ * call to eos_tick_get64() — the tick itself is 64-bit since T64
+ * slice 2; only this reader is still 32-bit.
  */
 int clock_gettime(int clk_id, struct timespec *tp);
 

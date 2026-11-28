@@ -108,7 +108,7 @@ int main(void)
     eos_task_set_priority_internal((uint8_t)hb, 5);
     eos_task_block_with_timeout((uint8_t)hb, 100);
     CHECK(g_tasks[hb].state == EOS_TASK_BLOCKED, "blocked");
-    CHECK(g_tasks[hb].wake_tick == g_tick + 100, "wake_tick");
+    CHECK(g_tasks[hb].wake_tick == g_tick64 + 100, "wake_tick");
     eos_task_unblock((uint8_t)hb);
     CHECK(g_tasks[hb].state == EOS_TASK_READY, "unblocked");
     PUTS("  accessors OK\n");

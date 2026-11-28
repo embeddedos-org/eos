@@ -16,17 +16,17 @@
 #define ICSR        (*(volatile uint32_t *)0xE000ED04)
 #define PENDSVSET   (1U << 28)
 
-/* Global tick counter (shared with task.c) */
-extern volatile uint32_t g_tick;
+/* The 64-bit tick counter lives in task.c; this file reads it only
+ * through eos_tick_get64() (kernel.h), never directly. */
 
 /* Scheduler needs-reschedule flag */
 extern volatile uint8_t g_needs_reschedule;
 
 /* Software timer tick processing (implemented in task.c) */
-extern void eos_swtimer_tick(uint32_t current_tick);
+extern void eos_swtimer_tick(uint64_t current_tick);
 
 /* Task wake check (implemented in task.c) */
-extern void eos_task_wake_check(uint32_t current_tick);
+extern void eos_task_wake_check(uint64_t current_tick);
 
 /**
  * @brief SysTick interrupt handler.
@@ -37,13 +37,16 @@ extern void eos_task_wake_check(uint32_t current_tick);
  */
 void SysTick_Handler(void)
 {
-    eos_kernel_tick();  /* Increments g_tick */
+    eos_kernel_tick();  /* Increments g_tick64 */
 
-    /* Wake any tasks whose delay has expired */
-    eos_task_wake_check(g_tick);
+    /* Wake any tasks whose delay has expired. The tick is read through
+     * the guarded accessor: SysTick runs at the lowest priority, so no
+     * reader can preempt the increment, and the accessor masks
+     * interrupts around the 64-bit load in any case. */
+    eos_task_wake_check(eos_tick_get64());
 
     /* Process software timers */
-    eos_swtimer_tick(g_tick);
+    eos_swtimer_tick(eos_tick_get64());
 
     /* Request context switch — PendSV will fire at tail-chain priority */
     ICSR = PENDSVSET;

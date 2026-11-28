@@ -417,7 +417,7 @@ static void test_heap_alignment_stress(void)
  * ============================================================ */
 
 static int timer_fire_counts[EOS_MAX_TIMERS];
-extern void eos_swtimer_tick(uint32_t);
+extern void eos_swtimer_tick(uint64_t);
 
 static void storm_callback(eos_swtimer_handle_t h, void *ctx)
 {

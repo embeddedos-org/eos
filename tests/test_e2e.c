@@ -17,8 +17,8 @@ uint32_t eos_port_enter_critical(void){return 0;}
 void eos_port_exit_critical(uint32_t s){(void)s;}
 static int tr=0,tp=0;
 #define T(c,m) do{tr++;if(!(c)){printf("  [FAIL] %s (%d)\n",m,__LINE__);return 1;}tp++;}while(0)
-extern void eos_task_wake_check(uint32_t);
-extern void eos_swtimer_tick(uint32_t);
+extern void eos_task_wake_check(uint64_t);
+extern void eos_swtimer_tick(uint64_t);
 static uint32_t ck(const eos_boot_params_t*p){const uint32_t*w=(const uint32_t*)p;uint32_t n=sizeof(*p)/4-1,cs=0;for(uint32_t i=0;i<n;i++)cs^=w[i];return cs;}
 static int test_boot(void){
     printf("\n-- Boot Params --\n");
@@ -52,7 +52,7 @@ static int test_acc(void){
     eos_task_set_priority_internal(h,2);T(eos_task_get_priority_internal(h)==2,"prio->2");
     eos_task_set_priority_internal(h,5);
     eos_task_block_with_timeout(h,100);T(g_tasks[h].state==EOS_TASK_BLOCKED,"blocked");
-    T(g_tasks[h].wake_tick==g_tick+100,"wake=tick+100");
+    T(g_tasks[h].wake_tick==g_tick64+100,"wake=tick+100");
     eos_task_unblock(h);T(g_tasks[h].state==EOS_TASK_READY,"unblocked");T(g_tasks[h].wake_tick==0,"wake=0");
     eos_task_block_with_timeout(h,EOS_WAIT_FOREVER);T(g_tasks[h].wake_tick==0,"FOREVER=0");eos_task_unblock(h);
     T(eos_task_get_priority_internal(EOS_MAX_TASKS)==255,"OOB=255");
@@ -62,12 +62,12 @@ static int test_tick(void){
     uint8_t h=(uint8_t)gc;uint32_t t0=eos_tick_get();
     for(uint32_t i=0;i<5;i++){eos_kernel_tick();}
     T(eos_tick_get()==t0+5,"tick+5");
-    eos_task_block_with_timeout(h,10);uint32_t w=g_tasks[h].wake_tick;
+    eos_task_block_with_timeout(h,10);uint64_t w=g_tasks[h].wake_tick;
     for(uint32_t i=0;i<5;i++){eos_kernel_tick();}
-    eos_task_wake_check(eos_tick_get());
+    eos_task_wake_check(eos_tick_get64());
     T(g_tasks[h].state==EOS_TASK_BLOCKED,"still blocked");
-    while(eos_tick_get()<w){eos_kernel_tick();}
-    eos_task_wake_check(eos_tick_get());
+    while(eos_tick_get64()<w){eos_kernel_tick();}
+    eos_task_wake_check(eos_tick_get64());
     T(g_tasks[h].state==EOS_TASK_READY,"woke");
     printf("  [PASS] tick: 3 checks\n");return 0;}
 static int test_mtx(void){
@@ -115,12 +115,12 @@ static void tcb(eos_swtimer_handle_t h,void*c){(void)h;(*(int*)c)++;}
 static int test_tmr(void){
     printf("\n-- Timer --\n");tcount=0;
     eos_swtimer_handle_t t;T(eos_swtimer_create(&t,"t",5,false,tcb,&tcount)==EOS_KERN_OK,"created");
-    eos_swtimer_start(t);for(int i=0;i<10;i++){eos_kernel_tick();eos_swtimer_tick(eos_tick_get());}
+    eos_swtimer_start(t);for(int i=0;i<10;i++){eos_kernel_tick();eos_swtimer_tick(eos_tick_get64());}
     T(tcount==1,"oneshot");
-    for(int i=0;i<10;i++){eos_kernel_tick();eos_swtimer_tick(eos_tick_get());}T(tcount==1,"no refire");
+    for(int i=0;i<10;i++){eos_kernel_tick();eos_swtimer_tick(eos_tick_get64());}T(tcount==1,"no refire");
     int rc=0;eos_swtimer_handle_t t2;eos_swtimer_create(&t2,"r",3,true,tcb,&rc);eos_swtimer_start(t2);
-    for(int i=0;i<15;i++){eos_kernel_tick();eos_swtimer_tick(eos_tick_get());}T(rc>=4,"reload fires");
-    eos_swtimer_stop(t2);int fr=rc;for(int i=0;i<10;i++){eos_kernel_tick();eos_swtimer_tick(eos_tick_get());}
+    for(int i=0;i<15;i++){eos_kernel_tick();eos_swtimer_tick(eos_tick_get64());}T(rc>=4,"reload fires");
+    eos_swtimer_stop(t2);int fr=rc;for(int i=0;i<10;i++){eos_kernel_tick();eos_swtimer_tick(eos_tick_get64());}
     T(rc==fr,"stopped");eos_swtimer_delete(t);eos_swtimer_delete(t2);
     printf("  [PASS] timer: 5 checks\n");return 0;}
 static int test_lc(void){
