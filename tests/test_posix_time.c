@@ -188,6 +188,10 @@ static void test_rtc_refuses_what_is_not_a_calendar_time(void) {
                           .hour = 23, .minute = 59, .second = 59 };
     assert(eos_rtc_time_is_valid(&ok));
 
+    /* No time at all is not a date either, and is not dereferenced. */
+    assert(!eos_rtc_time_is_valid(NULL));
+    assert(eos_rtc_time_to_unix(NULL) == 0);
+
     /* All-zero fields are not a date. */
     eos_rtc_time_t zero = { 0 };
     assert(!eos_rtc_time_is_valid(&zero));

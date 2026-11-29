@@ -462,6 +462,41 @@ typedef struct {
 typedef void (*eos_rtc_alarm_callback_t)(void *ctx);
 
 /**
+ * Say whether a broken-down RTC time is a calendar time this API converts.
+ *
+ * @param time  Fields to check; NULL is not valid. `weekday` is not read.
+ * @return 1 if the year is 1970 or later, the month is 1-12, the day exists
+ *         in that month (29 February only in a Gregorian leap year), the
+ *         hour is 0-23 and minute and second are 0-59; otherwise 0.
+ *
+ * Example (run in tests/test_posix_time.c):
+ * @code
+ *   eos_rtc_time_t t = { .year = 2028, .month = 2, .day = 29 };
+ *   eos_rtc_time_is_valid(&t);   // 1: 2028 is a leap year
+ *   t.year = 2100;
+ *   eos_rtc_time_is_valid(&t);   // 0: 2100 is not
+ * @endcode
+ */
+static inline int eos_rtc_time_is_valid(const eos_rtc_time_t *time) {
+    static const uint8_t days_in_month[12] = {
+        31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
+    };
+    uint32_t y, leap, last_day;
+
+    if (!time)
+        return 0;
+    y = time->year;
+    leap = ((y % 4U == 0U) && (y % 100U != 0U)) || (y % 400U == 0U);
+    if (y < 1970U || time->month < 1U || time->month > 12U)
+        return 0;
+    last_day = days_in_month[time->month - 1U];
+    if (time->month == 2U && leap)
+        last_day = 29U;
+    return time->day >= 1U && time->day <= last_day &&
+           time->hour <= 23U && time->minute <= 59U && time->second <= 59U;
+}
+
+/**
  * Convert a broken-down RTC time (UTC) to seconds since the Unix epoch,
  * 1970-01-01T00:00:00Z. Leap seconds are not counted, as in POSIX time.
  *
@@ -484,24 +519,17 @@ typedef void (*eos_rtc_alarm_callback_t)(void *ctx);
  *
  * The result is uint64_t: it passes 2^31-1 (2038) and 2^32-1 (2106)
  * without wrapping.
+ *
+ * @param time  Broken-down UTC time; NULL is treated as not a calendar time.
+ * @return Seconds since the epoch, or 0 as described above.
+ *
+ * Example (run in tests/test_posix_time.c):
+ * @code
+ *   eos_rtc_time_t t = { .year = 2038, .month = 1, .day = 19,
+ *                        .hour = 3, .minute = 14, .second = 7 };
+ *   eos_rtc_time_to_unix(&t);    // 2147483647
+ * @endcode
  */
-static inline int eos_rtc_time_is_valid(const eos_rtc_time_t *time) {
-    static const uint8_t days_in_month[12] = {
-        31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
-    };
-    uint32_t y = time->year;
-    uint32_t leap = ((y % 4U == 0U) && (y % 100U != 0U)) || (y % 400U == 0U);
-    uint32_t last_day;
-
-    if (y < 1970U || time->month < 1U || time->month > 12U)
-        return 0;
-    last_day = days_in_month[time->month - 1U];
-    if (time->month == 2U && leap)
-        last_day = 29U;
-    return time->day >= 1U && time->day <= last_day &&
-           time->hour <= 23U && time->minute <= 59U && time->second <= 59U;
-}
-
 static inline uint64_t eos_rtc_time_to_unix(const eos_rtc_time_t *time) {
     uint32_t y, m, era, year_of_era, day_of_year, day_of_era;
     uint64_t days;
