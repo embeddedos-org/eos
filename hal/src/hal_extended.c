@@ -260,7 +260,8 @@ int eos_rtc_cancel_alarm(void) { return 0; }
 uint64_t eos_rtc_get_unix_timestamp(void) {
     eos_rtc_time_t t;
     eos_rtc_get_time(&t);
-    /* 0 when the RTC holds no calendar time; see eos_rtc_time_to_unix(). */
+    /* 0 if the fields read are not a calendar time; an RTC that was never
+     * set is not detected here. See eos_rtc_time_to_unix(). */
     return eos_rtc_time_to_unix(&t);
 }
 #endif /* EOS_ENABLE_RTC */

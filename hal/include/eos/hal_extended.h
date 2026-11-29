@@ -478,9 +478,9 @@ typedef void (*eos_rtc_alarm_callback_t)(void *ctx);
  * Returns 0 for a time that is not a calendar time -- month outside 1-12,
  * day outside the month, hour above 23, minute or second above 59 -- or
  * that lies before 1970. 0 is also the value of the epoch itself; a caller
- * that must tell the two apart calls eos_rtc_time_is_valid() first. An RTC
- * that has lost its backup domain typically reads back zero fields, which
- * is such a time.
+ * that must tell the two apart calls eos_rtc_time_is_valid() first. A 0
+ * does not mean "the clock was never set": an RTC that powers up at a
+ * valid default date converts like any other time.
  *
  * The result is uint64_t: it passes 2^31-1 (2038) and 2^32-1 (2106)
  * without wrapping.

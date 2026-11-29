@@ -188,7 +188,7 @@ static void test_rtc_refuses_what_is_not_a_calendar_time(void) {
                           .hour = 23, .minute = 59, .second = 59 };
     assert(eos_rtc_time_is_valid(&ok));
 
-    /* An RTC that lost its backup domain reads back zeros. */
+    /* All-zero fields are not a date. */
     eos_rtc_time_t zero = { 0 };
     assert(!eos_rtc_time_is_valid(&zero));
     assert(eos_rtc_time_to_unix(&zero) == 0);
@@ -196,6 +196,9 @@ static void test_rtc_refuses_what_is_not_a_calendar_time(void) {
     eos_rtc_time_t t;
     t = ok; t.month = 0;   assert(!eos_rtc_time_is_valid(&t) && eos_rtc_time_to_unix(&t) == 0);
     t = ok; t.month = 13;  assert(!eos_rtc_time_is_valid(&t) && eos_rtc_time_to_unix(&t) == 0);
+    /* Month 13 with a day every month has: only the month bound refuses it. */
+    t = ok; t.month = 13; t.day = 1;  assert(!eos_rtc_time_is_valid(&t) && eos_rtc_time_to_unix(&t) == 0);
+    t = ok; t.month = 255; t.day = 1; assert(!eos_rtc_time_is_valid(&t) && eos_rtc_time_to_unix(&t) == 0);
     t = ok; t.day = 0;     assert(!eos_rtc_time_is_valid(&t) && eos_rtc_time_to_unix(&t) == 0);
     t = ok; t.day = 31;    assert(!eos_rtc_time_is_valid(&t) && eos_rtc_time_to_unix(&t) == 0);
     t = ok; t.hour = 24;   assert(!eos_rtc_time_is_valid(&t) && eos_rtc_time_to_unix(&t) == 0);
