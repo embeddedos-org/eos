@@ -462,7 +462,15 @@ bool eos_kernel_is_running(void)
 
 void eos_kernel_tick(void)
 {
+    /* Masked: a 64-bit increment is two 32-bit stores on a 32-bit MCU, and
+     * SysTick runs at the lowest priority, so a higher-priority ISR calling
+     * eos_tick_get64() could read a torn value at the 2^32 carry. Nested-safe
+     * on both ports (PRIMASK save/restore on Cortex-M, rsil save/restore on
+     * Xtensa); on Xtensa the tick handler already runs under the dispatch
+     * lock, so this nests inside it. */
+    uint32_t crit = eos_port_enter_critical();
     g_tick64++;
+    eos_port_exit_critical(crit);
 }
 
 int eos_task_create(const char *name, eos_task_func_t entry, void *arg,
@@ -691,8 +699,16 @@ int eos_swtimer_create(eos_swtimer_handle_t *out, const char *name,
 int eos_swtimer_start(eos_swtimer_handle_t h)
 {
     if (h >= EOS_MAX_TIMERS || !g_timers[h].in_use) return EOS_KERN_INVALID;
+    /* Hold the critical section across the deadline calculation AND the
+     * store: a 64-bit store is two 32-bit stores, and SysTick reads next_tick
+     * every 1 ms — a SysTick landing mid-store at a 2^32 boundary could see
+     * a transiently-expired deadline, fire the callback and clear active
+     * while the reset is still completing. The nested eos_tick_get64() call
+     * is safe: save/restore semantics on both ports. */
+    uint32_t crit = eos_port_enter_critical();
     g_timers[h].next_tick = eos_tick_get64() + g_timers[h].period_ticks;
     g_timers[h].active = 1;
+    eos_port_exit_critical(crit);
     return EOS_KERN_OK;
 }
 
@@ -706,7 +722,12 @@ int eos_swtimer_stop(eos_swtimer_handle_t h)
 int eos_swtimer_reset(eos_swtimer_handle_t h)
 {
     if (h >= EOS_MAX_TIMERS || !g_timers[h].in_use) return EOS_KERN_INVALID;
+    /* Same torn-store hazard as eos_swtimer_start(): hold the critical
+     * section across the calculation and the store (nested eos_tick_get64()
+     * is safe on both ports). */
+    uint32_t crit = eos_port_enter_critical();
     g_timers[h].next_tick = eos_tick_get64() + g_timers[h].period_ticks;
+    eos_port_exit_critical(crit);
     return EOS_KERN_OK;
 }
 
@@ -790,6 +811,12 @@ void eos_task_set_priority_internal(eos_task_handle_t h, uint8_t prio)
 void eos_task_block_with_timeout(eos_task_handle_t h, uint32_t timeout_ms)
 {
     if (h >= EOS_MAX_TASKS) return;
+    /* Masked inside the function instead of relying on callers: the 64-bit
+     * wake_tick store is two 32-bit stores, and SysTick's wake check reads
+     * it every 1 ms. Nested-safe — every in-tree caller (sync.c, ipc.c)
+     * already holds the section, and the nested eos_tick_get64() call is
+     * safe on both ports (save/restore semantics). */
+    uint32_t crit = eos_port_enter_critical();
     g_tasks[h].state = EOS_TASK_BLOCKED;
     if (timeout_ms == EOS_WAIT_FOREVER) {
         g_tasks[h].wake_tick = 0;
@@ -798,6 +825,7 @@ void eos_task_block_with_timeout(eos_task_handle_t h, uint32_t timeout_ms)
         g_tasks[h].wake_tick = eos_tick_get64() + timeout_ms;
         g_tasks[h].wake_armed = 1;
     }
+    eos_port_exit_critical(crit);
 }
 
 void eos_task_unblock(eos_task_handle_t h)
