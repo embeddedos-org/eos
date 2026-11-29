@@ -462,20 +462,72 @@ typedef struct {
 typedef void (*eos_rtc_alarm_callback_t)(void *ctx);
 
 /**
- * Convert a broken-down RTC time to seconds since the Unix epoch.
+ * Convert a broken-down RTC time (UTC) to seconds since the Unix epoch,
+ * 1970-01-01T00:00:00Z. Leap seconds are not counted, as in POSIX time.
  *
- * Pure arithmetic, kept here (rather than in hal_extended.c) so the 2038
- * boundary is testable on the host without hardware: the STM32F4
- * implementation calls it, and tests/test_posix_time.c calls it directly.
- * The formula is unchanged (simplified — no leap-year handling, every
- * month 30 days); only the width changed (T64 slice 1). The result is
- * uint64_t: it passes 2^31-1 (2038) and 2^32-1 (2106) without wrapping.
- * Years before 1970 are not representable: the RTC reads back 2000+.
+ * Pure integer arithmetic, kept here (rather than in hal_extended.c) so it
+ * is testable on the host without hardware: the STM32F4 implementation
+ * calls it, and tests/test_posix_time.c calls it directly.
+ *
+ * The calendar is the Gregorian one: real month lengths, and a leap year
+ * every fourth year except centuries not divisible by 400 (2000 is one,
+ * 2100 is not). The day count is the days-from-civil computation: the year
+ * is taken to start on 1 March, so the leap day is the last day of the
+ * year and needs no special case. `weekday` is not read.
+ *
+ * Returns 0 for a time that is not a calendar time -- month outside 1-12,
+ * day outside the month, hour above 23, minute or second above 59 -- or
+ * that lies before 1970. 0 is also the value of the epoch itself; a caller
+ * that must tell the two apart calls eos_rtc_time_is_valid() first. An RTC
+ * that has lost its backup domain typically reads back zero fields, which
+ * is such a time.
+ *
+ * The result is uint64_t: it passes 2^31-1 (2038) and 2^32-1 (2106)
+ * without wrapping.
  */
+static inline int eos_rtc_time_is_valid(const eos_rtc_time_t *time) {
+    static const uint8_t days_in_month[12] = {
+        31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
+    };
+    uint32_t y = time->year;
+    uint32_t leap = ((y % 4U == 0U) && (y % 100U != 0U)) || (y % 400U == 0U);
+    uint32_t last_day;
+
+    if (y < 1970U || time->month < 1U || time->month > 12U)
+        return 0;
+    last_day = days_in_month[time->month - 1U];
+    if (time->month == 2U && leap)
+        last_day = 29U;
+    return time->day >= 1U && time->day <= last_day &&
+           time->hour <= 23U && time->minute <= 59U && time->second <= 59U;
+}
+
 static inline uint64_t eos_rtc_time_to_unix(const eos_rtc_time_t *time) {
-    return (uint64_t)(time->year - 1970) * 31536000ULL +
-           (uint64_t)time->month * 2592000ULL +
-           (uint64_t)time->day * 86400ULL +
+    uint32_t y, m, era, year_of_era, day_of_year, day_of_era;
+    uint64_t days;
+
+    if (!eos_rtc_time_is_valid(time))
+        return 0;
+
+    /* March is month 0 of the shifted year; January and February belong
+     * to the year before. */
+    y = time->year;
+    m = time->month;
+    if (m <= 2U) {
+        y -= 1U;
+        m += 9U;
+    } else {
+        m -= 3U;
+    }
+    era = y / 400U;
+    year_of_era = y - era * 400U;
+    day_of_year = (153U * m + 2U) / 5U + (uint32_t)time->day - 1U;
+    day_of_era = year_of_era * 365U + year_of_era / 4U - year_of_era / 100U +
+                 day_of_year;
+    /* 719468 days separate 0000-03-01 from 1970-01-01. */
+    days = (uint64_t)era * 146097ULL + day_of_era - 719468ULL;
+
+    return days * 86400ULL +
            (uint64_t)time->hour * 3600ULL +
            (uint64_t)time->minute * 60ULL +
            (uint64_t)time->second;
