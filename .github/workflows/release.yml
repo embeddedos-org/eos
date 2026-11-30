@@ -28,7 +28,7 @@ jobs:
           cmake -B build -DEOS_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --output-on-failure --no-tests=error
 
   # ──────────────────────────────────────────────
   # Linux cross-compile shards (aarch64 / armhf / riscv64)
