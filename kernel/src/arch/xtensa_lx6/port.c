@@ -33,7 +33,7 @@
 #define EOS_SYS_CLOCK_HZ   40000000U
 #endif
 
-/* eos_task_delay_ms() adds milliseconds to g_tick, so the tick must be 1 kHz. */
+/* eos_task_delay_ms() adds milliseconds to g_tick64, so the tick must be 1 kHz. */
 #ifndef EOS_TICK_RATE_HZ
 #define EOS_TICK_RATE_HZ   1000U
 #endif
@@ -47,10 +47,9 @@ _Static_assert(XT_F_EXCCAUSE + 4 <= XT_FRAME_SIZE, "frame fields fit the frame")
 
 /* Scheduler state shared with task.c and vectors.S */
 #include "eos/kernel_internal.h"   /* g_current_sp (per CPU on SMP) */
-extern volatile uint32_t g_tick;
 extern void eos_schedule(void);
-extern void eos_task_wake_check(uint32_t current_tick);
-extern void eos_swtimer_tick(uint32_t current_tick);
+extern void eos_task_wake_check(uint64_t current_tick);
+extern void eos_swtimer_tick(uint64_t current_tick);
 
 extern void eos_xtensa_start_first_task(void);
 void eos_xtensa_irq_dispatch(void);
@@ -262,8 +261,11 @@ static void tick_handler(void)
     if (eos_port_cpu_id() != 0U) return;
 #endif
     eos_kernel_tick();
-    eos_task_wake_check(g_tick);
-    eos_swtimer_tick(g_tick);
+    /* Read through the guarded accessor (see task.c): the tick handler
+     * runs under the dispatch lock on SMP, and the accessor masks
+     * interrupts around the 64-bit load in any case. */
+    eos_task_wake_check(eos_tick_get64());
+    eos_swtimer_tick(eos_tick_get64());
 }
 
 /* Called by vectors.S on the interrupt stack with level-1 interrupts masked. */

@@ -405,71 +405,77 @@ static void timer_cb(eos_swtimer_handle_t h, void *ctx) {
     g_timer_fired++;
 }
 
-extern void eos_task_wake_check(uint32_t current_tick);
-extern void eos_swtimer_tick(uint32_t current_tick);
-extern volatile uint32_t g_tick;
+extern void eos_task_wake_check(uint64_t current_tick);
+extern void eos_swtimer_tick(uint64_t current_tick);
+extern volatile uint64_t g_tick64;
 
-static void test_tick_overflow(void) {
+static void test_tick_64bit_boundary(void) {
     eos_kernel_init();
-    // Simulate near UINT32_MAX tick counter
-    g_tick = 0xFFFFFFFFU - 5;
+    /* Counter just below the old 2^32 boundary — the 49.7-day wrap. */
+    g_tick64 = 0xFFFFFFFFULL - 5;
 
-    // Test task delay across overflow
-    int h = eos_task_create("overflow_task", test_entry, NULL, 5, 1024);
+    int h = eos_task_create("boundary_task", test_entry, NULL, 5, 1024);
     assert(h >= 0);
 
-    // Block task until tick wraps: deadline is (0xFFFFFFFF - 5) + 10 = 4 (wraps)
+    /* Block 10 ticks: the deadline is 2^32 + 4, past the old wrap,
+     * with no wrap in the 64-bit arithmetic. */
     eos_task_block_with_timeout((eos_task_handle_t)h, 10);
     assert(eos_task_get_state((eos_task_handle_t)h) == EOS_TASK_BLOCKED);
+    assert(g_tasks[h].wake_tick == 0x100000004ULL);
 
-    // Current tick: 0xFFFFFFFF - 2 (not yet expired)
-    eos_task_wake_check(0xFFFFFFFFU - 2);
+    /* Before the deadline: still blocked, on both sides of 2^32. */
+    eos_task_wake_check(0xFFFFFFFFULL - 2);
+    assert(eos_task_get_state((eos_task_handle_t)h) == EOS_TASK_BLOCKED);
+    eos_task_wake_check(0x100000003ULL);
     assert(eos_task_get_state((eos_task_handle_t)h) == EOS_TASK_BLOCKED);
 
-    // Current tick wraps around to 4 (exact deadline)
-    eos_task_wake_check(4);
+    /* Exact deadline: wakes. */
+    eos_task_wake_check(0x100000004ULL);
     assert(eos_task_get_state((eos_task_handle_t)h) == EOS_TASK_READY);
 
-    // Test swtimer across overflow
+    /* Software timer across the same boundary. */
     eos_swtimer_handle_t tmr;
     g_timer_fired = 0;
-    assert(eos_swtimer_create(&tmr, "tmr_overflow", 20, false, timer_cb, NULL) == EOS_KERN_OK);
-    g_tick = 0xFFFFFFFFU - 10;
-    assert(eos_swtimer_start(tmr) == EOS_KERN_OK); // deadline = 9
+    assert(eos_swtimer_create(&tmr, "tmr_boundary", 20, false, timer_cb, NULL) == EOS_KERN_OK);
+    g_tick64 = 0xFFFFFFFFULL - 10;
+    assert(eos_swtimer_start(tmr) == EOS_KERN_OK); /* deadline = 2^32 + 9 */
 
-    // Tick before deadline
-    eos_swtimer_tick(0xFFFFFFFFU - 5);
+    /* Tick before the deadline: must not fire. */
+    eos_swtimer_tick(0xFFFFFFFFULL - 5);
     assert(g_timer_fired == 0);
 
-    // Tick after wrap past deadline
-    eos_swtimer_tick(10);
+    /* Tick past the deadline: fires exactly once. */
+    eos_swtimer_tick(0x10000000AULL);
     assert(g_timer_fired == 1);
 
     eos_swtimer_delete(tmr);
-    printf("[PASS] tick overflow wraparound\n");
+    printf("[PASS] tick crosses the 2^32 boundary\n");
 }
 
-static void test_wake_tick_zero(void) {
+static void test_wake_deadline_across_49d_boundary(void) {
     eos_kernel_init();
 
-    /* g_tick + 1 wraps to 0. wake_armed must still mark that deadline live. */
-    g_tick = 0xFFFFFFFFU;
-    int timed = eos_task_create("wrap0", test_entry, NULL, 5, 1024);
+    /* A wake deadline 100 ms past the old 49.7-day wrap: the old 32-bit
+     * code stored this deadline as 100 and woke the task immediately. */
+    g_tick64 = 0xFFFFFFFFULL;
+    int timed = eos_task_create("past49d", test_entry, NULL, 5, 1024);
     assert(timed >= 0);
-    eos_task_block_with_timeout((eos_task_handle_t)timed, 1);
+    eos_task_block_with_timeout((eos_task_handle_t)timed, 100);
     assert(eos_task_get_state((eos_task_handle_t)timed) == EOS_TASK_BLOCKED);
-    assert(g_tasks[timed].wake_tick == 0);
+    assert(g_tasks[timed].wake_tick == 0x100000063ULL);
     assert(g_tasks[timed].wake_armed == 1);
 
-    /* One tick before wrap: not expired */
-    eos_task_wake_check(0xFFFFFFFFU);
+    /* One tick before the old wrap, and 99 ms past it: still blocked. */
+    eos_task_wake_check(0xFFFFFFFFULL);
+    assert(eos_task_get_state((eos_task_handle_t)timed) == EOS_TASK_BLOCKED);
+    eos_task_wake_check(0x100000062ULL);
     assert(eos_task_get_state((eos_task_handle_t)timed) == EOS_TASK_BLOCKED);
 
-    /* Tick 0 is the deadline — must wake even though wake_tick is 0 */
-    eos_task_wake_check(0);
+    /* Exact deadline: wakes. */
+    eos_task_wake_check(0x100000063ULL);
     assert(eos_task_get_state((eos_task_handle_t)timed) == EOS_TASK_READY);
 
-    /* WAIT_FOREVER also stores wake_tick = 0, but wake_armed stays 0 */
+    /* WAIT_FOREVER still arms no deadline, even at huge tick values. */
     int forever = eos_task_create("forever", test_entry, NULL, 5, 1024);
     assert(forever >= 0);
     eos_task_block_with_timeout((eos_task_handle_t)forever, EOS_WAIT_FOREVER);
@@ -477,12 +483,66 @@ static void test_wake_tick_zero(void) {
     assert(g_tasks[forever].wake_tick == 0);
     assert(g_tasks[forever].wake_armed == 0);
 
-    eos_task_wake_check(0);
+    eos_task_wake_check(0x100000063ULL);
     assert(eos_task_get_state((eos_task_handle_t)forever) == EOS_TASK_BLOCKED);
-    eos_task_wake_check(1);
+    eos_task_wake_check(0x200000000ULL);
     assert(eos_task_get_state((eos_task_handle_t)forever) == EOS_TASK_BLOCKED);
 
-    printf("[PASS] wake_tick wrap to zero\n");
+    printf("[PASS] wake deadline across the 49.7-day boundary\n");
+}
+
+static void test_wake_tick_zero_deadline(void) {
+    eos_kernel_init();
+
+    /* Deadline 0 is a real deadline, not "no deadline": block at tick 0
+     * with timeout 0 and the task must wake at tick 0. */
+    int h = eos_task_create("zero", test_entry, NULL, 5, 1024);
+    assert(h >= 0);
+    eos_task_block_with_timeout((eos_task_handle_t)h, 0);
+    assert(g_tasks[h].wake_tick == 0);
+    assert(g_tasks[h].wake_armed == 1);
+    eos_task_wake_check(0);
+    assert(eos_task_get_state((eos_task_handle_t)h) == EOS_TASK_READY);
+
+    printf("[PASS] wake_tick zero is a real deadline\n");
+}
+
+static void test_tick_get64_storm(void) {
+    eos_kernel_init();
+
+    /* Storm the accessor across the old 2^32 boundary: every read must
+     * match the counter exactly. A torn read would show up as a jump
+     * backwards or a low/high word mix. On the host a 64-bit load is a
+     * single instruction, so this pins the accessor contract and the
+     * boundary behaviour; the torn-read protection itself is the IRQ
+     * mask inside eos_tick_get64(). */
+    g_tick64 = 0xFFFFFFFFULL - 1000;
+    uint64_t expect = g_tick64;
+    for (int i = 0; i < 5000; i++) {
+        eos_kernel_tick();
+        expect++;
+        assert(eos_tick_get64() == expect);
+        /* The low-word accessor stays consistent with the full one. */
+        assert(eos_tick_get() == (uint32_t)expect);
+    }
+    assert(eos_tick_get64() == 0x100000000ULL + 3999);
+
+    printf("[PASS] tick_get64 under SysTick storm across 2^32\n");
+}
+
+static void test_tick_reached_64bit(void) {
+    /* Exact deadline, and just before / after it. */
+    assert(EOS_TICK_REACHED(0x100000004ULL, 0x100000004ULL));
+    assert(!EOS_TICK_REACHED(0x100000003ULL, 0x100000004ULL));
+    assert(EOS_TICK_REACHED(0x100000005ULL, 0x100000004ULL));
+    /* The old 32-bit form woke ~2^32 ticks early here: now=4 is far
+     * before the 2^32+4 deadline and must NOT read as reached. */
+    assert(!EOS_TICK_REACHED(4ULL, 0x100000004ULL));
+    /* Far-future deadlines stay unreached; just-past ones read reached. */
+    assert(!EOS_TICK_REACHED(0ULL, (1ULL << 62)));
+    assert(EOS_TICK_REACHED((1ULL << 62) + 1, (1ULL << 62)));
+
+    printf("[PASS] EOS_TICK_REACHED 64-bit semantics\n");
 }
 
 /* ---- A woken waiter whose resource was taken first keeps waiting ---- */
@@ -583,14 +643,14 @@ static void test_swtimer_one_shot_restart_from_callback(void) {
     eos_swtimer_handle_t t;
     rs_fired = 0;
     assert(eos_swtimer_create(&t, "rs", 5, false, restart_once_cb, NULL) == EOS_KERN_OK);
-    g_tick = 100;
+    g_tick64 = 100;
     assert(eos_swtimer_start(t) == EOS_KERN_OK);      /* due at 105 */
 
-    g_tick = 105;
+    g_tick64 = 105;
     eos_swtimer_tick(105);                            /* fires, restarts: due at 110 */
     assert(rs_fired == 1);
 
-    g_tick = 110;
+    g_tick64 = 110;
     eos_swtimer_tick(110);                            /* the restart must stand */
     assert(rs_fired == 2);
 
@@ -780,8 +840,11 @@ int main(void) {
     RUN(test_queue_no_stale_send_waiter);
     RUN(test_wait_forever_survives_a_stolen_wakeup);
     RUN(test_task_stats);
-    RUN(test_tick_overflow);
-    RUN(test_wake_tick_zero);
+    RUN(test_tick_64bit_boundary);
+    RUN(test_wake_deadline_across_49d_boundary);
+    RUN(test_wake_tick_zero_deadline);
+    RUN(test_tick_get64_storm);
+    RUN(test_tick_reached_64bit);
     RUN(test_swtimer_one_shot_restart_from_callback);
     RUN(test_delete_blocked_task_leaves_wait_lists);
     /* Counted rather than written out: the literal said 12/12 while a
