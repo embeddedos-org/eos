@@ -60,7 +60,7 @@ static void test_fs_append_uses_current_end(void) {
 
 static void test_fs_seek(void) {
     eos_fs_init(NULL);
-    eos_file_t fd = eos_fs_open("/s.txt", EOS_O_CREATE | EOS_O_WRITE);
+    eos_file_t fd = eos_fs_open("/s.txt", EOS_O_CREATE | EOS_O_READ | EOS_O_WRITE);
     eos_fs_write(fd, "ABCDEFGH", 8);
     eos_fs_seek(fd, 4, EOS_SEEK_SET);
     uint32_t pos; eos_fs_tell(fd, &pos);
@@ -406,6 +406,61 @@ static void test_fs_readdir_terminates_longest_name(void) {
     printf("[PASS] fs readdir terminates longest name\n");
 }
 
+/*
+ * Regression (foundation PR-EOS-6): EOS_O_READ/EOS_O_WRITE were defined but
+ * never enforced — a read-only descriptor could write, a write-only one
+ * could read, a directory could be opened as a file, and EOS_O_TRUNC
+ * truncated a file opened read-only. Every assertion here fails pre-fix.
+ */
+static void test_fs_access_flags_enforced(void) {
+    eos_fs_init(NULL);
+    eos_file_t fd = eos_fs_open("/secret.txt", EOS_O_CREATE | EOS_O_WRITE);
+    assert(fd != EOS_FILE_INVALID);
+    assert(eos_fs_write(fd, "secret", 6) == 6);
+    assert(eos_fs_close(fd) == 0);
+
+    /* Write through a read-only descriptor fails and changes nothing. */
+    fd = eos_fs_open("/secret.txt", EOS_O_READ);
+    assert(fd != EOS_FILE_INVALID);
+    assert(eos_fs_write(fd, "pwned!", 6) == -1);
+    assert(eos_fs_truncate(fd, 0) == -1);
+    assert(eos_fs_close(fd) == 0);
+    fd = eos_fs_open("/secret.txt", EOS_O_READ);
+    char buf[8] = {0};
+    assert(eos_fs_read(fd, buf, sizeof(buf)) == 6);
+    assert(memcmp(buf, "secret", 6) == 0);
+    assert(eos_fs_close(fd) == 0);
+
+    /* Read through a write-only descriptor fails. */
+    fd = eos_fs_open("/secret.txt", EOS_O_WRITE);
+    assert(fd != EOS_FILE_INVALID);
+    assert(eos_fs_read(fd, buf, sizeof(buf)) == -1);
+    assert(eos_fs_close(fd) == 0);
+
+    /* An open naming neither read nor write access is rejected, and it
+     * must not create the file as a side effect. */
+    assert(eos_fs_open("/noaccess.txt", EOS_O_CREATE) == EOS_FILE_INVALID);
+    assert(!eos_fs_exists("/noaccess.txt"));
+    assert(eos_fs_open("/secret.txt", 0) == EOS_FILE_INVALID);
+
+    /* O_TRUNC without write access is rejected, file contents intact. */
+    assert(eos_fs_open("/secret.txt", EOS_O_READ | EOS_O_TRUNC) == EOS_FILE_INVALID);
+    fd = eos_fs_open("/secret.txt", EOS_O_READ);
+    assert(eos_fs_read(fd, buf, sizeof(buf)) == 6);
+    assert(memcmp(buf, "secret", 6) == 0);
+    assert(eos_fs_close(fd) == 0);
+
+    /* A directory cannot be opened as a file — neither the root nor one
+     * created with mkdir — but stays listable through opendir. */
+    assert(eos_fs_open("/", EOS_O_READ) == EOS_FILE_INVALID);
+    assert(eos_fs_mkdir("/dir") == 0);
+    assert(eos_fs_open("/dir", EOS_O_READ | EOS_O_WRITE) == EOS_FILE_INVALID);
+    assert(eos_fs_opendir("/dir") != EOS_DIR_INVALID);
+
+    eos_fs_deinit();
+    printf("[PASS] fs access flags enforced\n");
+}
+
 int main(void) {
     printf("=== EoS Filesystem Tests ===\n");
     test_fs_init();
@@ -427,6 +482,7 @@ int main(void) {
 
     test_fs_open_does_not_leak_inode_when_fds_exhausted();
     test_fs_readdir_terminates_longest_name();
-    printf("=== ALL FS TESTS PASSED (14/14) ===\n");
+    test_fs_access_flags_enforced();
+    printf("=== ALL FS TESTS PASSED (19/19) ===\n");
     return 0;
 }
