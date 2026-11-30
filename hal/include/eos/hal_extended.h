@@ -469,6 +469,10 @@ typedef void (*eos_rtc_alarm_callback_t)(void *ctx);
  *         in that month (29 February only in a Gregorian leap year), the
  *         hour is 0-23 and minute and second are 0-59; otherwise 0.
  *
+ * Valid here means convertible, not storable: this range is wider than
+ * what a given RTC holds. The STM32F4 date register keeps a two-digit
+ * year (2000-2099), and eos_rtc_set_time() does not check it (#327).
+ *
  * Example (run in tests/test_posix_time.c):
  * @code
  *   eos_rtc_time_t t = { .year = 2028, .month = 2, .day = 29 };
