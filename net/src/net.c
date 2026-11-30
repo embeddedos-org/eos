@@ -172,12 +172,6 @@ void eos_http_response_free(eos_http_response_t *resp)
 #define EOS_MQTT_BUFFER_SIZE 1024
 #endif
 
-/* MQTT 3.1.1 section 3.2 leaves "a reasonable amount of time" for CONNACK
- * to the client. */
-#ifndef EOS_MQTT_CONNACK_TIMEOUT_MS
-#define EOS_MQTT_CONNACK_TIMEOUT_MS 5000u
-#endif
-
 #ifndef EOS_MQTT_DRAIN_BUDGET_MS
 #define EOS_MQTT_DRAIN_BUDGET_MS 100u
 #endif
