@@ -55,7 +55,14 @@ static bool stub_last_auto_reload = false;
 
 uint32_t eos_get_tick_ms(void) { return stub_tick_ms; }
 
-void eos_task_delay_ms(uint32_t ms) { stub_last_delay_ms = ms; }
+static uint64_t stub_total_delay_ms = 0;
+static uint32_t stub_max_delay_ms = 0;
+
+void eos_task_delay_ms(uint32_t ms) {
+    stub_last_delay_ms = ms;
+    stub_total_delay_ms += ms;
+    if (ms > stub_max_delay_ms) stub_max_delay_ms = ms;
+}
 
 int eos_swtimer_create(eos_swtimer_handle_t *out, const char *name,
                        uint32_t period_ms, bool auto_reload,
@@ -201,8 +208,27 @@ static void test_sleep_and_timer_take_64bit_timespec(void) {
     printf("[PASS] sleep and timers take the 64-bit timespec\n");
 }
 
+/* sleep() multiplied seconds by 1000 in 32 bits: sleep(4294968) wrapped
+ * to a 704 ms delay. The whole interval must reach the kernel, in delays
+ * each small enough for the tick comparison. */
+static void test_sleep_long_interval_does_not_wrap(void) {
+    const unsigned int secs[] = { 4294968u, 0xFFFFFFFFu };
+    for (size_t i = 0; i < sizeof(secs) / sizeof(secs[0]); i++) {
+        stub_total_delay_ms = 0;
+        stub_max_delay_ms = 0;
+        assert(sleep(secs[i]) == 0);
+        assert(stub_total_delay_ms == (uint64_t)secs[i] * 1000u);
+        assert(stub_max_delay_ms <= 0x7FFFFFFFu);   /* every chunk */
+    }
+    stub_total_delay_ms = 0;
+    assert(sleep(0) == 0);
+    assert(stub_total_delay_ms == 0);
+    printf("[PASS] sleep of more than 2^32 ms does not wrap\n");
+}
+
 int main(void) {
     test_timespec_is_64_bit();
+    test_sleep_long_interval_does_not_wrap();
     test_rtc_2038_boundary();
     test_clock_gettime_full_tick_range();
     test_timespec_beyond_tick_range();

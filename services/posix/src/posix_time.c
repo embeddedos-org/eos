@@ -192,7 +192,15 @@ int timer_delete(timer_t timerid) {
  * ============================================================ */
 
 unsigned int sleep(unsigned int seconds) {
-    eos_task_delay_ms(seconds * 1000);
+    /* In chunks: seconds * 1000 wraps a 32-bit millisecond count above
+     * 4,294,967 s, so sleep(4294968) slept 704 ms. 1,000,000 s per chunk
+     * keeps each delay at 1e9 ms, inside both uint32_t and the half-range
+     * the tick comparison allows. */
+    while (seconds > 0) {
+        unsigned int chunk = seconds > 1000000u ? 1000000u : seconds;
+        eos_task_delay_ms((uint32_t)chunk * 1000u);
+        seconds -= chunk;
+    }
     return 0;
 }
 

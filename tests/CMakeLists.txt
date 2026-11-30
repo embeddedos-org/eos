@@ -61,6 +61,13 @@ target_include_directories(test_esp32_adc_cal PRIVATE
     ${CMAKE_SOURCE_DIR}/hal/include)
 add_test(NAME test_esp32_adc_cal COMMAND test_esp32_adc_cal)
 
+# --- test_esp32_sleep: ESP32 deep-sleep failure paths on fake registers ---
+add_executable(test_esp32_sleep test_esp32_sleep.c)
+target_include_directories(test_esp32_sleep PRIVATE
+    ${CMAKE_SOURCE_DIR}/boards/esp32 ${CMAKE_SOURCE_DIR}/hal/src/hal_esp32
+    ${CMAKE_SOURCE_DIR}/hal/include)
+add_test(NAME test_esp32_sleep COMMAND test_esp32_sleep)
+
 # --- test_board_configs: Board YAML schema shape ---
 add_executable(test_board_configs test_board_configs.c)
 add_test(NAME test_board_configs COMMAND test_board_configs boards)
@@ -578,6 +585,18 @@ target_include_directories(test_posix_threads PRIVATE
     ${EoS_SOURCE_DIR}/kernel/include
     ${EoS_SOURCE_DIR}/hal/include)
 add_test(NAME test_posix_threads COMMAND test_posix_threads)
+
+# --- test_posix_signals: raise() bounds on the current task ---
+# #includes services/posix/src/posix_signals.c with its POSIX names renamed
+# (signal/sigaction/raise/kill/alarm would otherwise collide with the host
+# libc's), the way test_posix_threads.c does; the kernel/HAL calls it needs
+# are stubbed in the suite, so eos_posix is not needed.
+add_executable(test_posix_signals test_posix_signals.c)
+target_include_directories(test_posix_signals PRIVATE
+    ${EoS_SOURCE_DIR}/services/posix/include
+    ${EoS_SOURCE_DIR}/kernel/include
+    ${EoS_SOURCE_DIR}/hal/include)
+add_test(NAME test_posix_signals COMMAND test_posix_signals)
 
 # --- example_secure_ota: examples/secure-ota must keep compiling ---
 # It includes eos/ota.h and eos/os_services.h together, which failed while

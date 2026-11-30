@@ -128,12 +128,37 @@ static void test_stat_leaves_path_alone(void) {
     printf("[PASS] posix stat reports size and leaves the path alone\n");
 }
 
+/* open() with every POSIX descriptor taken opened the file in the
+ * filesystem first and then returned -EMFILE without closing it. The
+ * filesystem has fewer handles (EOS_FILE_MAX) than the layer has
+ * descriptors, so after a few refusals no file could be opened at all. The
+ * descriptor slots are occupied directly: real files would exhaust the
+ * filesystem before they filled the POSIX table. */
+static void test_open_emfile_does_not_leak_fs_handle(void) {
+    setup();
+    for (int fd = 3; fd < EOS_POSIX_FD_MAX; fd++) {
+        posix_fd_table[fd].type   = EOS_FD_TYPE_FILE;
+        posix_fd_table[fd].handle = -1;
+    }
+    for (int i = 0; i < 2 * 8 /* > EOS_FILE_MAX */; i++)
+        assert(open("/f.txt", EOS_O_WRONLY_IO | EOS_O_CREAT_IO) == -EMFILE);
+    for (int fd = 3; fd < EOS_POSIX_FD_MAX; fd++)
+        posix_fd_table[fd].type = EOS_FD_TYPE_FREE;
+
+    int fd = open("/f.txt", EOS_O_WRONLY_IO | EOS_O_CREAT_IO);
+    assert(fd >= 3);
+    assert(close(fd) == 0);
+    teardown();
+    printf("[PASS] posix open -EMFILE leaves no filesystem handle open\n");
+}
+
 int main(void) {
     printf("=== EoS POSIX I/O Tests ===\n");
     test_open_creat_creates();
     test_open_trunc_truncates();
     test_lseek_returns_offset();
     test_stat_leaves_path_alone();
-    printf("=== ALL POSIX I/O TESTS PASSED (4/4) ===\n");
+    test_open_emfile_does_not_leak_fs_handle();
+    printf("=== ALL POSIX I/O TESTS PASSED (5/5) ===\n");
     return 0;
 }

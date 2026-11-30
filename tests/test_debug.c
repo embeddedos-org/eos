@@ -35,6 +35,24 @@ static void test_gdb_breakpoints(void) {
     printf("[PASS] gdb breakpoints\n");
 }
 
+/* A full table still accepts an address it already holds: no slot is
+ * needed. It used to answer -1, so GDB's Z0 for a breakpoint that was in
+ * fact set got E02. A new address is still refused. */
+static void test_gdb_duplicate_breakpoint_in_full_table(void) {
+    EosGdbStub stub;
+    eos_gdb_init(&stub, EOS_GDB_TRANSPORT_TCP);
+    const int cap = (int)(sizeof(stub.breakpoints) / sizeof(stub.breakpoints[0]));
+    for (int i = 0; i < cap; i++)
+        assert(eos_gdb_add_breakpoint(&stub, 0x08000000u + 4u * (uint32_t)i) == 0);
+    assert(stub.bp_count == cap);
+    assert(eos_gdb_add_breakpoint(&stub, 0x08000000u) == 0);
+    assert(eos_gdb_add_breakpoint(&stub, 0x08000000u + 4u * (uint32_t)(cap - 1)) == 0);
+    assert(stub.bp_count == cap);
+    assert(eos_gdb_add_breakpoint(&stub, 0x09000000u) == -1);
+    assert(stub.bp_count == cap);
+    printf("[PASS] gdb duplicate breakpoint accepted in a full table\n");
+}
+
 static void test_gdb_start_stop(void) {
     EosGdbStub stub;
     eos_gdb_init(&stub, EOS_GDB_TRANSPORT_UART);
@@ -530,6 +548,7 @@ int main(void) {
     printf("=== EoS Debug Tests ===\n");
     test_gdb_init();
     test_gdb_breakpoints();
+    test_gdb_duplicate_breakpoint_in_full_table();
     test_gdb_start_stop();
     test_gdb_write_mem_truncated_payload();
     test_gdb_write_mem_short_payload();
