@@ -245,8 +245,11 @@ def main() -> int:
 
     if matrix_path is None or not os.path.isfile(matrix_path):
         print(f"ERROR: Traceability matrix not found. Searched:")
-        for c in candidates:
-            print(f"  - {c}")
+        if matrix_path is not None:
+            print(f"  - {matrix_path}")
+        else:
+            for c in candidates:
+                print(f"  - {c}")
         return 2
 
     print(f"Matrix: {matrix_path}")
