@@ -143,6 +143,61 @@ TEST(test_aes256_cbc_roundtrip) {
     ASSERT(memcmp(plaintext, recovered, 48) == 0);
 }
 
+/* NIST SP 800-38A F.2.1 / F.2.2 — CBC-AES128, four blocks. */
+static const uint8_t cbc_iv[16] = {
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+    0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f
+};
+static const uint8_t cbc_plain[64] = {
+    0x6b, 0xc1, 0xbe, 0xe2, 0x2e, 0x40, 0x9f, 0x96,
+    0xe9, 0x3d, 0x7e, 0x11, 0x73, 0x93, 0x17, 0x2a,
+    0xae, 0x2d, 0x8a, 0x57, 0x1e, 0x03, 0xac, 0x9c,
+    0x9e, 0xb7, 0x6f, 0xac, 0x45, 0xaf, 0x8e, 0x51,
+    0x30, 0xc8, 0x1c, 0x46, 0xa3, 0x5c, 0xe4, 0x11,
+    0xe5, 0xfb, 0xc1, 0x19, 0x1a, 0x0a, 0x52, 0xef,
+    0xf6, 0x9f, 0x24, 0x45, 0xdf, 0x4f, 0x9b, 0x17,
+    0xad, 0x2b, 0x41, 0x7b, 0xe6, 0x6c, 0x37, 0x10
+};
+static const uint8_t cbc_cipher[64] = {
+    0x76, 0x49, 0xab, 0xac, 0x81, 0x19, 0xb2, 0x46,
+    0xce, 0xe9, 0x8e, 0x9b, 0x12, 0xe9, 0x19, 0x7d,
+    0x50, 0x86, 0xcb, 0x9b, 0x50, 0x72, 0x19, 0xee,
+    0x95, 0xdb, 0x11, 0x3a, 0x91, 0x76, 0x78, 0xb2,
+    0x73, 0xbe, 0xd6, 0xb8, 0xe3, 0xc1, 0x74, 0x3b,
+    0x71, 0x16, 0xe6, 0x9e, 0x22, 0x22, 0x95, 0x16,
+    0x3f, 0xf1, 0xca, 0xa1, 0x68, 0x1f, 0xac, 0x09,
+    0x12, 0x0e, 0xca, 0x30, 0x75, 0x86, 0xe1, 0xa7
+};
+
+TEST(test_aes128_cbc_nist_vectors) {
+    EosAesCtx ctx;
+    uint8_t out[64];
+
+    eos_aes_init(&ctx, aes128_key, 128);
+    eos_aes_cbc_encrypt(&ctx, cbc_iv, cbc_plain, out, 64);
+    ASSERT(memcmp(out, cbc_cipher, 64) == 0);
+    eos_aes_cbc_decrypt(&ctx, cbc_iv, cbc_cipher, out, 64);
+    ASSERT(memcmp(out, cbc_plain, 64) == 0);
+}
+
+/* in == out. CBC decryption chains on the previous *ciphertext* block; the
+ * decrypt loop re-read it from in after writing the plaintext to out, so with
+ * the two aliased every block after the first was XORed with the previous
+ * plaintext instead. Encryption chains on its own output and was unaffected. */
+TEST(test_aes128_cbc_in_place) {
+    EosAesCtx ctx;
+    uint8_t buf[64];
+
+    eos_aes_init(&ctx, aes128_key, 128);
+
+    memcpy(buf, cbc_plain, 64);
+    eos_aes_cbc_encrypt(&ctx, cbc_iv, buf, buf, 64);
+    ASSERT(memcmp(buf, cbc_cipher, 64) == 0);
+
+    eos_aes_cbc_decrypt(&ctx, cbc_iv, buf, buf, 64);
+    ASSERT(memcmp(buf, cbc_plain, 64) == 0);
+}
+
 TEST(test_aes_null_safety) {
     eos_aes_init(NULL, aes128_key, 128);
     eos_aes_encrypt_block(NULL, NULL, NULL);
@@ -276,6 +331,8 @@ int main(void) {
     run_test_aes256_roundtrip();
     run_test_aes128_cbc_roundtrip();
     run_test_aes256_cbc_roundtrip();
+    run_test_aes128_cbc_nist_vectors();
+    run_test_aes128_cbc_in_place();
     run_test_aes_null_safety();
     run_test_aes_different_keys_produce_different_ciphertext();
     run_test_aes_rejects_oversized_key_bits();
@@ -284,7 +341,7 @@ int main(void) {
     run_test_aes_rejects_negative_key_bits();
     run_test_aes_rejects_null_key();
     run_test_aes_accepts_standard_key_sizes();
-    tests_run = 16;
+    tests_run = 18;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }

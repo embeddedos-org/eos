@@ -217,9 +217,12 @@ void eos_aes_cbc_decrypt(const EosAesCtx *ctx, const uint8_t *iv,
     uint8_t prev[16];
     memcpy(prev, iv, 16);
     for (size_t off = 0; off + 16 <= len; off += 16) {
-        uint8_t block[16];
-        eos_aes_decrypt_block(ctx, in + off, block);
+        /* Copy the ciphertext block first: with in == out, writing the
+         * plaintext overwrites the block the next one chains on. */
+        uint8_t block[16], cur[16];
+        memcpy(cur, in + off, 16);
+        eos_aes_decrypt_block(ctx, cur, block);
         for (int i=0;i<16;i++) out[off+i] = block[i] ^ prev[i];
-        memcpy(prev, in + off, 16);
+        memcpy(prev, cur, 16);
     }
 }
