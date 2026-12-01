@@ -159,8 +159,12 @@ EosResult eos_firmware_build(EosFirmware *fw) {
         if (fw->board[0]) {
             /* #148 Step 2b: the package owns its options table now;
              * the board option goes through the writer, not a direct
-             * write into an inline array. */
-            EosResult ores = eos_pkg_option_add(pkg, "board", fw->board);
+             * write into an inline array. The NuttX backend reads its
+             * <board>:<config> as "board_config" and builds sim:nsh
+             * without it, so the board goes under that key there. */
+            const char *board_key = fw->provider == EOS_RTOS_NUTTX ?
+                                    "board_config" : "board";
+            EosResult ores = eos_pkg_option_add(pkg, board_key, fw->board);
             if (ores != EOS_OK) {
                 EOS_ERROR("Firmware configure: cannot set board option");
                 eos_pkg_options_dispose(pkg);
