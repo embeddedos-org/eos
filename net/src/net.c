@@ -172,16 +172,8 @@ void eos_http_response_free(eos_http_response_t *resp)
 #define EOS_MQTT_BUFFER_SIZE 1024
 #endif
 
-#ifndef EOS_MQTT_DRAIN_BUDGET_MS
-#define EOS_MQTT_DRAIN_BUDGET_MS 100u
-#endif
-
 #ifndef EOS_MQTT_DRAIN_MAX_PACKETS
 #define EOS_MQTT_DRAIN_MAX_PACKETS 64
-#endif
-
-#ifndef EOS_MQTT_FRAME_BUDGET_MS
-#define EOS_MQTT_FRAME_BUDGET_MS 100u
 #endif
 
 #ifndef EOS_MQTT_KEEPALIVE_CEILING_FACTOR

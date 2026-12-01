@@ -123,6 +123,8 @@ typedef int eos_mqtt_handle_t;
 #define EOS_MQTT_DRAIN_BUDGET_MS 100u
 #endif
 
+/* MQTT 3.1.1 section 3.2 leaves "a reasonable amount of time" for the broker
+ * to send CONNACK to the client. */
 #ifndef EOS_MQTT_CONNACK_TIMEOUT_MS
 #define EOS_MQTT_CONNACK_TIMEOUT_MS 5000u
 #endif
