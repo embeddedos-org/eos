@@ -9,6 +9,11 @@
 #include "eos/config.h"
 #include "eos/system.h"
 #include "eos/graph.h"
+#include "eos/backend.h"
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 static int tests_run = 0;
 static int tests_passed = 0;
@@ -118,6 +123,61 @@ static void test_firmware_dry_run(void) {
     assert(res == EOS_OK);
 }
 
+#ifndef _WIN32
+/* The NuttX backend reads the board as the "board_config" option and falls
+ * back to "sim:nsh" without it. eos_firmware_build() passed the configured
+ * board only as "board", so a NuttX firmware for "stm32f4discovery:nsh" ran
+ * "./tools/configure.sh sim:nsh" and built the simulator, while the dry run
+ * printed the configured board. A stand-in configure.sh records its argument. */
+static void test_firmware_nuttx_configures_board(void) {
+    char root[256], tools[300], script[320], record[320], line[128];
+    snprintf(root, sizeof(root), "eos_fw_nuttx_%d", (int)getpid());
+    snprintf(tools, sizeof(tools), "%s/tools", root);
+    snprintf(script, sizeof(script), "%s/configure.sh", tools);
+    snprintf(record, sizeof(record), "%s/configured_board", root);
+    assert(mkdir(root, 0755) == 0);
+    assert(mkdir(tools, 0755) == 0);
+    FILE *fp = fopen(script, "w");
+    assert(fp != NULL);
+    fputs("#!/bin/sh\nprintf '%s' \"$1\" > configured_board\n", fp);
+    fclose(fp);
+    assert(chmod(script, 0755) == 0);
+
+    static EosBackend nuttx_be;
+    eos_backend_registry_init();
+    eos_backend_nuttx_init(&nuttx_be);
+    assert(eos_backend_register(&nuttx_be) == EOS_OK);
+
+    static EosConfig cfg;   /* ~4 MB: MSVC's 1 MB default stack cannot hold it */
+    memset(&cfg, 0, sizeof(cfg));
+    snprintf(cfg.workspace.build_dir, EOS_MAX_PATH, "%s/build", root);
+
+    EosRtosConfig rtos_cfg;
+    memset(&rtos_cfg, 0, sizeof(rtos_cfg));
+    rtos_cfg.provider = EOS_RTOS_NUTTX;
+    strncpy(rtos_cfg.board, "stm32f4discovery:nsh", EOS_MAX_NAME - 1);
+    strncpy(rtos_cfg.entry, root, EOS_MAX_PATH - 1);
+
+    static EosFirmware fw;
+    assert(eos_firmware_init(&fw, &rtos_cfg, &cfg) == EOS_OK);
+    /* Configure is what is under test; the make that follows has no tree
+     * to build and fails, which is expected here. */
+    (void)eos_firmware_build(&fw);
+
+    fp = fopen(record, "r");
+    assert(fp != NULL);
+    assert(fgets(line, sizeof(line), fp) != NULL);
+    fclose(fp);
+    assert(strcmp(line, "stm32f4discovery:nsh") == 0);
+
+    remove(record);
+    remove(script);
+    rmdir(tools);
+    rmdir(root);
+    eos_backend_registry_init();
+}
+#endif
+
 static void test_hybrid_init(void) {
     static EosConfig cfg;   /* ~4 MB: MSVC's 1 MB default stack cannot hold it */
     memset(&cfg, 0, sizeof(cfg));
@@ -192,6 +252,9 @@ int main(void) {
     TEST(test_arm_cortex_arch);
     TEST(test_firmware_init);
     TEST(test_firmware_dry_run);
+#ifndef _WIN32
+    TEST(test_firmware_nuttx_configures_board);
+#endif
     TEST(test_hybrid_init);
     TEST(test_firmware_graph_node);
     TEST(test_config_load_rtos);
