@@ -158,7 +158,8 @@ static void parse_args(CliArgs *args, int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (!args->command && argv[i][0] != '-') {
             args->command = argv[i];
-            if (strcmp(args->command, "add") == 0 && i + 1 < argc) {
+            if (strcmp(args->command, "add") == 0 && i + 1 < argc &&
+                argv[i + 1][0] != '-') {
                 args->add_package = argv[++i];
             }
             if (strcmp(args->command, "firmware") == 0 && i + 1 < argc &&
