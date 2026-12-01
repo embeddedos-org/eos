@@ -121,9 +121,14 @@ static EosResult freertos_install(EosBackend *self, const char *build_dir,
     eos_shell_cmd_arg(&cmd, install_dir);
     eos_shell_cmd_text(&cmd, " && find ");
     eos_shell_cmd_arg(&cmd, build_dir);
-    eos_shell_cmd_text(&cmd, " -maxdepth 2 \\( -name '*.bin' -o -name '*.elf' -o -name '*.hex' \\) -exec cp {} ");
+    /* "-exec ... {} +", not "\;": find ignores the exit status of a "\;"
+     * command, so a failed cp was reported as a good install. With "+" a
+     * failed cp makes find exit non-zero, as a failed copy does on Windows.
+     * cp takes the destination last, so a POSIX sh passes it as $0. -type f
+     * skips directories, as the Windows branch does. */
+    eos_shell_cmd_text(&cmd, " -maxdepth 2 -type f \\( -name '*.bin' -o -name '*.elf' -o -name '*.hex' \\) -exec sh -c 'cp \"$@\" \"$0\"/' ");
     eos_shell_cmd_arg(&cmd, install_dir);
-    eos_shell_cmd_text(&cmd, "/ \\;");
+    eos_shell_cmd_text(&cmd, " {} +");
     return eos_shell_cmd_run(&cmd, "FreeRTOS install");
 #endif
 }
