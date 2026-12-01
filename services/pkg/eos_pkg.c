@@ -1339,11 +1339,24 @@ int eos_pkg_run(const eapp_db_t *db, const char *package_id, int argc, char **ar
     }
     spawn_argv[argc + 1] = NULL;
 
-    intptr_t pid = _spawnvp(_P_NOWAIT, binary_path, (const char *const *)spawn_argv);
+    /* _spawnvp() with _P_NOWAIT returns a process HANDLE, not a PID:
+     * the pidfile must hold the real PID, which stop() hands to
+     * OpenProcess(). */
+    intptr_t child = _spawnvp(_P_NOWAIT, binary_path, (const char *const *)spawn_argv);
     free(spawn_argv);
 
-    if (pid == -1) {
+    if (child == -1) {
         fprintf(stderr, "eos-pkg: failed to launch '%s'\n", binary_path);
+        pkg->state = EAPP_STATE_ERROR;
+        return -1;
+    }
+
+    DWORD pid = GetProcessId((HANDLE)child);
+    if (pid == 0) {
+        fprintf(stderr, "eos-pkg: cannot get pid for '%s' -- stopping it\n",
+                pkg->name);
+        (void)TerminateProcess((HANDLE)child, 1);
+        CloseHandle((HANDLE)child);
         pkg->state = EAPP_STATE_ERROR;
         return -1;
     }
@@ -1353,15 +1366,19 @@ int eos_pkg_run(const eapp_db_t *db, const char *package_id, int argc, char **ar
      * find it. If the record cannot be written, the launch is undone
      * rather than reported as running with no way to stop it. */
     if (eos_pkg_write_pidfile(pkg, (long long)pid) != 0) {
-        fprintf(stderr, "eos-pkg: cannot record pid %lld for '%s' -- stopping it\n",
-                (long long)pid, pkg->name);
-        (void)TerminateProcess((HANDLE)pid, 1);
+        fprintf(stderr, "eos-pkg: cannot record pid %lu for '%s' -- stopping it\n",
+                (unsigned long)pid, pkg->name);
+        (void)TerminateProcess((HANDLE)child, 1);
+        CloseHandle((HANDLE)child);
         pkg->state = EAPP_STATE_ERROR;
         return -1;
     }
+    /* The spawn handle is no longer needed: stop() is usually a later
+     * process and reaches the child by PID, not by this handle. */
+    CloseHandle((HANDLE)child);
 
     pkg->state = EAPP_STATE_RUNNING;
-    printf("eos-pkg: launched '%s' (pid %lld)\n", pkg->name, (long long)pid);
+    printf("eos-pkg: launched '%s' (pid %lu)\n", pkg->name, (unsigned long)pid);
     if (eos_pkg_save_db(db) != 0) {
         fprintf(stderr, "eos-pkg: warning -- failed to save database\n");
     }
@@ -1487,7 +1504,16 @@ int eos_pkg_stop(const eapp_db_t *db, const char *package_id)
             }
             /* It exited between the open and the terminate: already gone. */
         } else {
-            (void)WaitForSingleObject(h, 5000);
+            /* TerminateProcess only starts the kill: if the process is
+             * still there after the wait, do not claim it stopped --
+             * leave the pidfile and the RUNNING state so a later
+             * stop() can retry. */
+            if (WaitForSingleObject(h, 5000) != WAIT_OBJECT_0) {
+                fprintf(stderr, "eos-pkg: process %lld for '%s' is still running\n",
+                        pid_ll, pkg->name);
+                CloseHandle(h);
+                return -1;
+            }
         }
         CloseHandle(h);
     }
