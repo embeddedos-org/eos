@@ -438,6 +438,13 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(test_pkg_envelope_caps test_pkg_envelope_caps.c)
     target_link_libraries(test_pkg_envelope_caps PRIVATE eos_eapp eos_crypto)
     add_test(NAME test_pkg_envelope_caps COMMAND test_pkg_envelope_caps)
+
+    # --- test_pkg_stop_pid: eos_pkg_stop kills the recorded PID, not a name ---
+    # run() records the child PID and persists RUNNING; stop() signals
+    # exactly that PID and refuses fail-closed with no PID record.
+    add_executable(test_pkg_stop_pid test_pkg_stop_pid.c)
+    target_link_libraries(test_pkg_stop_pid PRIVATE eos_eapp eos_crypto)
+    add_test(NAME test_pkg_stop_pid COMMAND test_pkg_stop_pid)
 endif()
 
 # --- test_package: Package management ---

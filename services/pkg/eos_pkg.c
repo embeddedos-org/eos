@@ -14,6 +14,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <limits.h>
 #include <time.h>
 #include <sys/stat.h>
 
@@ -51,8 +52,6 @@
   #include <dirent.h>
   #include <errno.h>
   #include <fcntl.h>
-  #include <spawn.h>
-  extern char **environ;
   #define EOS_PATH_SEP   '/'
   #define eos_mkdir(p)   mkdir(p, 0755)
   #define eos_access(p,m) access(p, m)
@@ -175,16 +174,18 @@ static int eos_rmdir_recursive(const char *path)
  * outside apps_dir, and a 64-byte field with no terminator was printed and
  * joined into paths past the end of the struct. install_path used to be
  * handed to `rm -rf "..."` through system(), so a quote in package_id
- * reached a shell as well; removal is a walk in C now and stop() hands the
- * name to pkill as an argv element, so no field reaches a shell at all.
+ * reached a shell as well; removal is a walk in C now and stop() kills
+ * the PID run() recorded, so no field reaches a shell -- or a
+ * name-pattern process killer -- at all.
  *
  * Each field is a single path component: terminated, non-empty, made of
  * [A-Za-z0-9._-] only, not "." or "..", and not starting with '-'. A
- * leading '-' would reach pkill/taskkill as an option ("-u0" makes
- * `pkill -f -u0` signal every root process). Nothing else is a name. The
- * rule is applied where a header is read (verify, install, update) and
- * where a db record is read (load_db), so a record an earlier version
- * wrote from an unvalidated header is dropped rather than acted on.
+ * leading '-' is refused with the rest of the rule: names are path
+ * components, and a name that could be read as an option must never
+ * reach an argv. Nothing else is a name. The rule is applied where a
+ * header is read (verify, install, update) and where a db record is read
+ * (load_db), so a record an earlier version wrote from an unvalidated
+ * header is dropped rather than acted on.
  * -------------------------------------------------------------------------- */
 static bool eos_pkg_field_is_component(const char *field, size_t field_sz)
 {
@@ -1110,6 +1111,118 @@ int eos_pkg_info(const eapp_db_t *db, const char *package_id)
 }
 
 /* --------------------------------------------------------------------------
+ * The recorded-PID file (foundation PR-EOS-5, S-07)
+ *
+ * run() forks/spawns the binary and used to print the child PID and drop
+ * it: the record had no PID field, no file held one, and run() never
+ * saved the database, so even the RUNNING state was lost across CLI
+ * invocations. stop() then ran `pkill -f -- <name>` -- a full-command-
+ * line regex against every process, with '.' (a wildcard) in the name
+ * charset -- so it could kill unrelated processes whose command line
+ * contained the name and miss the package itself.
+ *
+ * run() now writes the child PID to <install_path>/.eos-pkg.pid and
+ * persists the RUNNING state, and stop() signals exactly that PID. A
+ * pidfile -- not a new eapp_package_t field -- keeps the version-1
+ * .eapp_db record format untouched, so databases written by earlier
+ * versions keep parsing. The file lives inside the install directory,
+ * so remove() takes it with the tree and update() takes it with the old
+ * version. Its content is one decimal PID and a newline; anything else
+ * is a corrupt record and stop() refuses to act on it.
+ * -------------------------------------------------------------------------- */
+#define EOS_PKG_PIDFILE_NAME ".eos-pkg.pid"
+#define EOS_PKG_STOP_GRACE_MS 2000
+
+static int eos_pkg_pidfile_path(const eapp_package_t *pkg, char *out, size_t out_sz)
+{
+    int n = snprintf(out, out_sz, "%s%c%s",
+                     pkg->install_path, EOS_PATH_SEP, EOS_PKG_PIDFILE_NAME);
+    if (n < 0 || (size_t)n >= out_sz) return -1;
+    return 0;
+}
+
+static int eos_pkg_write_pidfile(const eapp_package_t *pkg, long long pid)
+{
+    char path[EAPP_MAX_PATH + sizeof(EOS_PKG_PIDFILE_NAME) + 2];
+    FILE *f;
+
+    if (eos_pkg_pidfile_path(pkg, path, sizeof(path)) != 0) return -1;
+    f = fopen(path, "w");
+    if (!f) return -1;
+    (void)fprintf(f, "%lld\n", pid);
+    if (fclose(f) != 0) {
+        remove(path);
+        return -1;
+    }
+    return 0;
+}
+
+/* The PID run() recorded, or -1 when there is no usable record: no file,
+ * an unreadable file, a non-numeric line, a non-positive value, or
+ * trailing junk after the number. */
+static long long eos_pkg_read_pidfile(const eapp_package_t *pkg)
+{
+    char path[EAPP_MAX_PATH + sizeof(EOS_PKG_PIDFILE_NAME) + 2];
+    char buf[32];
+    char *end = NULL;
+    long long pid;
+    FILE *f;
+
+    if (eos_pkg_pidfile_path(pkg, path, sizeof(path)) != 0) return -1;
+    f = fopen(path, "r");
+    if (!f) return -1;
+    if (fgets(buf, sizeof(buf), f) == NULL) {
+        fclose(f);
+        return -1;
+    }
+    fclose(f);
+    pid = strtoll(buf, &end, 10);
+    if (end == buf || pid <= 0) return -1;
+    while (*end == ' ' || *end == '\t') end++;
+    if (*end != '\n' && *end != '\0') return -1;
+    return pid;
+}
+
+/* The recorded process is already gone: drop the record and the state,
+ * and report the package stopped rather than failing. */
+static int eos_pkg_stop_clear_dead(const eapp_db_t *db, eapp_package_t *pkg,
+                                   const char *pid_path)
+{
+    remove(pid_path);
+    pkg->state = EAPP_STATE_INSTALLED;
+    if (eos_pkg_save_db(db) != 0) {
+        fprintf(stderr, "eos-pkg: warning -- failed to save database\n");
+    }
+    printf("eos-pkg: stopped '%s' (process already exited)\n", pkg->name);
+    return 0;
+}
+
+#if defined(__linux__) || defined(__APPLE__) || defined(__unix__)
+/* True when pid no longer names a live process. A child of this process
+ * is reaped when found dead, so a zombie is not mistaken for alive; a
+ * process that is not our child is observed with kill(pid, 0). */
+static bool eos_pkg_pid_is_gone(pid_t pid)
+{
+    int status;
+    if (waitpid(pid, &status, WNOHANG) == pid) return true;
+    if (kill(pid, 0) != 0 && errno == ESRCH) return true;
+    return false;
+}
+
+/* Poll until pid is gone, or the timeout (milliseconds) runs out. */
+static int eos_pkg_wait_pid_gone(pid_t pid, int timeout_ms)
+{
+    int waited = 0;
+    while (waited < timeout_ms) {
+        if (eos_pkg_pid_is_gone(pid)) return 0;
+        usleep(50000);
+        waited += 50;
+    }
+    return eos_pkg_pid_is_gone(pid) ? 0 : -1;
+}
+#endif
+
+/* --------------------------------------------------------------------------
  * eos_pkg_run — launch a package binary
  * -------------------------------------------------------------------------- */
 /* Capabilities this loader build can actually enforce on a child process
@@ -1211,8 +1324,23 @@ int eos_pkg_run(const eapp_db_t *db, const char *package_id, int argc, char **ar
         return -1;
     }
 
+    /* Record the child before reporting it running: stop() signals
+     * exactly this PID, and the record is what a later process uses to
+     * find it. If the record cannot be written, the launch is undone
+     * rather than reported as running with no way to stop it. */
+    if (eos_pkg_write_pidfile(pkg, (long long)pid) != 0) {
+        fprintf(stderr, "eos-pkg: cannot record pid %lld for '%s' -- stopping it\n",
+                (long long)pid, pkg->name);
+        (void)TerminateProcess((HANDLE)pid, 1);
+        pkg->state = EAPP_STATE_ERROR;
+        return -1;
+    }
+
     pkg->state = EAPP_STATE_RUNNING;
     printf("eos-pkg: launched '%s' (pid %lld)\n", pkg->name, (long long)pid);
+    if (eos_pkg_save_db(db) != 0) {
+        fprintf(stderr, "eos-pkg: warning -- failed to save database\n");
+    }
 
 #elif defined(__linux__) || defined(__APPLE__) || defined(__unix__)
     pid_t pid = fork();
@@ -1238,8 +1366,25 @@ int eos_pkg_run(const eapp_db_t *db, const char *package_id, int argc, char **ar
         _exit(127);
     }
 
+    /* Record the child before reporting it running: stop() signals
+     * exactly this PID, and the record is what a later process uses to
+     * find it. If the record cannot be written, the launch is undone
+     * rather than reported as running with no way to stop it. */
+    if (eos_pkg_write_pidfile(pkg, (long long)pid) != 0) {
+        int status;
+        fprintf(stderr, "eos-pkg: cannot record pid %d for '%s' -- stopping it\n",
+                (int)pid, pkg->name);
+        (void)kill(pid, SIGKILL);
+        (void)waitpid(pid, &status, 0);
+        pkg->state = EAPP_STATE_ERROR;
+        return -1;
+    }
+
     pkg->state = EAPP_STATE_RUNNING;
     printf("eos-pkg: launched '%s' (pid %d)\n", pkg->name, (int)pid);
+    if (eos_pkg_save_db(db) != 0) {
+        fprintf(stderr, "eos-pkg: warning -- failed to save database\n");
+    }
 
 #else
     fprintf(stderr, "eos-pkg: process launch not supported on this platform\n");
@@ -1270,33 +1415,111 @@ int eos_pkg_stop(const eapp_db_t *db, const char *package_id)
         return -1;
     }
 
-    /* The name is one path component (install and load_db both hold it to
-     * that), and it is handed to the process killer as an argv element,
-     * not through a shell line. */
-#if defined(_WIN32)
-    {
-        const char *const argv[] = { "taskkill", "/IM", pkg->name, "/F", NULL };
-        (void)_spawnvp(_P_WAIT, argv[0], argv);
+    /* Stop signals exactly the process run() recorded, by PID -- never by
+     * name. A name is a pattern to pkill -f (and a wildcard at that: '.'
+     * is in the name charset), so killing by name can signal unrelated
+     * processes whose command line contains the name and miss the
+     * package itself. With no PID record there is nothing safe to
+     * signal: refuse, fail-closed, and leave the state alone. */
+    char pid_path[EAPP_MAX_PATH + sizeof(EOS_PKG_PIDFILE_NAME) + 2];
+    if (eos_pkg_pidfile_path(pkg, pid_path, sizeof(pid_path)) != 0) {
+        fprintf(stderr, "eos-pkg: cannot stop '%s': install path too long for a pid record\n",
+                pkg->name);
+        return -1;
     }
-    pkg->state = EAPP_STATE_INSTALLED;
-    printf("eos-pkg: stopped '%s'\n", pkg->name);
+
+    long long pid_ll = eos_pkg_read_pidfile(pkg);
+    if (pid_ll <= 0) {
+        fprintf(stderr, "eos-pkg: cannot stop '%s': no recorded process id "
+                        "(the package was started before PIDs were recorded, "
+                        "or its record is missing or corrupt); refusing to kill by name\n",
+                pkg->name);
+        return -1;
+    }
+
+#if defined(_WIN32)
+    if (pid_ll > 0xFFFFFFFFLL) {
+        fprintf(stderr, "eos-pkg: recorded pid %lld for '%s' is not a process id\n",
+                pid_ll, pkg->name);
+        return -1;
+    }
+    {
+        HANDLE h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, (DWORD)pid_ll);
+        if (!h) {
+            if (GetLastError() == ERROR_INVALID_PARAMETER) {
+                /* No such process: the package is already gone. */
+                return eos_pkg_stop_clear_dead(db, pkg, pid_path);
+            }
+            fprintf(stderr, "eos-pkg: cannot open process %lld for '%s' (error %lu)\n",
+                    pid_ll, pkg->name, (unsigned long)GetLastError());
+            return -1;
+        }
+        if (!TerminateProcess(h, 1)) {
+            if (WaitForSingleObject(h, 0) != WAIT_OBJECT_0) {
+                fprintf(stderr, "eos-pkg: cannot terminate process %lld for '%s' (error %lu)\n",
+                        pid_ll, pkg->name, (unsigned long)GetLastError());
+                CloseHandle(h);
+                return -1;
+            }
+            /* It exited between the open and the terminate: already gone. */
+        } else {
+            (void)WaitForSingleObject(h, 5000);
+        }
+        CloseHandle(h);
+    }
 
 #elif defined(__linux__) || defined(__APPLE__) || defined(__unix__)
-    {
-        char *const argv[] = { "pkill", "-f", "--", pkg->name, NULL };
-        pid_t pid;
-        int status;
-        if (posix_spawnp(&pid, argv[0], NULL, NULL, argv, environ) == 0)
-            (void)waitpid(pid, &status, 0);
+    if (pid_ll > (long long)INT_MAX) {
+        fprintf(stderr, "eos-pkg: recorded pid %lld for '%s' is not a process id\n",
+                pid_ll, pkg->name);
+        return -1;
     }
-    pkg->state = EAPP_STATE_INSTALLED;
-    printf("eos-pkg: stopped '%s'\n", pkg->name);
+    {
+        pid_t pid = (pid_t)pid_ll;
+        if (kill(pid, 0) != 0) {
+            if (errno == ESRCH) {
+                /* Already dead: clear the record, do not report failure. */
+                return eos_pkg_stop_clear_dead(db, pkg, pid_path);
+            }
+            fprintf(stderr, "eos-pkg: cannot signal process %d for '%s': %s\n",
+                    (int)pid, pkg->name, strerror(errno));
+            return -1;
+        }
+        if (kill(pid, SIGTERM) != 0) {
+            if (errno == ESRCH) {
+                /* Died between the check and the signal: same, already gone. */
+                return eos_pkg_stop_clear_dead(db, pkg, pid_path);
+            }
+            fprintf(stderr, "eos-pkg: cannot signal process %d for '%s': %s\n",
+                    (int)pid, pkg->name, strerror(errno));
+            return -1;
+        }
+        if (eos_pkg_wait_pid_gone(pid, EOS_PKG_STOP_GRACE_MS) != 0) {
+            /* Still there after the grace period: escalate once. */
+            if (kill(pid, SIGKILL) != 0 && errno != ESRCH) {
+                fprintf(stderr, "eos-pkg: cannot kill process %d for '%s': %s\n",
+                        (int)pid, pkg->name, strerror(errno));
+                return -1;
+            }
+            if (eos_pkg_wait_pid_gone(pid, EOS_PKG_STOP_GRACE_MS) != 0) {
+                fprintf(stderr, "eos-pkg: process %d for '%s' is still running\n",
+                        (int)pid, pkg->name);
+                return -1;
+            }
+        }
+    }
 
 #else
     fprintf(stderr, "eos-pkg: stop not supported on this platform\n");
     return -1;
 #endif
 
+    remove(pid_path);
+    pkg->state = EAPP_STATE_INSTALLED;
+    if (eos_pkg_save_db(db) != 0) {
+        fprintf(stderr, "eos-pkg: warning -- failed to save database\n");
+    }
+    printf("eos-pkg: stopped '%s'\n", pkg->name);
     return 0;
 }
 
