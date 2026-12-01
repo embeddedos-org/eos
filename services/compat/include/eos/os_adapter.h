@@ -30,6 +30,7 @@ extern "C" {
 
 #ifndef EOS_MAX_OS_ADAPTERS
 #define EOS_MAX_OS_ADAPTERS  4
+#endif
 
 /**
  * @brief Block until the operation succeeds, with no timeout.
@@ -43,7 +44,6 @@ extern "C" {
 
 /** @brief Return immediately if the operation would block. */
 #define EOS_OSA_NO_WAIT      0U
-#endif
 
 /* ============================================================
  * OS Adapter — single monolithic function pointer struct
