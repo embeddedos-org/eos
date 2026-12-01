@@ -404,6 +404,41 @@ static void test_ping_and_disconnect(void)
           "A truncated packet is incomplete");
 }
 
+/* ----------------------------------------------------------------
+ * Reserved fixed-header flags (MQTT-2.2.2-2): CONNACK, PUBACK,
+ * SUBACK and UNSUBACK must carry 0000 in the low nibble. Each case
+ * is a packet the decoder accepts, with one reserved bit set.
+ * ---------------------------------------------------------------- */
+static void test_reserved_header_flags(void)
+{
+    SECTION("Reserved fixed-header flags");
+
+    eos_mqtt_connack_t ack;
+    static const uint8_t connack[] = {0x21, 0x02, 0x00, 0x00};
+    CHECK(eos_mqtt_decode_connack(connack, sizeof(connack), &ack)
+              == EOS_MQTT_MALFORMED,
+          "CONNACK with a reserved header flag set is malformed");
+
+    uint16_t packet_id = 0;
+    static const uint8_t puback[] = {0x42, 0x02, 0x12, 0x34};
+    CHECK(eos_mqtt_decode_packet_id(puback, sizeof(puback),
+                                    EOS_MQTT_PKT_PUBACK, &packet_id)
+              == EOS_MQTT_MALFORMED,
+          "PUBACK with a reserved header flag set is malformed");
+
+    static const uint8_t unsuback[] = {0xB8, 0x02, 0x00, 0x07};
+    CHECK(eos_mqtt_decode_packet_id(unsuback, sizeof(unsuback),
+                                    EOS_MQTT_PKT_UNSUBACK, &packet_id)
+              == EOS_MQTT_MALFORMED,
+          "UNSUBACK with a reserved header flag set is malformed");
+
+    eos_mqtt_suback_t suback;
+    static const uint8_t suback_bytes[] = {0x94, 0x03, 0x00, 0x07, 0x01};
+    CHECK(eos_mqtt_decode_suback(suback_bytes, sizeof(suback_bytes),
+                                 &suback) == EOS_MQTT_MALFORMED,
+          "SUBACK with a reserved header flag set is malformed");
+}
+
 int main(void)
 {
     printf("================================================\n");
@@ -417,6 +452,7 @@ int main(void)
     test_publish_malformed();
     test_subscribe_family();
     test_ping_and_disconnect();
+    test_reserved_header_flags();
 
     printf("\n================================================\n");
     if (fail_count == 0)
