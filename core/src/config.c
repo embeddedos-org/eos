@@ -156,7 +156,7 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
 
         int indent = indent_level(line);
         char key[EOS_MAX_NAME] = {0};
-        char val[EOS_MAX_PATH] = {0};
+        char val[EOS_MAX_URL] = {0}; /* widest destination: package source */
 
         /* list item: "- something" */
         if (trimmed[0] == '-') {
