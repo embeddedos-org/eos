@@ -320,9 +320,15 @@ void eos_gdb_handle_exception(EosGdbStub *stub, int signal) {
 }
 
 int eos_gdb_add_breakpoint(EosGdbStub *stub, uint32_t addr) {
-    if (!stub || stub->bp_count >= 16) return -1;
+    if (!stub) return -1;
+    /* Duplicates first: re-setting a breakpoint already in a full table
+     * needs no free slot, and refusing it made GDB report a breakpoint that
+     * is in fact set as failed. */
     for (int i = 0; i < stub->bp_count; i++)
         if (stub->breakpoints[i] == addr) return 0;
+    if (stub->bp_count >= (int)(sizeof(stub->breakpoints) /
+                                sizeof(stub->breakpoints[0])))
+        return -1;
     stub->breakpoints[stub->bp_count++] = addr;
     return 0;
 }

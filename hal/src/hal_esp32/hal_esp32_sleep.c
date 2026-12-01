@@ -202,10 +202,16 @@ int eos_esp32_light_sleep_us(uint64_t us)
 
 int eos_esp32_deep_sleep_us(uint64_t us)
 {
-    (void)eos_esp32_irq_save();
+    /* Kept, not discarded: both -1 returns below hand the caller back the
+     * interrupt state it came in with. Discarding it returned with level-1
+     * interrupts masked for good -- no tick, no yield, no scheduling. */
+    uint32_t crit = eos_esp32_irq_save();
     uart0_flush();
     eos_esp32_rtc_slow_hz();                       /* measured before the timer is armed */
-    if (arm_timer(us) != 0) return -1;
+    if (arm_timer(us) != 0) {
+        eos_esp32_irq_restore(crit);
+        return -1;
+    }
     keep_rtc_memory();
     REG32(RTC_CNTL_STORE6) = 0;                    /* no wake stub: a normal boot */
     REG32(RTC_CNTL_DIG_ISO) &= ~(DIG_ISO_DG_PAD_FORCE_ISO | DIG_ISO_DG_PAD_FORCE_NOISO);
@@ -215,7 +221,11 @@ int eos_esp32_deep_sleep_us(uint64_t us)
     REG32(RTC_CNTL_DIG_PWC) = dig;
     REG32(RTC_CNTL_PWC) |= PWC_PD_EN;              /* RTC peripherals off */
     if (EOS_ESP32_CPU_MHZ != 40U) esp32_clock_to_xtal();
-    /* Deep sleep ends in a reset; getting here means it was rejected. */
+    /* Deep sleep ends in a reset; getting here means it was rejected. Back
+     * to the PLL as light sleep does: every CCOUNT timeout assumes
+     * EOS_ESP32_CPU_MHZ, and on the crystal each ran that many times long. */
     (void)sleep_start();
+    if (EOS_ESP32_CPU_MHZ != 40U) esp32_clock_to_pll(EOS_ESP32_CPU_MHZ);
+    eos_esp32_irq_restore(crit);
     return -1;
 }

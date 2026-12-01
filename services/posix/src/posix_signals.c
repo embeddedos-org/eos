@@ -111,7 +111,11 @@ int raise(int sig) {
     ensure_init();
     if (!is_supported_signal(sig)) return -1;
 
+    /* As signal(), sigaction(), kill() and alarm() do: with no current task
+     * eos_task_get_current() answers 0xFF, which indexed sig_state far past
+     * its end and called whatever lay there as a handler. */
     uint8_t tid = eos_task_get_current();
+    if (tid >= EOS_MAX_TASKS) return -1;
     deliver_signal(tid, sig);
     return 0;
 }

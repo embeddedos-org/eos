@@ -118,8 +118,16 @@ int open(const char *path, int flags) {
     int fh = eos_fs_open(path, posix_to_fs_flags(flags));
     if (fh < 0) return -ENOENT;
 
+    /* Closed on -EMFILE: leaking it exhausted the filesystem's own, smaller
+     * handle table after a few refusals. Looking up the descriptor first
+     * would avoid the open, but alloc_fd() reserves nothing, and that order
+     * would leave the whole of eos_fs_open() between finding a free slot
+     * and taking it. */
     int fd = alloc_fd();
-    if (fd < 0) return -EMFILE;
+    if (fd < 0) {
+        if (eos_fs_close) eos_fs_close(fh);
+        return -EMFILE;
+    }
 
     posix_fd_table[fd].type   = EOS_FD_TYPE_FILE;
     posix_fd_table[fd].handle = fh;
