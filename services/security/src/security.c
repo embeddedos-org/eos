@@ -35,7 +35,10 @@ int eos_secureboot_verify_image(EosSecureBoot *sb, const char *image_path,
     strncpy(sb->sig_path, sig_path, sizeof(sb->sig_path) - 1);
     strncpy(sb->pubkey_path, pubkey_path, sizeof(sb->pubkey_path) - 1);
 
-    /* Hash the image */
+    /* Hash the image. Clear the previous hash first: on a reused struct a
+     * failure below would otherwise leave the last image's digest beside
+     * this image's path. */
+    sb->hash[0] = '\0';
     char hex[EOS_SHA256_HEX_SIZE];
     if (eos_sha256_file(image_path, hex) != 0) {
         sb->status = EOS_BOOT_FAILED;
