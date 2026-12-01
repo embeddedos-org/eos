@@ -81,6 +81,11 @@ static int alloc_fd(void) { for (int i = 0; i < EOS_FILE_MAX; i++) if (!g_fds[i]
 
 eos_file_t eos_fs_open(const char *path, uint32_t flags) {
     if (!g_init || eos_fs_validate_path(path) != 0) return EOS_FILE_INVALID;
+    /* The open flags are access control, not hints: an open naming neither
+     * read nor write access, and O_TRUNC without write access (truncation
+     * is a write), are rejected before any inode is created or touched. */
+    if (!(flags & (EOS_O_READ | EOS_O_WRITE))) return EOS_FILE_INVALID;
+    if ((flags & EOS_O_TRUNC) && !(flags & EOS_O_WRITE)) return EOS_FILE_INVALID;
     int inode = find_inode(path);
     int created = 0;
     if (inode < 0) {
@@ -91,6 +96,9 @@ eos_file_t eos_fs_open(const char *path, uint32_t flags) {
         g_inodes[inode].in_use = 1; g_inodes[inode].cap = BLOCK_SIZE;
         created = 1;
     }
+    /* A directory is not a file: it is listed with opendir/readdir, never
+     * read or written through a file descriptor. */
+    if (g_inodes[inode].is_dir) return EOS_FILE_INVALID;
     int fd = alloc_fd();
     if (fd < 0) {
         /* An inode created a moment ago has no name anyone can reach and no
@@ -116,6 +124,7 @@ int eos_fs_close(eos_file_t fd) {
 
 int eos_fs_read(eos_file_t fd, void *buf, size_t len) {
     if (fd < 0 || fd >= EOS_FILE_MAX || !g_fds[fd].in_use || !buf) return -1;
+    if (!(g_fds[fd].flags & EOS_O_READ)) return -1;
     inode_t *n = &g_inodes[g_fds[fd].inode]; uint32_t p = g_fds[fd].pos;
     if (p >= n->size) return 0;
     uint32_t avail = n->size - p; if (len > avail) len = avail;
@@ -125,6 +134,7 @@ int eos_fs_read(eos_file_t fd, void *buf, size_t len) {
 
 int eos_fs_write(eos_file_t fd, const void *data, size_t len) {
     if (fd < 0 || fd >= EOS_FILE_MAX || !g_fds[fd].in_use || !data) return -1;
+    if (!(g_fds[fd].flags & EOS_O_WRITE)) return -1;
     inode_t *n = &g_inodes[g_fds[fd].inode];
     if (g_fds[fd].flags & EOS_O_APPEND) g_fds[fd].pos = n->size;
     uint32_t p = g_fds[fd].pos;
@@ -162,6 +172,7 @@ int eos_fs_tell(eos_file_t fd, uint32_t *pos) { if (fd < 0 || fd >= EOS_FILE_MAX
 
 int eos_fs_truncate(eos_file_t fd, uint32_t size) {
     if (fd < 0 || fd >= EOS_FILE_MAX || !g_fds[fd].in_use) return -1;
+    if (!(g_fds[fd].flags & EOS_O_WRITE)) return -1;
     inode_t *n = &g_inodes[g_fds[fd].inode];
     if (size > n->cap) size = n->cap;
     if (size < n->size) {
