@@ -27,6 +27,7 @@
   #endif
   #include <windows.h>
   #include <direct.h>
+  #include <fcntl.h>
   #include <io.h>
   #include <process.h>
   #define EOS_PATH_SEP   '\\'
@@ -1147,8 +1148,31 @@ static int eos_pkg_write_pidfile(const eapp_package_t *pkg, long long pid)
     FILE *f;
 
     if (eos_pkg_pidfile_path(pkg, path, sizeof(path)) != 0) return -1;
-    f = fopen(path, "w");
-    if (!f) return -1;
+    /* The pidfile names the process stop() will signal, so it must not
+     * be world-writable: anyone able to rewrite it could point stop() at
+     * an arbitrary PID. fopen("w") would create it 0666, so create it
+     * 0600 explicitly (the mode is the point, not the open call). */
+#ifdef _WIN32
+    {
+        int fd = _open(path, _O_WRONLY | _O_CREAT | _O_TRUNC, _S_IREAD | _S_IWRITE);
+        if (fd < 0) return -1;
+        f = _fdopen(fd, "w");
+        if (!f) {
+            _close(fd);
+            return -1;
+        }
+    }
+#else
+    {
+        int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR);
+        if (fd < 0) return -1;
+        f = fdopen(fd, "w");
+        if (!f) {
+            close(fd);
+            return -1;
+        }
+    }
+#endif
     (void)fprintf(f, "%lld\n", pid);
     if (fclose(f) != 0) {
         remove(path);

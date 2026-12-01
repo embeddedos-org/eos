@@ -276,6 +276,14 @@ TEST(test_run_records_pid_and_persists_running_state)
     pid = recorded_pid();
     ASSERT(pid > 0);
     ASSERT(kill((pid_t)pid, 0) == 0);   /* the recorded PID is alive */
+    {
+        /* The pidfile names the process stop() will signal, so it must
+         * not be world-writable: anyone able to rewrite it could point
+         * stop() at an arbitrary PID (CodeQL flagged the 0666 fopen). */
+        struct stat st;
+        ASSERT(stat(PIDFILE, &st) == 0);
+        ASSERT((st.st_mode & 0777) == 0600);
+    }
 
     /* A fresh process loading the same apps dir sees RUNNING, not the
      * INSTALLED the on-disk database held before the run. */
