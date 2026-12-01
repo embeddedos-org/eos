@@ -563,6 +563,43 @@ static void test_config_load_option_overflow(void) {
     remove("test_eos_opt_overflow.yaml");
 }
 
+/* A package `source:` is stored in an EOS_MAX_URL (1024) field, but the
+ * parser's value buffer was EOS_MAX_PATH (512), so any URL of 512 bytes or
+ * more was silently cut to 511 bytes before it reached the field. */
+static void test_package_long_source_url(void) {
+    printf("test_package_long_source_url:\n");
+    static EosConfig cfg;
+
+    char url[EOS_MAX_PATH + 200];
+    const char *prefix = "https://example.com/";
+    size_t plen = strlen(prefix);
+    memcpy(url, prefix, plen);
+    memset(url + plen, 'a', sizeof(url) - plen - 1);
+    url[sizeof(url) - 1] = '\0';
+
+    FILE *fp = create_test_config_file("test_eos_long_source.yaml");
+    if (!fp) {
+        printf("  SKIP: cannot create test config file\n");
+        return;
+    }
+
+    fprintf(fp, "packages:\n");
+    fprintf(fp, "  - name: longsrc\n");
+    fprintf(fp, "    source: %s\n", url);
+    fprintf(fp, "    version: 1.0.0\n");
+    fclose(fp);
+
+    EosResult res = eos_config_load(&cfg, "test_eos_long_source.yaml");
+    ASSERT(res == EOS_OK, "long-source config loads");
+    ASSERT(cfg.package_count == 1, "one package loaded");
+    ASSERT(strlen(cfg.packages[0].source) == strlen(url),
+           "source longer than EOS_MAX_PATH is not truncated");
+    ASSERT(strcmp(cfg.packages[0].source, url) == 0, "source URL stored intact");
+    ASSERT(strcmp(cfg.packages[0].version, "1.0.0") == 0, "key after long source parsed");
+
+    remove("test_eos_long_source.yaml");
+}
+
 int main(void) {
     eos_log_set_level(EOS_LOG_ERROR);
 
@@ -577,6 +614,7 @@ int main(void) {
     test_config_load_package_overflow();
     test_package_option_accessors();
     test_config_load_option_overflow();
+    test_package_long_source_url();
     test_lockfile_freshness();
 
     printf("\n=== Results: %d/%d passed ===\n", tests_passed, tests_run);
