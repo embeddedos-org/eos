@@ -11,6 +11,7 @@
  */
 
 #include <eos/hal.h>
+#include <errno.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -218,7 +219,10 @@ static void linux_delay_ms(uint32_t ms)
     struct timespec ts;
     ts.tv_sec = ms / 1000;
     ts.tv_nsec = (ms % 1000) * 1000000L;
-    nanosleep(&ts, NULL);
+    /* nanosleep() is never restarted after a signal handler runs; it returns
+     * EINTR with the time still owed in ts. Sleep that remainder too. */
+    while (nanosleep(&ts, &ts) == -1 && errno == EINTR) {
+    }
 }
 
 static uint32_t linux_get_tick_ms(void)

@@ -11,6 +11,11 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#if EOS_HAL_HOSTED
+#include <signal.h>
+#include <sys/time.h>
+#include <time.h>
+#endif
 
 static int tests_run = 0;
 static int tests_passed = 0;
@@ -186,6 +191,47 @@ TEST(test_tick_source_advances) {
     eos_hal_deinit();
 }
 
+#if EOS_HAL_HOSTED
+/* ── eos_delay_ms() survives a signal ─────────────────────────────────────
+ *
+ * The host backend slept with a single nanosleep(&ts, NULL). nanosleep()
+ * returns -1/EINTR as soon as a handled signal arrives (it is never
+ * restarted, SA_RESTART or not), so a 100 ms delay interrupted after 10 ms
+ * returned after 10 ms.
+ */
+
+static volatile sig_atomic_t g_alarm_fired;
+
+static void on_alarm(int sig) { (void)sig; g_alarm_fired = 1; }
+
+TEST(test_delay_is_not_cut_short_by_a_signal) {
+    struct sigaction sa, old_sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = on_alarm;
+    sigemptyset(&sa.sa_mask);
+    ASSERT(sigaction(SIGALRM, &sa, &old_sa) == 0);
+
+    struct itimerval it;
+    memset(&it, 0, sizeof(it));
+    it.it_value.tv_usec = 10000; /* one shot, 10 ms into a 100 ms delay */
+
+    ASSERT(eos_hal_init() == 0);
+    g_alarm_fired = 0;
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    ASSERT(setitimer(ITIMER_REAL, &it, NULL) == 0);
+    eos_delay_ms(100);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    eos_hal_deinit();
+    sigaction(SIGALRM, &old_sa, NULL);
+
+    long elapsed_ms = (long)(t1.tv_sec - t0.tv_sec) * 1000L +
+                      (t1.tv_nsec - t0.tv_nsec) / 1000000L;
+    ASSERT(g_alarm_fired == 1);
+    ASSERT(elapsed_ms >= 100);
+}
+#endif /* EOS_HAL_HOSTED */
+
 TEST(test_an_application_backend_is_not_overridden) {
     /* The default fills an empty slot; it does not outrank a choice. */
     g_custom_init_calls = 0;
@@ -202,6 +248,11 @@ int main(void) {
      * and quietly stop testing platform selection at all. */
     run_test_init_selects_the_platform_backend();
     run_test_tick_source_advances();
+#if EOS_HAL_HOSTED
+    /* Also needs the platform backend, so it runs before setup(). */
+    run_test_delay_is_not_cut_short_by_a_signal();
+    tests_run++;
+#endif
 
     run_test_init_deinit();
     run_test_gpio_write_read();
@@ -209,7 +260,7 @@ int main(void) {
     run_test_tick_counter();
     run_test_an_application_backend_is_not_overridden();
     run_test_no_backend();
-    tests_run = 8;
+    tests_run += 8;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
