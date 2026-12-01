@@ -1001,6 +1001,14 @@ int eos_pkg_update(eapp_db_t *db, const char *eapp_path)
         return -1;
     }
 
+    /* remove() below refuses a running package, but it would see the
+     * UPDATING state set next, not RUNNING -- so refuse here, first. */
+    if (existing->state == EAPP_STATE_RUNNING) {
+        fprintf(stderr, "eos-pkg: cannot update '%s' — still running (stop it first)\n",
+                hdr.package_id);
+        return -1;
+    }
+
     existing->state = EAPP_STATE_UPDATING;
     eos_pkg_save_db(db);
 

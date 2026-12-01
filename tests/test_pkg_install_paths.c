@@ -485,6 +485,24 @@ TEST(test_install_fails_cleanly_when_the_binary_cannot_be_created)
     ASSERT(eos_test_rmdir(APPS_DIR "/" GOOD_ID "/" GOOD_NAME) == 0);
 }
 
+/* remove() refuses a RUNNING package ("stop it first"), but update() set the
+ * record to UPDATING before calling remove(), so the guard never saw RUNNING:
+ * update() deleted and replaced a running package's files and returned 0. */
+TEST(test_update_refuses_a_running_package)
+{
+    eapp_db_t db;
+    fresh_db(&db);
+    write_eapp_with_strings(GOOD_NAME, GOOD_ID);
+    ASSERT(eos_pkg_install(&db, EAPP_PATH) == 0);
+    db.packages[0].state = EAPP_STATE_RUNNING;
+
+    ASSERT(eos_pkg_update(&db, EAPP_PATH) != 0);
+    ASSERT(db.count == 1);
+    ASSERT(db.packages[0].state == EAPP_STATE_RUNNING);
+    ASSERT(eos_pkg_remove(&db, GOOD_ID) != 0);
+    ASSERT(path_exists(APPS_DIR "/" GOOD_ID "/" GOOD_NAME));
+}
+
 /* The control: the same signed payload under a plain reverse-DNS id and a
  * name with every allowed punctuation character installs where it should. */
 TEST(test_install_accepts_a_plain_name)
@@ -515,6 +533,7 @@ int main(void)
     run_test_load_db_drops_a_record_that_would_reach_a_shell();
     run_test_remove_deletes_the_package_tree_and_nothing_else();
     run_test_install_fails_cleanly_when_the_binary_cannot_be_created();
+    run_test_update_refuses_a_running_package();
     run_test_install_accepts_a_plain_name();
     clean_fixture();
     printf("%d/%d tests passed\n", tests_passed, tests_run);
