@@ -67,6 +67,33 @@ TEST(test_secureboot_dump_null) {
     ASSERT(1);
 }
 
+/* sb->hash must describe sb->image_path. Verifying a readable image records
+ * its hash; re-verifying the same struct against an image that cannot be
+ * hashed used to return before touching sb->hash, so the struct reported the
+ * new path alongside the previous image's digest. */
+TEST(test_secureboot_failed_hash_clears_stale_hash) {
+    const char *img = "eos_test_secureboot_img.bin";
+    FILE *fp = fopen(img, "wb");
+    ASSERT(fp != NULL);
+    fputs("firmware", fp);
+    fclose(fp);
+
+    EosSecureBoot sb;
+    eos_secureboot_init(&sb);
+    /* No signature file: fails after the image has been hashed. */
+    ASSERT(eos_secureboot_verify_image(&sb, img, "eos_test_no_such.sig",
+                                       "eos_test_no_such.key") == -1);
+    remove(img);
+    ASSERT(sb.hash[0] != '\0');
+
+    ASSERT(eos_secureboot_verify_image(&sb, "eos_test_no_such.img",
+                                       "eos_test_no_such.sig",
+                                       "eos_test_no_such.key") == -1);
+    ASSERT(sb.status == EOS_BOOT_FAILED);
+    ASSERT(strcmp(sb.image_path, "eos_test_no_such.img") == 0);
+    ASSERT(sb.hash[0] == '\0');
+}
+
 TEST(test_keystore_add_find) {
     EosKeyStore ks;
     eos_keystore_init(&ks, NULL);
@@ -212,6 +239,7 @@ int main(void) {
     run_test_secureboot_init();
     run_test_secureboot_null_paths();
     run_test_secureboot_dump_null();
+    run_test_secureboot_failed_hash_clears_stale_hash();
     run_test_keystore_add_find();
     run_test_keystore_rejects_overlong_id();
     run_test_keystore_not_found();
@@ -222,7 +250,7 @@ int main(void) {
     run_test_acl_last_match_wins();
     run_test_acl_rejects_overlong_fields();
     run_test_acl_overlong_allow_does_not_grant_prefix();
-    tests_run = 13;
+    tests_run = 14;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
