@@ -288,6 +288,11 @@ static eos_mqtt_status_t body_span(const uint8_t *buf, size_t len,
     eos_mqtt_status_t st = eos_mqtt_parse_header(buf, len, &hdr);
     if (st != EOS_MQTT_OK) return st;
     if (hdr.type != expected_type) return EOS_MQTT_MALFORMED;
+    /* Only PUBLISH gives the low nibble a meaning among the packets
+     * decoded here; CONNACK, PUBACK, SUBACK and UNSUBACK reserve it
+     * as 0000, and invalid flags are malformed (MQTT-2.2.2-2). */
+    if (expected_type != EOS_MQTT_PKT_PUBLISH && hdr.flags != 0)
+        return EOS_MQTT_MALFORMED;
     if (len != hdr.header_len + hdr.remaining_length)
         return EOS_MQTT_MALFORMED;
     *body = buf + hdr.header_len;
