@@ -120,6 +120,11 @@ add_executable(test_graph test_graph.c)
 target_link_libraries(test_graph PRIVATE eos_core)
 add_test(NAME test_graph COMMAND test_graph)
 
+# --- test_layer: layer.yaml reads the layer's own keys, not nested ones ---
+add_executable(test_layer test_layer.c)
+target_link_libraries(test_layer PRIVATE eos_core)
+add_test(NAME test_layer COMMAND test_layer)
+
 # --- test_hal: Hardware abstraction layer ---
 add_executable(test_hal test_hal.c)
 target_link_libraries(test_hal PRIVATE eos_hal)

@@ -25,6 +25,8 @@ EosResult eos_layer_load(EosLayer *layer, const char *yaml_path) {
 
     char line[1024];
     int in_provides = 0;
+    int in_layer_block = 0;   /* inside a top-level "layer:" block */
+    int layer_indent = 0;     /* indent of that block's own keys; 0 = not yet seen */
 
     while (fgets(line, sizeof(line), fp)) {
         char *nl = strchr(line, '\n');
@@ -34,6 +36,7 @@ EosResult eos_layer_load(EosLayer *layer, const char *yaml_path) {
 
         char *t = ly_trim(line);
         if (t[0] == '\0' || t[0] == '#') continue;
+        int indent = (int)(t - line);
 
         /* List item inside provides: */
         if (t[0] == '-' && in_provides) {
@@ -54,7 +57,20 @@ EosResult eos_layer_load(EosLayer *layer, const char *yaml_path) {
 
         in_provides = 0;
 
-        if (strcmp(key, "name") == 0)        strncpy(layer->name, val, EOS_MAX_NAME - 1);
+        /* The layer's own keys sit at the top level or directly under a
+         * top-level "layer:" block. A deeper key belongs to its parent
+         * block: "bootloader:\n  type: grub2" is not the layer's type. */
+        if (indent == 0) {
+            in_layer_block = (strcmp(key, "layer") == 0);
+            layer_indent = 0;
+            if (in_layer_block) continue;
+        } else {
+            if (!in_layer_block) continue;
+            if (layer_indent == 0) layer_indent = indent;
+            if (indent != layer_indent) continue;
+        }
+
+        if (strcmp(key, "name") == 0)       strncpy(layer->name, val, EOS_MAX_NAME - 1);
         else if (strcmp(key, "type") == 0)    layer->type = eos_layer_type_from_str(val);
         else if (strcmp(key, "description") == 0) strncpy(layer->description, val, EOS_MAX_PATH - 1);
         else if (strcmp(key, "board") == 0)   strncpy(layer->board, val, EOS_MAX_NAME - 1);
