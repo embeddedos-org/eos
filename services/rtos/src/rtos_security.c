@@ -293,7 +293,8 @@ void eos_rtos_log_dump(const EosRtosLog *log, int last_n) {
     int start = (last_n > 0 && last_n < log->count) ? log->count - last_n : 0;
     printf("RTOS Log (%d entries, min=%s):\n", log->count, lvl_str[log->min_level]);
     for (int i = start; i < log->count; i++) {
-        const EosRtosLogEntry *e = &log->entries[i % log->capacity];
+        /* Once wrapped, the oldest entry is at head, not at slot 0. */
+        const EosRtosLogEntry *e = &log->entries[(log->head + i) % log->capacity];
         printf("  [%u] T%d %-5s 0x%04x %s\n",
                e->tick, e->task_id, lvl_str[e->level], e->code, e->message);
     }
@@ -305,7 +306,7 @@ int eos_rtos_log_export(const EosRtosLog *log, const char *output_path) {
     const char *lvl_str[] = {"TRACE","DEBUG","INFO","WARN","ERROR","FAULT"};
     fprintf(fp, "# EoS RTOS audit log\n");
     for (int i = 0; i < log->count; i++) {
-        const EosRtosLogEntry *e = &log->entries[i % log->capacity];
+        const EosRtosLogEntry *e = &log->entries[(log->head + i) % log->capacity];
         fprintf(fp, "%u,%d,%s,0x%04x,%s\n",
                 e->tick, e->task_id, lvl_str[e->level], e->code, e->message);
     }
