@@ -36,7 +36,9 @@ int eos_driver_unregister(const char *name)
 
     for (uint32_t i = 0; i < driver_count; i++) {
         if (driver_table[i] && strcmp(driver_table[i]->name, name) == 0) {
-            if (driver_table[i]->state == EOS_DRV_STATE_ACTIVE) {
+            /* SUSPEND is still open: resume returns it to ACTIVE unreopened. */
+            if (driver_table[i]->state == EOS_DRV_STATE_ACTIVE ||
+                driver_table[i]->state == EOS_DRV_STATE_SUSPEND) {
                 if (driver_table[i]->ops->close) {
                     driver_table[i]->ops->close(driver_table[i]);
                 }
@@ -109,7 +111,10 @@ void eos_driver_deinit_all(void)
 {
     for (uint32_t i = 0; i < driver_count; i++) {
         if (driver_table[i]) {
-            if (driver_table[i]->state == EOS_DRV_STATE_ACTIVE && driver_table[i]->ops->close) {
+            /* SUSPEND is still open: resume returns it to ACTIVE unreopened. */
+            if ((driver_table[i]->state == EOS_DRV_STATE_ACTIVE ||
+                 driver_table[i]->state == EOS_DRV_STATE_SUSPEND) &&
+                driver_table[i]->ops->close) {
                 driver_table[i]->ops->close(driver_table[i]);
             }
             /* deinit releases what init acquired: once per init, never for a
