@@ -136,6 +136,9 @@ typedef struct {
     char key[128];
     uint8_t value[EOS_STORAGE_MAX_VALUE];
     size_t value_len;
+    /* Reserved, always 0: no encryption is performed on stored values
+     * (see eos_storage_set_encryption). Retained so the on-disk layout
+     * of stores written by earlier versions still loads. */
     int encrypted;
 } EosStorageItem;
 
@@ -143,7 +146,11 @@ typedef struct {
     EosStorageItem items[EOS_STORAGE_MAX_ITEMS];
     int count;
     char store_path[512];
+    /* Reserved, always 0: encryption is not implemented (see
+     * eos_storage_set_encryption). Retained for ABI compatibility. */
     int encryption_enabled;
+    /* Reserved, unused: no key is ever stored. Retained for ABI
+     * compatibility. */
     uint8_t encryption_key[32];
 } EosSecureStorage;
 
@@ -155,7 +162,12 @@ int  eos_storage_get(const EosSecureStorage *ss, const char *key,
 int  eos_storage_delete(EosSecureStorage *ss, const char *key);
 int  eos_storage_save(const EosSecureStorage *ss);
 int  eos_storage_load(EosSecureStorage *ss);
-void eos_storage_set_encryption(EosSecureStorage *ss,
+/* Request encryption of stored values. NOT IMPLEMENTED: secure storage
+ * currently stores values in cleartext, so this always returns -1 and
+ * enables nothing, rather than report success for encryption that never
+ * happens. Do not store secrets in secure storage until a real
+ * implementation lands. (eos #351) */
+int  eos_storage_set_encryption(EosSecureStorage *ss,
                                 const uint8_t key[32]);
 void eos_storage_dump(const EosSecureStorage *ss);
 

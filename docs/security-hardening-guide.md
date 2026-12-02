@@ -83,8 +83,15 @@ Requirements:
 - **stage0** must be in OTP/ROM — cannot be field-updated.
 - **stage1** signature is verified by stage0 using the root public key burned into OTP.
 - **Kernel image** signature is verified by stage1 before jump.
-- **Rollback protection**: maintain a monotonic counter in OTP/secure storage; reject images with version ≤ current.
+- **Rollback protection**: maintain a monotonic counter in OTP/secure storage; reject images with version ≤ current. (The counter is non-secret, so unencrypted storage is acceptable for it — but see the warning below: secure storage currently provides no confidentiality, so it must never hold secrets.)
 - **Key revocation**: support at least 2 key slots so a compromised key can be revoked without bricking devices.
+
+> **Warning — secure storage is not encrypted.** `EosSecureStorage` currently
+> stores values in cleartext: `eos_storage_set_encryption()` is unimplemented
+> and fails closed, and no value is ever encrypted at rest. Do not store
+> secrets (private keys, passwords, tokens) in secure storage until at-rest
+> encryption lands. Non-secret data — rollback counters, public CA bundles —
+> is fine.
 
 ---
 
@@ -145,7 +152,7 @@ Configuration:
 ```
 
 - Disable SSLv3, TLS 1.0, TLS 1.1.
-- Pin certificates or use a trusted CA bundle stored in secure storage.
+- Pin certificates or use a trusted CA bundle (public certificates only — never private keys or other secrets) stored in secure storage.
 - Log TLS handshake failures for security monitoring.
 
 ---
