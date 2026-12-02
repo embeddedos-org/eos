@@ -123,7 +123,8 @@ void eos_coredump_print(const EosCoreDump *dump) {
     dump_line("Version:   %u", dump->version);
     dump_line("Uptime:    %u ms", dump->uptime_ms);
     if (dump->task_name[0])
-        dump_line("Task:      %s", dump->task_name);
+        dump_line("Task:      %.*s", (int)sizeof(dump->task_name),
+                  dump->task_name);
     dump_line("--- Registers ---");
     dump_line("PC:   0x%08X   LR:  0x%08X", dump->regs.pc, dump->regs.lr);
     dump_line("SP:   0x%08X   MSP: 0x%08X", dump->regs.r[13], dump->regs.msp);
