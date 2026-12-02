@@ -126,7 +126,11 @@ TEST(test_keystore_multiple_keys) {
  * Every test below fails against that implementation: the round-trip finds
  * no keys, and the rejection tests see a 0 return. */
 
-#define KS_TEST_PATH "/tmp/eos_test_keystore.txt"
+/* Scratch file in the test's working directory -- NOT /tmp: there is no
+ * /tmp on the Windows CI runner, and fopen() there fails, so save() (and
+ * the round-trip test) failed on MSVC while passing on Linux. Each test
+ * removes the file before and after using it. */
+#define KS_TEST_PATH "eos_test_keystore.txt"
 
 /* Write content to path, replacing it; the file must be readable back. */
 static void write_test_file(const char *path, const char *content) {
