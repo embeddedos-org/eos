@@ -96,6 +96,11 @@ static void dump_line(const char *fmt, ...) {
     int n = vsnprintf(buf, sizeof(buf), fmt, args);
     va_end(args);
     if (n < 0) return;
+    /* vsnprintf() returns the length the output would have had;
+     * for a line longer than the buffer that exceeds what was
+     * actually written, so clamp it before handing it to the
+     * UART callback. */
+    if (n >= (int)sizeof(buf)) n = (int)sizeof(buf) - 1;
     if (g_uart_fn) {
         g_uart_fn(buf, n);
         g_uart_fn("\n", 1);
