@@ -121,7 +121,7 @@ def render(report: dict) -> None:
 
     print(f"{'component'.ljust(width)}  {'text':>9} {'data':>7} {'bss':>9} "
           f"{'flash':>9} {'ram':>9}")
-    print("-" * (width + 48))
+    print("-" * (width + 49))
 
     for name in sorted(components, key=lambda n: -(components[n].get("text", 0)
                                                    + components[n].get("data", 0))):
@@ -136,7 +136,7 @@ def render(report: dict) -> None:
               f"{flash:>9,} {ram:>9,}")
 
     t = report["total"]
-    print("-" * (width + 48))
+    print("-" * (width + 49))
     print(f"{'TOTAL'.ljust(width)}  {t['text']:>9,} {t['data']:>7,} {t['bss']:>9,} "
           f"{t['flash']:>9,} {t['ram']:>9,}")
     print()
