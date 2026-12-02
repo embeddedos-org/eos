@@ -95,6 +95,35 @@ static void test_a_task_over_its_hardware_region_budget_still_counts(void)
     PASS("mpu: an unprogrammable region counts within the region budget");
 }
 
+static void test_wrapped_audit_log_exports_oldest_first(void)
+{
+    /* Same library: once the ring wraps, the oldest entry is at head, not 0.
+     * Export used to start at slot 0, so the newest entry came out first. */
+    static EosRtosLog log;
+    eos_rtos_log_init(&log, EOS_RTOS_LOG_TRACE);
+    for (uint32_t t = 0; t <= EOS_RTOS_LOG_MAX_ENTRIES; t++)
+        CHECK(eos_rtos_log_record(&log, t, 1, EOS_RTOS_LOG_INFO, 0, "m") == 0);
+
+    const char *path = "test_rtos_log_export.csv";
+    CHECK(eos_rtos_log_export(&log, path) == 0);
+    FILE *fp = fopen(path, "r");
+    CHECK(fp != NULL);
+    char line[128];
+    CHECK(fgets(line, sizeof(line), fp) != NULL);     /* "# ..." header */
+    unsigned expect = 1, tick = 0;
+    int rows = 0;
+    while (fgets(line, sizeof(line), fp)) {
+        CHECK(sscanf(line, "%u,", &tick) == 1);
+        CHECK(tick == expect);
+        expect++;
+        rows++;
+    }
+    fclose(fp);
+    remove(path);
+    CHECK(rows == EOS_RTOS_LOG_MAX_ENTRIES);
+    PASS("rtos log: a wrapped log exports oldest first");
+}
+
 int main(void)
 {
     printf("=== EoS MPU Validation Tests ===\n");
@@ -104,6 +133,7 @@ int main(void)
     test_zero_size_is_an_error_and_does_not_divide_by_zero();
     test_size_below_the_hardware_minimum_is_an_error();
     test_a_task_over_its_hardware_region_budget_still_counts();
+    test_wrapped_audit_log_exports_oldest_first();
     printf("=== ALL %d MPU TESTS PASSED ===\n", passed);
     return 0;
 }
