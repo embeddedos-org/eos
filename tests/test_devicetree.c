@@ -343,6 +343,34 @@ static void test_find_long_component(void)
     free(dt); free(dtb);
 }
 
+/* A flattened tree has exactly one root. A second top-level node used to
+ * replace dt->root and overwrite the cached model with its own, so lookups
+ * from "/" walked a tree other than the one the blob began with -- and the
+ * parse still returned 0. */
+static void test_rejects_second_root(void)
+{
+    printf("test_rejects_second_root:\n");
+    static Blob st, str;
+    b_reset(&st); b_reset(&str);
+    uint32_t s_model = b_str(&str, "model");
+
+    b_u32(&st, EOS_DT_BEGIN_NODE); b_str_pad(&st, "");
+    b_u32(&st, EOS_DT_PROP); b_u32(&st, 6); b_u32(&st, s_model);
+    b_str_pad(&st, "first");
+    b_u32(&st, EOS_DT_END_NODE);
+    b_u32(&st, EOS_DT_BEGIN_NODE); b_str_pad(&st, "x");
+    b_u32(&st, EOS_DT_PROP); b_u32(&st, 7); b_u32(&st, s_model);
+    b_str_pad(&st, "second");
+    b_u32(&st, EOS_DT_END_NODE);
+    b_u32(&st, EOS_DT_END);
+
+    uint32_t size = 0;
+    uint8_t *dtb = compose(&st, &str, &size);
+    EosDeviceTree *dt = malloc(sizeof(*dt));
+    ASSERT(eos_dt_parse(dt, dtb, size) == -1, "a second root node is rejected");
+    free(dt); free(dtb);
+}
+
 /* ------------------------------------------------------------------
  * Malformed input — each of these was an out-of-bounds read
  * ------------------------------------------------------------------ */
@@ -544,6 +572,7 @@ int main(void)
     test_lookup_and_property_access();
     test_lookup_matches_whole_entries();
     test_find_long_component();
+    test_rejects_second_root();
     test_rejects_malformed_blobs();
     test_truncations_never_overrun();
     test_single_byte_corruption_is_safe();

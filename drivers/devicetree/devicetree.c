@@ -130,6 +130,8 @@ int eos_dt_parse(EosDeviceTree *dt, const uint8_t *dtb, uint32_t size)
 
             if (dt->node_count >= EOS_DT_MAX_NODES) return -1;
             if (depth >= EOS_DT_MAX_DEPTH) return -1;
+            /* One root per tree: a second top-level node would replace it. */
+            if (depth == 0 && dt->root) return -1;
 
             EosDtNode *node = &dt->nodes[dt->node_count++];
             memset(node, 0, sizeof(*node));
