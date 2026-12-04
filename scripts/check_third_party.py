@@ -216,7 +216,9 @@ def check_dependency(directory: Path, notice_text: str) -> list[str]:
     elif not licence_file.read_text(encoding="utf-8", errors="replace").strip():
         problems.append(f"{name}: LICENSE is empty")
 
-    if name not in notice_text:
+    # The whole name, not a substring of a longer one: "lwip" is not mentioned
+    # by "lwip-contrib", nor "model" by the word "models" in the prose.
+    if not re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w.-])", notice_text):
         problems.append(
             f"{name}: not mentioned in NOTICE. ADR-017 item 3 — the inventory is updated "
             "in the same commit as the import, not afterwards."
