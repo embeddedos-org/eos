@@ -317,6 +317,41 @@ static void test_fs_rename_onto_itself_is_a_noop(void) {
     printf("[PASS] fs rename onto itself is a no-op\n");
 }
 
+/* POSIX rename() replaces a target only of the same kind: a file onto a
+ * directory is EISDIR, a directory onto a file ENOTDIR. eos_fs_rename()
+ * unlinked any existing target, so renaming a file onto a directory's name
+ * deleted the directory (and a directory onto a file deleted the file). */
+static void test_fs_rename_refuses_a_target_of_the_other_kind(void) {
+    eos_fs_init(NULL);
+    assert(eos_fs_mkdir("/d") == 0);
+    eos_file_t fd = eos_fs_open("/f", EOS_O_CREATE | EOS_O_WRITE);
+    assert(eos_fs_write(fd, "data", 4) == 4);
+    assert(eos_fs_close(fd) == 0);
+
+    /* File onto a directory: refused, and the directory survives as one
+     * (a directory cannot be opened as a file). */
+    assert(eos_fs_rename("/f", "/d") == -1);
+    assert(eos_fs_exists("/d"));
+    assert(eos_fs_open("/d", EOS_O_READ) == EOS_FILE_INVALID);
+
+    /* Directory onto a file: refused, and the file keeps its contents. */
+    assert(eos_fs_rename("/d", "/f") == -1);
+    assert(eos_fs_exists("/d"));
+    fd = eos_fs_open("/f", EOS_O_READ);
+    assert(fd != EOS_FILE_INVALID);
+    char buf[8] = {0};
+    assert(eos_fs_read(fd, buf, sizeof(buf)) == 4);
+    assert(memcmp(buf, "data", 4) == 0);
+    assert(eos_fs_close(fd) == 0);
+
+    /* Same kind still replaces, as before. */
+    assert(eos_fs_mkdir("/d2") == 0);
+    assert(eos_fs_rename("/d2", "/d") == 0);
+    assert(eos_fs_exists("/d") && !eos_fs_exists("/d2"));
+    eos_fs_deinit();
+    printf("[PASS] fs rename refuses a target of the other kind\n");
+}
+
 /* Running out of descriptors must not strand the inode open() just created. */
 static void test_fs_open_does_not_leak_inode_when_fds_exhausted(void) {
     eos_fs_init(NULL);
@@ -478,11 +513,12 @@ int main(void) {
     test_fs_used_bytes_never_underflows();
     test_fs_rename_replaces_existing_target();
     test_fs_rename_onto_itself_is_a_noop();
+    test_fs_rename_refuses_a_target_of_the_other_kind();
     test_fs_write_clamps_wrapping_length();
 
     test_fs_open_does_not_leak_inode_when_fds_exhausted();
     test_fs_readdir_terminates_longest_name();
     test_fs_access_flags_enforced();
-    printf("=== ALL FS TESTS PASSED (19/19) ===\n");
+    printf("=== ALL FS TESTS PASSED (20/20) ===\n");
     return 0;
 }
