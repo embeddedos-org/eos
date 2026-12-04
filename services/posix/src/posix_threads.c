@@ -51,6 +51,14 @@ static void posix_thread_wrapper(void *arg) {
     uint8_t slot = (uint8_t)(uintptr_t)arg;
     posix_thread_entry_t *entry = &posix_thread_table[slot];
 
+    /* A thread that outranks its creator runs inside eos_task_create(),
+     * before pthread_create() has stored the handle: record it here, or
+     * pthread_self()/pthread_exit() cannot find this thread and the delete
+     * below hits handle 0 or the slot's previous task. The local copy
+     * survives a detached slot being reused once it is freed. */
+    eos_task_handle_t self = eos_task_get_current();
+    entry->eos_handle = self;
+
     entry->retval = entry->start_routine(entry->arg);
 
     /* Signal any joiner */
@@ -61,7 +69,7 @@ static void posix_thread_wrapper(void *arg) {
         eos_sem_delete(entry->join_sem);
     }
 
-    eos_task_delete(entry->eos_handle);
+    eos_task_delete(self);
 }
 
 /* ============================================================
