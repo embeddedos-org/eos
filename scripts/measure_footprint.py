@@ -31,7 +31,8 @@ Usage:
 Exit codes:
     0  measured (or compared within budget)
     1  a --budget ceiling was exceeded, or --compare found a regression
-    2  script error (no build directory, no size tool)
+    2  script error (no build directory, no size tool), or a library could
+       not be measured while --budget or --compare was requested
 """
 
 from __future__ import annotations
@@ -200,6 +201,17 @@ def main() -> int:
     if args.json:
         args.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         print(f"\nWrote {args.json}")
+
+    # A component `size` could not read is counted as 0 in the totals, so a
+    # budget or baseline judged on them would pass on missing data.
+    unmeasured = sorted(name for name, c in report.get("components", {}).items()
+                        if "error" in c)
+    checking = (args.compare is not None or args.budget_flash is not None
+                or args.budget_ram is not None)
+    if unmeasured and checking:
+        print(f"\nerror: could not measure {', '.join(unmeasured)}; the totals are "
+              "incomplete and were not checked", file=sys.stderr)
+        return 2
 
     status = 0
     if args.compare:

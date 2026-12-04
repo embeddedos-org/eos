@@ -76,6 +76,56 @@ class TestMainUsesCompareResult(unittest.TestCase):
             self.assertEqual(status, 1)
 
 
+class TestMainRefusesIncompleteTotals(unittest.TestCase):
+    """A component `size` could not read is counted as 0 in the totals, so a
+    budget or baseline check on those totals would pass on missing data."""
+
+    def _report(self):
+        return {
+            "size_tool": "size",
+            "components": {
+                "eos_kernel": {"text": 100, "data": 0, "bss": 0},
+                "eos_crypto": {"text": 0, "data": 0, "bss": 0,
+                               "error": "File format not recognized"},
+            },
+            "total": {"text": 100, "data": 0, "bss": 0, "flash": 100, "ram": 0},
+        }
+
+    def _main(self, td: Path, *extra: str) -> int:
+        build_dir = td / "build"
+        build_dir.mkdir()
+        with patch("scripts.measure_footprint.collect", return_value=self._report()), \
+             patch("scripts.measure_footprint.find_size_tool", return_value="size"), \
+             patch("scripts.measure_footprint.render"), \
+             patch("sys.argv", ["measure_footprint.py",
+                                "--build-dir", str(build_dir), *extra]):
+            from scripts.measure_footprint import main
+            return main()
+
+    def test_budget_is_not_judged_on_incomplete_totals(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            status = self._main(Path(td), "--budget-flash", "1000")
+        self.assertEqual(status, 2)
+
+    def test_compare_is_not_judged_on_incomplete_totals(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            baseline = Path(td) / "baseline.json"
+            baseline.write_text(json.dumps({"total": {"flash": 1000, "ram": 500},
+                                            "size_tool": "size"}),
+                                encoding="utf-8")
+            status = self._main(Path(td), "--compare", str(baseline))
+        self.assertEqual(status, 2)
+
+    def test_plain_measurement_still_succeeds(self):
+        """With no check requested the report, errors shown, is the result."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            status = self._main(Path(td))
+        self.assertEqual(status, 0)
+
+
 class TestRenderSeparatorWidth(unittest.TestCase):
     """render()'s separator lines must span the full header width."""
 
