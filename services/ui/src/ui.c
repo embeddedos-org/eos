@@ -20,6 +20,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Driver parameter setters -- implemented in ui_display_drv.c and
+ * ui_touch_drv.c. */
+void eos_ui_display_set_id(uint8_t id, eos_display_color_t mode);
+#if EOS_ENABLE_TOUCH
+void eos_ui_touch_set_params(uint8_t id, eos_ui_rotation_t rot,
+                             uint16_t w, uint16_t h);
+#endif
+
 /* ---- internal state --------------------------------------------------- */
 
 static struct {
@@ -43,6 +51,16 @@ static uint32_t fb_bytes(const eos_ui_config_t *c)
         case 16: return pixels * 2;
         case 24: return pixels * 4;        /* LVGL uses 32-bit for RGB888 */
         default: return pixels * 2;
+    }
+}
+
+/* The HAL colour mode for a depth, with the same default as fb_bytes(). */
+static eos_display_color_t display_color(const eos_ui_config_t *c)
+{
+    switch (c->color_depth) {
+        case 1:  return EOS_DISPLAY_COLOR_1BPP;
+        case 24: return EOS_DISPLAY_COLOR_RGB888;
+        default: return EOS_DISPLAY_COLOR_RGB565;
     }
 }
 
@@ -80,6 +98,9 @@ int eos_ui_init(const eos_ui_config_t *cfg)
         return -3;
     }
 
+    /* The flush callback draws on the display the config names: without
+     * this it stayed on HAL display 0 whatever display_id said. */
+    eos_ui_display_set_id(cfg->display_id, display_color(cfg));
     lv_display_set_flush_cb(s_ui.display,
         (lv_display_flush_cb_t)eos_ui_display_flush_cb);
 
@@ -96,6 +117,11 @@ int eos_ui_init(const eos_ui_config_t *cfg)
 
     /* 4. Create LVGL input device (touch) */
 #if EOS_ENABLE_TOUCH
+    /* Read the touch panel the config names (it stayed on HAL touch 0).
+     * Rotation stays 0: nothing here rotates the display yet, and touch
+     * rotated on its own would no longer line up with what is drawn. */
+    eos_ui_touch_set_params(cfg->touch_id, EOS_UI_ROTATE_0,
+                            cfg->screen_width, cfg->screen_height);
     s_ui.indev = lv_indev_create();
     if (s_ui.indev) {
         lv_indev_set_type(s_ui.indev, LV_INDEV_TYPE_POINTER);
