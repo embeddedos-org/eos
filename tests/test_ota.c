@@ -496,6 +496,43 @@ static void test_ota_rollback_floor(void) {
     printf("[PASS] ota rollback floor\n");
 }
 
+/* The status reports the version of the image in the ACTIVE slot. A
+ * rollback, or a switch with set_active_slot(), kept reporting the image
+ * that was left behind -- the version eBoot raises its monotonic counter
+ * from, so a rollback out of a bad v3 would have locked out the v2 it
+ * rolled back to. */
+static void test_ota_status_version_follows_the_active_slot(void) {
+    eos_ota_init();
+    assert(eos_ota_set_authenticator(auth_accept, NULL) == 0);
+    uint8_t fw[16]; uint8_t hash[32];
+    eos_ota_status_t st;
+
+    memset(fw, 0x22, sizeof(fw)); sha256_of(fw, sizeof(fw), hash);
+    stage_update(fw, sizeof(fw), hash, 2);            /* v2 -> slot B */
+    assert(eos_ota_apply() == 0);
+    memset(fw, 0x33, sizeof(fw)); sha256_of(fw, sizeof(fw), hash);
+    stage_update(fw, sizeof(fw), hash, 3);            /* v3 -> slot A */
+    assert(eos_ota_apply() == 0);
+    assert(eos_ota_get_active_slot() == EOS_OTA_SLOT_A);
+    assert(eos_ota_get_status(&st) == 0);
+    assert(st.version_code == 3 && strcmp(st.current_version, "v3") == 0);
+
+    assert(eos_ota_rollback() == 0);                  /* back to v2 in B */
+    assert(eos_ota_get_active_slot() == EOS_OTA_SLOT_B);
+    assert(eos_ota_get_status(&st) == 0);
+    assert(st.version_code == 2);
+    assert(strcmp(st.current_version, "v2") == 0);
+
+    assert(eos_ota_set_active_slot(EOS_OTA_SLOT_A) == 0);
+    assert(eos_ota_get_status(&st) == 0);
+    assert(st.version_code == 3 && strcmp(st.current_version, "v3") == 0);
+
+    eos_ota_set_authenticator(NULL, NULL);
+    eos_ota_set_storage_writer(NULL, NULL);
+    eos_ota_deinit();
+    printf("[PASS] ota status version follows the active slot\n");
+}
+
 int main(void) {
     printf("=== EoS OTA Tests ===\n");
     test_ota_init();
@@ -515,6 +552,7 @@ int main(void) {
     test_ota_apply_refuses_unpersisted_chunks();
     test_ota_writer_failure_blocks_apply();
     test_ota_rollback_floor();
-    printf("=== ALL OTA TESTS PASSED (17/17) ===\n");
+    test_ota_status_version_follows_the_active_slot();
+    printf("=== ALL OTA TESTS PASSED (18/18) ===\n");
     return 0;
 }
