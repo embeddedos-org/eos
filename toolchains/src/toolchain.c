@@ -22,6 +22,8 @@ static EosArch arch_from_target(const char *target) {
         return EOS_ARCH_X86_64;
     if (strstr(target, "riscv64"))
         return EOS_ARCH_RISCV64;
+    if (strstr(target, "riscv32"))
+        return EOS_ARCH_RISCV32;
     if (strstr(target, "arm-none-eabi"))
         return EOS_ARCH_ARM_CORTEX_M;
     return EOS_ARCH_HOST;
