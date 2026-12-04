@@ -232,6 +232,10 @@ int eos_fs_rename(const char *old_path, const char *new_path) {
      * the name once left the other behind still answering eos_fs_exists().
      * POSIX rename() replaces the target, so unlink it first -- which also
      * keeps any descriptor still open on it readable until it is closed. */
+    /* ...but only a target of the same kind, as POSIX does: a file onto a
+     * directory (EISDIR) or a directory onto a file (ENOTDIR) is refused
+     * rather than deleting whatever held the name. */
+    if (existing >= 0 && g_inodes[existing].is_dir != g_inodes[i].is_dir) return -1;
     if (existing >= 0) unlink_inode(existing);
     strncpy(g_inodes[i].name, new_path, EOS_PATH_MAX - 1);
     g_inodes[i].name[EOS_PATH_MAX - 1] = 0;
