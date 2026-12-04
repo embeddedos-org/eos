@@ -207,6 +207,9 @@ void eos_ui_gesture_feed(const eos_touch_point_t *pts, uint8_t count)
                     emit(dy > 0 ? EOS_GESTURE_SWIPE_DOWN
                                 : EOS_GESTURE_SWIPE_UP);
                 }
+                /* A drag is not a tap: the tap before it must not pair
+                 * with the tap after it as a double tap. */
+                s_gs.last_tap_tick = 0;
                 s_gs.state = GS_IDLE;
             }
             break;
