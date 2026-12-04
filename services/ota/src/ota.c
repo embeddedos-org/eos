@@ -37,7 +37,19 @@ static struct {
     eos_ota_authenticator_cb auth_cb;
     void            *auth_ctx;
     uint8_t          slot_valid[2];
+    /* Version of the image each slot holds (0 / "" if unknown, as for the
+     * booted image), so the current_* fields can follow the active slot. */
+    uint32_t         slot_version_code[2];
+    char             slot_version[2][32];
 } g_ota;
+
+/* current_version_code/current_version describe the active slot's image. */
+static void select_slot(eos_ota_slot_t slot) {
+    g_ota.active_slot = slot;
+    g_ota.current_version_code = g_ota.slot_version_code[slot];
+    memcpy(g_ota.current_version, g_ota.slot_version[slot],
+           sizeof(g_ota.current_version));
+}
 
 int eos_ota_init(void) {
     memset(&g_ota, 0, sizeof(g_ota));
@@ -185,12 +197,12 @@ int eos_ota_apply(void) {
 #endif
     }
 
-    g_ota.active_slot = g_ota.update_slot;
     g_ota.slot_valid[g_ota.update_slot] = 1;
     g_ota.slot_verified[g_ota.update_slot] = 1;
-    g_ota.current_version_code = g_ota.update_version_code;
-    memcpy(g_ota.current_version, g_ota.update_version,
-           sizeof(g_ota.current_version));
+    g_ota.slot_version_code[g_ota.update_slot] = g_ota.update_version_code;
+    memcpy(g_ota.slot_version[g_ota.update_slot], g_ota.update_version,
+           sizeof(g_ota.slot_version[0]));
+    select_slot(g_ota.update_slot);
     /* The floor rises to what just applied: a downgrade cannot be
      * re-applied in this boot. eBoot raises its durable counter from the
      * version this service now reports (see eos_ota_get_status). */
@@ -203,7 +215,7 @@ int eos_ota_rollback(void) {
     if (!g_ota.initialized) return -1;
     eos_ota_slot_t other = (g_ota.active_slot == EOS_OTA_SLOT_A) ? EOS_OTA_SLOT_B : EOS_OTA_SLOT_A;
     if (!g_ota.slot_valid[other]) return -1;
-    g_ota.active_slot = other;
+    select_slot(other);
     return 0;
 }
 
@@ -252,7 +264,7 @@ eos_ota_slot_t eos_ota_get_active_slot(void) { return g_ota.active_slot; }
 
 int eos_ota_set_active_slot(eos_ota_slot_t slot) {
     if (slot > EOS_OTA_SLOT_B || !g_ota.slot_valid[slot]) return -1;
-    g_ota.active_slot = slot;
+    select_slot(slot);
     return 0;
 }
 
