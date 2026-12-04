@@ -57,6 +57,11 @@ static uint32_t stub_last_stack     = 0;
 static eos_task_func_t stub_entry   = NULL;
 static void    *stub_entry_arg      = NULL;
 static eos_task_handle_t stub_current = 0;
+/* Run the new task to completion inside eos_task_create(), as the kernel
+ * does when the new task outranks its creator (kernel/src/task.c yields
+ * before returning the handle). */
+static bool     stub_preempt_on_create = false;
+static int      stub_last_deleted   = -1;
 
 int eos_task_create(const char *name, eos_task_func_t entry, void *arg,
                     uint8_t priority, uint32_t stack_size) {
@@ -65,10 +70,19 @@ int eos_task_create(const char *name, eos_task_func_t entry, void *arg,
     stub_entry_arg = arg;
     stub_last_priority = priority;
     stub_last_stack = stack_size;
+    if (stub_preempt_on_create && stub_task_create_rc >= 0) {
+        eos_task_handle_t creator = stub_current;
+        stub_current = (eos_task_handle_t)stub_task_create_rc;
+        entry(arg);
+        stub_current = creator;
+    }
     return stub_task_create_rc;
 }
 
-int eos_task_delete(eos_task_handle_t handle) { (void)handle; return EOS_KERN_OK; }
+int eos_task_delete(eos_task_handle_t handle) {
+    stub_last_deleted = (int)handle;
+    return EOS_KERN_OK;
+}
 void eos_task_yield(void) { }
 eos_task_handle_t eos_task_get_current(void) { return stub_current; }
 
@@ -101,6 +115,8 @@ static void reset(void) {
     stub_sem_deletes = 0;
     stub_sem_posts = 0;
     stub_current = 0;
+    stub_preempt_on_create = false;
+    stub_last_deleted = -1;
 }
 
 /* The six calls that used EINVAL above the old define block: each one is a
@@ -230,6 +246,29 @@ static void test_wrapper_frees_a_detached_slot(void) {
     PASS("the task entry frees a detached thread's slot");
 }
 
+/* A thread that outranks its creator runs before pthread_create() has
+ * stored its task handle. It must still know who it is, and delete its own
+ * task -- not handle 0 or the slot's previous occupant. */
+static pthread_t seen_self = 0xFF;
+static void *self_routine(void *arg) { seen_self = pthread_self(); return arg; }
+
+static void test_thread_that_runs_before_create_returns_knows_itself(void) {
+    reset();
+    posix_thread_table[0].active = true;   /* so the new thread gets slot 1 */
+    posix_thread_table[1].eos_handle = 3;  /* the slot's previous occupant */
+    stub_task_create_rc = 6;
+    stub_current = 2;                      /* the creating task */
+    stub_preempt_on_create = true;
+
+    pthread_t th = 0;
+    assert(pthread_create(&th, NULL, self_routine, &routine_arg) == 0);
+    assert(th == 1);
+    assert(seen_self == 1);                /* not 0: pthread_self() found it */
+    assert(stub_last_deleted == 6);        /* its own task, not 3 */
+    assert(posix_thread_table[1].eos_handle == 6);
+    PASS("a thread that runs before pthread_create returns knows its handle");
+}
+
 static void test_create_reports_eagain_when_the_kernel_refuses(void) {
     reset();
     pthread_t th = 0;
@@ -301,6 +340,7 @@ int main(void) {
     test_create_passes_attributes_to_the_kernel();
     test_wrapper_records_retval_and_signals_the_joiner();
     test_wrapper_frees_a_detached_slot();
+    test_thread_that_runs_before_create_returns_knows_itself();
     test_create_reports_eagain_when_the_kernel_refuses();
     test_join_unknown_thread_is_esrch();
     test_join_detached_thread_is_einval();
