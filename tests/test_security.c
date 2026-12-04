@@ -18,6 +18,7 @@ static int tests_passed = 0;
 #define TEST(name) \
     static void name(void); \
     static void run_##name(void) { \
+        tests_run++; \
         printf("  %-50s ", #name); \
         name(); \
         tests_passed++; \
@@ -111,6 +112,79 @@ TEST(test_acl_last_match_wins) {
     ASSERT(eos_acl_check(&acl, "user", "/data", "read") == EOS_ACL_DENY);
 }
 
+TEST(test_secureboot_null_and_empty_paths) {
+    EosSecureBoot sb;
+    eos_secureboot_init(NULL);
+    eos_secureboot_init(&sb);
+
+    ASSERT(eos_secureboot_verify_image(NULL, "img", "sig", "pub") != 0);
+
+    ASSERT(eos_secureboot_verify_image(&sb, NULL, "sig", "pub") != 0);
+    ASSERT(sb.status == EOS_BOOT_FAILED);
+
+    ASSERT(eos_secureboot_verify_image(&sb, "img", NULL, "pub") != 0);
+    ASSERT(sb.status == EOS_BOOT_FAILED);
+
+    /* Previously crashed in strncpy() before reaching the !pubkey_path check */
+    ASSERT(eos_secureboot_verify_image(&sb, "img", "sig", NULL) != 0);
+    ASSERT(sb.status == EOS_BOOT_FAILED);
+
+    ASSERT(eos_secureboot_verify_image(&sb, "img", "sig", "") != 0);
+    ASSERT(sb.status == EOS_BOOT_FAILED);
+
+    eos_secureboot_dump(NULL);
+    sb.status = (EosBootStatus)99;
+    eos_secureboot_dump(&sb);
+}
+
+TEST(test_firmware_sign_null_args) {
+    EosSignedFirmware sf;
+    ASSERT(eos_firmware_sign(NULL, "fw", "key", "out") != 0);
+    ASSERT(eos_firmware_sign(&sf, NULL, "key", "out") != 0);
+    ASSERT(eos_firmware_sign(&sf, "fw", NULL, "out") != 0);
+    ASSERT(eos_firmware_sign(&sf, "fw", "key", NULL) != 0);
+    ASSERT(eos_firmware_sign(&sf, "", "key", "out") != 0);
+    ASSERT(eos_firmware_verify_sig(NULL, "sig", "pub") != 0);
+    ASSERT(eos_firmware_verify_sig("fw", "sig", NULL) != 0);
+}
+
+TEST(test_keystore_null_and_bounds) {
+    EosKeyStore ks;
+    uint8_t k[16] = {1};
+
+    eos_keystore_init(NULL, NULL);
+    eos_keystore_init(&ks, NULL);
+
+    ASSERT(eos_keystore_add(NULL, "id", EOS_KEY_AES128, k, sizeof(k)) != 0);
+    ASSERT(eos_keystore_add(&ks, NULL, EOS_KEY_AES128, k, sizeof(k)) != 0);
+    ASSERT(eos_keystore_add(&ks, "", EOS_KEY_AES128, k, sizeof(k)) != 0);
+    ASSERT(eos_keystore_add(&ks, "id", EOS_KEY_AES128, NULL, sizeof(k)) != 0);
+    ASSERT(eos_keystore_add(&ks, "zero-len", EOS_KEY_AES128, NULL, 0) == 0);
+
+    ASSERT(eos_keystore_find(NULL, "id") == NULL);
+    ASSERT(eos_keystore_find(&ks, NULL) == NULL);
+    ASSERT(eos_keystore_save(NULL) != 0);
+    ASSERT(eos_keystore_load(NULL) != 0);
+    eos_keystore_dump(NULL);
+}
+
+TEST(test_acl_null_args) {
+    EosAcl acl;
+    eos_acl_init(NULL);
+    eos_acl_init(&acl);
+
+    ASSERT(eos_acl_add_rule(NULL, "u", "r", "p", EOS_ACL_ALLOW) != 0);
+    ASSERT(eos_acl_add_rule(&acl, NULL, "r", "p", EOS_ACL_ALLOW) != 0);
+    ASSERT(eos_acl_add_rule(&acl, "u", NULL, "p", EOS_ACL_ALLOW) != 0);
+    ASSERT(eos_acl_add_rule(&acl, "u", "r", NULL, EOS_ACL_ALLOW) != 0);
+
+    ASSERT(eos_acl_check(NULL, "u", "r", "p") == EOS_ACL_DENY);
+    ASSERT(eos_acl_check(&acl, NULL, "r", "p") == EOS_ACL_DENY);
+    ASSERT(eos_acl_check(&acl, "u", NULL, "p") == EOS_ACL_DENY);
+    ASSERT(eos_acl_check(&acl, "u", "r", NULL) == EOS_ACL_DENY);
+    eos_acl_dump(NULL);
+}
+
 int main(void) {
     printf("=== EoS: Security Services Unit Tests ===\n\n");
     run_test_secureboot_init();
@@ -121,7 +195,10 @@ int main(void) {
     run_test_acl_default_deny();
     run_test_acl_wildcard();
     run_test_acl_last_match_wins();
-    tests_run = 8;
+    run_test_secureboot_null_and_empty_paths();
+    run_test_firmware_sign_null_args();
+    run_test_keystore_null_and_bounds();
+    run_test_acl_null_args();
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }

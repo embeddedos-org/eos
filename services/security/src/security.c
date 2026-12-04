@@ -7,19 +7,59 @@
 #include <stdio.h>
 #include <string.h>
 
+/* Copy a NUL-terminated string, failing if src is NULL or would truncate. */
+static int copy_cstr(char *dst, size_t dst_sz, const char *src) {
+    if (!dst || dst_sz == 0 || !src) return -1;
+    size_t len = strlen(src);
+    if (len >= dst_sz) {
+        memcpy(dst, src, dst_sz - 1);
+        dst[dst_sz - 1] = '\0';
+        return -1;
+    }
+    memcpy(dst, src, len + 1);
+    return 0;
+}
+
+static int clamp_count(int count, int max) {
+    if (count < 0) return 0;
+    return (count > max) ? max : count;
+}
+
 /* ---- Secure Boot ---- */
 
 void eos_secureboot_init(EosSecureBoot *sb) {
+    if (!sb) return;
     memset(sb, 0, sizeof(*sb));
-    strncpy(sb->hash_algo, "sha256", sizeof(sb->hash_algo) - 1);
+    copy_cstr(sb->hash_algo, sizeof(sb->hash_algo), "sha256");
     sb->status = EOS_BOOT_UNVERIFIED;
 }
 
 int eos_secureboot_verify_image(EosSecureBoot *sb, const char *image_path,
                                 const char *sig_path, const char *pubkey_path) {
-    strncpy(sb->image_path, image_path, sizeof(sb->image_path) - 1);
-    strncpy(sb->sig_path, sig_path, sizeof(sb->sig_path) - 1);
-    strncpy(sb->pubkey_path, pubkey_path, sizeof(sb->pubkey_path) - 1);
+    if (!sb) return -1;
+    eos_secureboot_init(sb);
+
+    /* Validate all path pointers before copying into sb->*_path: previously
+     * strncpy() ran first, so NULL paths (including pubkey_path, whose guard
+     * sat further down) caused an immediate NULL pointer dereference. */
+    if (!image_path || !*image_path || !sig_path || !*sig_path) {
+        fprintf(stderr, "eos-security: secure boot: missing image or signature path\n");
+        sb->status = EOS_BOOT_FAILED;
+        return -1;
+    }
+    if (!pubkey_path || !*pubkey_path) {
+        fprintf(stderr, "eos-security: secure boot: no public key path supplied\n");
+        sb->status = EOS_BOOT_FAILED;
+        return -1;
+    }
+
+    if (copy_cstr(sb->image_path, sizeof(sb->image_path), image_path) != 0 ||
+        copy_cstr(sb->sig_path, sizeof(sb->sig_path), sig_path) != 0 ||
+        copy_cstr(sb->pubkey_path, sizeof(sb->pubkey_path), pubkey_path) != 0) {
+        fprintf(stderr, "eos-security: secure boot: path exceeds buffer size\n");
+        sb->status = EOS_BOOT_FAILED;
+        return -1;
+    }
 
     /* Hash the image */
     char hex[EOS_SHA256_HEX_SIZE];
@@ -27,7 +67,7 @@ int eos_secureboot_verify_image(EosSecureBoot *sb, const char *image_path,
         sb->status = EOS_BOOT_FAILED;
         return -1;
     }
-    strncpy(sb->hash, hex, sizeof(sb->hash) - 1);
+    copy_cstr(sb->hash, sizeof(sb->hash), hex);
 
     /* Read signature file */
     FILE *fp = fopen(sig_path, "rb");
@@ -62,11 +102,6 @@ int eos_secureboot_verify_image(EosSecureBoot *sb, const char *image_path,
     memset(&pub_key, 0, sizeof(pub_key));
     pub_key.key_bits = 2048;
 
-    if (!pubkey_path || !*pubkey_path) {
-        fprintf(stderr, "eos-security: secure boot: no public key path supplied\n");
-        sb->status = EOS_BOOT_FAILED;
-        return -1;
-    }
     FILE *kf = fopen(pubkey_path, "rb");
     if (!kf) {
         fprintf(stderr, "eos-security: secure boot: cannot open public key '%s'\n", pubkey_path);
@@ -91,21 +126,33 @@ int eos_secureboot_verify_image(EosSecureBoot *sb, const char *image_path,
 }
 
 void eos_secureboot_dump(const EosSecureBoot *sb) {
+    if (!sb) return;
     const char *status_str[] = {"UNVERIFIED", "VERIFIED", "FAILED", "SKIPPED"};
+    size_t num_statuses = sizeof(status_str) / sizeof(status_str[0]);
+    const char *status = ((size_t)sb->status < num_statuses)
+                         ? status_str[sb->status]
+                         : "UNKNOWN";
     printf("Secure Boot:\n");
     printf("  Image:  %s\n", sb->image_path);
     printf("  Hash:   %s (%s)\n", sb->hash[0] ? sb->hash : "(none)", sb->hash_algo);
-    printf("  Status: %s\n", status_str[sb->status]);
+    printf("  Status: %s\n", status);
 }
 
 /* ---- Signed Firmware ---- */
 
 int eos_firmware_sign(EosSignedFirmware *sf, const char *fw_path,
                       const char *key_path, const char *output_path) {
+    if (!sf) return -1;
     memset(sf, 0, sizeof(*sf));
-    strncpy(sf->input_path, fw_path, sizeof(sf->input_path) - 1);
-    strncpy(sf->key_path, key_path, sizeof(sf->key_path) - 1);
-    strncpy(sf->output_path, output_path, sizeof(sf->output_path) - 1);
+    if (!fw_path || !*fw_path || !key_path || !*key_path ||
+        !output_path || !*output_path) {
+        return -1;
+    }
+    if (copy_cstr(sf->input_path, sizeof(sf->input_path), fw_path) != 0 ||
+        copy_cstr(sf->key_path, sizeof(sf->key_path), key_path) != 0 ||
+        copy_cstr(sf->output_path, sizeof(sf->output_path), output_path) != 0) {
+        return -1;
+    }
 
     /* Hash the firmware */
     uint8_t digest[32];
@@ -122,7 +169,7 @@ int eos_firmware_sign(EosSignedFirmware *sf, const char *fw_path,
 
     char hex[EOS_SHA256_HEX_SIZE];
     eos_sha256_hex(digest, hex);
-    strncpy(sf->hash, hex, sizeof(sf->hash) - 1);
+    (void)copy_cstr(sf->hash, sizeof(sf->hash), hex);
 
     /* Sign with RSA stub */
     EosRsaKey priv_key;
@@ -157,19 +204,25 @@ int eos_firmware_verify_sig(const char *fw_path, const char *sig_path,
 /* ---- Key Management ---- */
 
 void eos_keystore_init(EosKeyStore *ks, const char *path) {
+    if (!ks) return;
     memset(ks, 0, sizeof(*ks));
-    if (path) strncpy(ks->store_path, path, sizeof(ks->store_path) - 1);
+    if (path) (void)copy_cstr(ks->store_path, sizeof(ks->store_path), path);
 }
 
 int eos_keystore_add(EosKeyStore *ks, const char *id, EosKeyType type,
                      const uint8_t *data, size_t len) {
-    if (ks->count >= EOS_KEY_MAX_KEYS) return -1;
+    if (!ks || !id || !*id || (!data && len > 0)) return -1;
+    if (ks->count < 0 || ks->count >= EOS_KEY_MAX_KEYS) return -1;
     if (len > sizeof(ks->keys[0].data)) return -1;
 
     EosKeyEntry *e = &ks->keys[ks->count];
-    strncpy(e->id, id, EOS_KEY_MAX_ID - 1);
+    memset(e, 0, sizeof(*e));
+    if (copy_cstr(e->id, sizeof(e->id), id) != 0) {
+        memset(e, 0, sizeof(*e));
+        return -1;
+    }
     e->type = type;
-    memcpy(e->data, data, len);
+    if (len > 0) memcpy(e->data, data, len);
     e->data_len = len;
     e->active = 1;
     ks->count++;
@@ -177,7 +230,9 @@ int eos_keystore_add(EosKeyStore *ks, const char *id, EosKeyType type,
 }
 
 const EosKeyEntry *eos_keystore_find(const EosKeyStore *ks, const char *id) {
-    for (int i = 0; i < ks->count; i++) {
+    if (!ks || !id) return NULL;
+    int limit = clamp_count(ks->count, EOS_KEY_MAX_KEYS);
+    for (int i = 0; i < limit; i++) {
         if (strcmp(ks->keys[i].id, id) == 0 && ks->keys[i].active)
             return &ks->keys[i];
     }
@@ -185,11 +240,12 @@ const EosKeyEntry *eos_keystore_find(const EosKeyStore *ks, const char *id) {
 }
 
 int eos_keystore_save(const EosKeyStore *ks) {
-    if (!ks->store_path[0]) return -1;
+    if (!ks || !ks->store_path[0]) return -1;
     FILE *fp = fopen(ks->store_path, "wb");
     if (!fp) return -1;
-    fprintf(fp, "# EoS KeyStore v1\ncount: %d\n", ks->count);
-    for (int i = 0; i < ks->count; i++) {
+    int limit = clamp_count(ks->count, EOS_KEY_MAX_KEYS);
+    fprintf(fp, "# EoS KeyStore v1\ncount: %d\n", limit);
+    for (int i = 0; i < limit; i++) {
         const EosKeyEntry *e = &ks->keys[i];
         fprintf(fp, "key:\n  id: %s\n  type: %d\n  len: %zu\n  active: %d\n",
                 e->id, e->type, e->data_len, e->active);
@@ -199,7 +255,7 @@ int eos_keystore_save(const EosKeyStore *ks) {
 }
 
 int eos_keystore_load(EosKeyStore *ks) {
-    if (!ks->store_path[0]) return -1;
+    if (!ks || !ks->store_path[0]) return -1;
     FILE *fp = fopen(ks->store_path, "rb");
     if (!fp) return -1;
     fclose(fp);
@@ -208,12 +264,18 @@ int eos_keystore_load(EosKeyStore *ks) {
 }
 
 void eos_keystore_dump(const EosKeyStore *ks) {
+    if (!ks) return;
     const char *type_names[] = {"AES-128","AES-256","RSA-2048","RSA-4096","ECC-P256","ECC-P384"};
-    printf("KeyStore: %s (%d keys)\n", ks->store_path, ks->count);
-    for (int i = 0; i < ks->count; i++) {
+    size_t num_types = sizeof(type_names) / sizeof(type_names[0]);
+    int limit = clamp_count(ks->count, EOS_KEY_MAX_KEYS);
+    printf("KeyStore: %s (%d keys)\n", ks->store_path, limit);
+    for (int i = 0; i < limit; i++) {
         const EosKeyEntry *e = &ks->keys[i];
+        const char *type_str = ((size_t)e->type < num_types)
+                               ? type_names[e->type]
+                               : "UNKNOWN";
         printf("  [%s] type=%s len=%zu %s\n",
-               e->id, type_names[e->type], e->data_len,
+               e->id, type_str, e->data_len,
                e->active ? "active" : "inactive");
     }
 }
@@ -221,16 +283,22 @@ void eos_keystore_dump(const EosKeyStore *ks) {
 /* ---- Access Control ---- */
 
 void eos_acl_init(EosAcl *acl) {
+    if (!acl) return;
     memset(acl, 0, sizeof(*acl));
 }
 
 int eos_acl_add_rule(EosAcl *acl, const char *subject, const char *resource,
                      const char *permission, EosAclAction action) {
-    if (acl->count >= EOS_ACL_MAX_RULES) return -1;
+    if (!acl || !subject || !resource || !permission) return -1;
+    if (acl->count < 0 || acl->count >= EOS_ACL_MAX_RULES) return -1;
     EosAclRule *r = &acl->rules[acl->count];
-    strncpy(r->subject, subject, sizeof(r->subject) - 1);
-    strncpy(r->resource, resource, sizeof(r->resource) - 1);
-    strncpy(r->permission, permission, sizeof(r->permission) - 1);
+    memset(r, 0, sizeof(*r));
+    if (copy_cstr(r->subject, sizeof(r->subject), subject) != 0 ||
+        copy_cstr(r->resource, sizeof(r->resource), resource) != 0 ||
+        copy_cstr(r->permission, sizeof(r->permission), permission) != 0) {
+        memset(r, 0, sizeof(*r));
+        return -1;
+    }
     r->action = action;
     acl->count++;
     return 0;
@@ -238,7 +306,9 @@ int eos_acl_add_rule(EosAcl *acl, const char *subject, const char *resource,
 
 EosAclAction eos_acl_check(const EosAcl *acl, const char *subject,
                            const char *resource, const char *permission) {
-    for (int i = acl->count - 1; i >= 0; i--) {
+    if (!acl || !subject || !resource || !permission) return EOS_ACL_DENY;
+    int limit = clamp_count(acl->count, EOS_ACL_MAX_RULES);
+    for (int i = limit - 1; i >= 0; i--) {
         const EosAclRule *r = &acl->rules[i];
         int subj_match = (strcmp(r->subject, "*") == 0 || strcmp(r->subject, subject) == 0);
         int res_match = (strcmp(r->resource, "*") == 0 || strcmp(r->resource, resource) == 0);
@@ -250,8 +320,10 @@ EosAclAction eos_acl_check(const EosAcl *acl, const char *subject,
 }
 
 void eos_acl_dump(const EosAcl *acl) {
-    printf("Access Control (%d rules):\n", acl->count);
-    for (int i = 0; i < acl->count; i++) {
+    if (!acl) return;
+    int limit = clamp_count(acl->count, EOS_ACL_MAX_RULES);
+    printf("Access Control (%d rules):\n", limit);
+    for (int i = 0; i < limit; i++) {
         const EosAclRule *r = &acl->rules[i];
         printf("  [%s] %s -> %s : %s\n",
                r->action == EOS_ACL_ALLOW ? "ALLOW" : "DENY",
