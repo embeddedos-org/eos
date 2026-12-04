@@ -412,6 +412,46 @@ TEST(test_swipe_down)
     ASSERT(captured[0].type == EOS_GESTURE_SWIPE_DOWN);
 }
 
+/* ---- a swipe between two taps does not make them a double tap ------- */
+
+TEST(test_swipe_between_taps_is_not_double_tap)
+{
+    reset();
+    eos_ui_on_gesture(0xFFFFFFFF, capture_cb, NULL);
+
+    /* Tap */
+    s_mock_tick = 0;
+    eos_touch_point_t p = pt(100, 100, true);
+    eos_ui_gesture_feed(&p, 1);
+    s_mock_tick = 50;
+    p = pt(100, 100, false);
+    eos_ui_gesture_feed(&p, 1);
+
+    /* Swipe right */
+    s_mock_tick = 100;
+    p = pt(100, 100, true);
+    eos_ui_gesture_feed(&p, 1);
+    s_mock_tick = 150;
+    p = pt(200, 100, true);
+    eos_ui_gesture_feed(&p, 1);
+    s_mock_tick = 200;
+    p = pt(200, 100, false);
+    eos_ui_gesture_feed(&p, 1);
+
+    /* Tap again, within double_tap_time_ms of the first tap */
+    s_mock_tick = 250;
+    p = pt(100, 100, true);
+    eos_ui_gesture_feed(&p, 1);
+    s_mock_tick = 280;
+    p = pt(100, 100, false);
+    eos_ui_gesture_feed(&p, 1);
+
+    ASSERT(capture_count == 3);
+    ASSERT(captured[0].type == EOS_GESTURE_TAP);
+    ASSERT(captured[1].type == EOS_GESTURE_SWIPE_RIGHT);
+    ASSERT(captured[2].type == EOS_GESTURE_TAP);
+}
+
 /* ---- movement below threshold → tap, not swipe ---------------------- */
 
 TEST(test_small_movement_is_tap_not_swipe)
@@ -743,6 +783,7 @@ int main(void)
     run_test_swipe_right();
     run_test_swipe_up();
     run_test_swipe_down();
+    run_test_swipe_between_taps_is_not_double_tap();
     run_test_small_movement_is_tap_not_swipe();
     run_test_pinch_out();
     run_test_pinch_in();
@@ -755,7 +796,7 @@ int main(void)
     run_test_multiple_callbacks_selective_delivery();
     run_test_diagonal_dominant_axis();
 
-    tests_run = 26;
+    tests_run = 27;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
