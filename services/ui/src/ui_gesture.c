@@ -135,6 +135,12 @@ void eos_ui_gesture_feed(const eos_touch_point_t *pts, uint8_t count)
                 s_gs.initial_dist2 = d;
             }
         }
+        /* A two-finger touch is not a tap or a swipe: wait for the fingers
+         * to lift, as after a long press. Without this the one finger left
+         * down when the other lifted started a new touch, and its release
+         * emitted a TAP. */
+        s_gs.state = GS_LONG_HELD;
+        s_gs.last_tap_tick = 0;
         return;
     }
     s_gs.initial_dist2 = 0;

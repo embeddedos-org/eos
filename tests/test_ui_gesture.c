@@ -458,6 +458,17 @@ TEST(test_pinch_out)
 
     ASSERT(capture_count == 1);
     ASSERT(captured[0].type == EOS_GESTURE_PINCH_OUT);
+
+    /* Lifting the fingers ends the pinch and nothing else. The second
+     * finger going first left one finger down, which the single-finger
+     * machine took as a new touch, so the final release emitted a TAP. */
+    s_mock_tick = 80;
+    eos_ui_gesture_feed(&pts[0], 1);
+    s_mock_tick = 100;
+    pts[0] = pt(75, 100, false);
+    eos_ui_gesture_feed(&pts[0], 1);
+
+    ASSERT(capture_count == 1);
 }
 
 /* ---- pinch in ------------------------------------------------------- */
