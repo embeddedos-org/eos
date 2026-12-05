@@ -27,7 +27,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_third_party import parse_upstream  # noqa: E402
+from check_third_party import COPYLEFT, PERMISSIVE, parse_upstream  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 THIRD_PARTY = PROJECT_ROOT / "third_party"
@@ -68,6 +68,13 @@ _TYPE_BY_KIND = {
 }
 
 
+# CycloneDX 1.5 restricts license.id to the SPDX licence list. The bespoke
+# model-weight licences check_third_party.py accepts (Gemma-Terms, Qwen-License,
+# ...) are not on it, so they go in license.name instead; an id outside the list
+# makes sbom.json fail schema validation.
+_SPDX_IDS = PERMISSIVE | COPYLEFT | {"CC-BY-4.0", "CC-BY-SA-4.0", "CC-BY-NC-4.0"}
+
+
 def component(fields: dict[str, str]) -> dict:
     licence = fields.get("license", "")
     kind = fields.get("kind", "source").lower()
@@ -81,7 +88,8 @@ def component(fields: dict[str, str]) -> dict:
         "description": fields.get("purpose", ""),
     }
     if licence:
-        entry["licenses"] = [{"license": {"id": licence}}]
+        key = "id" if licence in _SPDX_IDS else "name"
+        entry["licenses"] = [{"license": {key: licence}}]
     externals = []
     if fields.get("repository"):
         externals.append({"type": "vcs", "url": fields["repository"]})
