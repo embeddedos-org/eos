@@ -611,6 +611,20 @@ if(TARGET eos)
     set_tests_properties(eos_cli_version PROPERTIES
         PASS_REGULAR_EXPRESSION "EoS v${_eos_version_re} "
     )
+
+    # `eos add -c x.yaml` used to take "-c" as the package name and append
+    # "- name: -c" to ./eos.yaml. An option is not a package: it must print
+    # the usage error. Runs in its own directory so a regression cannot write
+    # into the source tree.
+    set(_eos_cli_add_dir ${CMAKE_CURRENT_BINARY_DIR}/eos_cli_add)
+    file(MAKE_DIRECTORY ${_eos_cli_add_dir})
+    add_test(NAME eos_cli_add_option_not_package
+        COMMAND eos add -c eos_cli_add.yaml
+        WORKING_DIRECTORY ${_eos_cli_add_dir})
+    set_tests_properties(eos_cli_add_option_not_package PROPERTIES
+        PASS_REGULAR_EXPRESSION "Usage: eos add <package-name>"
+        FAIL_REGULAR_EXPRESSION "Added -c"
+    )
 endif()
 
 # --- eos_include_guards: no two headers share an include guard ---
