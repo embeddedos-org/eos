@@ -233,6 +233,29 @@ static void test_freertos_install_copies_images(void) {
     assert(file_exists(expected));
 }
 
+/* An image that is found but cannot be copied is a failed install, as it is
+ * on Windows. find's "-exec ... \;" discarded cp's exit status, so an
+ * unreadable app.bin was reported as installed. POSIX only: chmod 000 does
+ * not make a file unreadable on Windows, nor to root. */
+static void test_freertos_install_reports_failed_copy(void) {
+#ifndef _WIN32
+    if (geteuid() == 0) return;
+    EosBackend b;
+    char build[1024], inst[1024], artifact[1024], expected[1024];
+    eos_backend_freertos_init(&b);
+    join(build, sizeof(build), g_root, "freertos-unreadable-b");
+    join(inst, sizeof(inst), g_root, "freertos-unreadable-i");
+    join(artifact, sizeof(artifact), build, "app.bin");
+    write_file(artifact, "fake-fw");
+    chmod(artifact, 0000);
+    EosResult res = b.install(&b, build, inst);
+    chmod(artifact, 0644);
+    assert(res != EOS_OK);
+    join(expected, sizeof(expected), inst, "app.bin");
+    assert(!file_exists(expected));
+#endif
+}
+
 int main(void) {
     snprintf(g_root, sizeof(g_root), "test_backend_install_tmp_%ld", (long)getpid());
     make_dirs(g_root);
@@ -248,6 +271,7 @@ int main(void) {
     TEST(test_nuttx_install_copies_image);
     TEST(test_freertos_install_missing_artifacts);
     TEST(test_freertos_install_copies_images);
+    TEST(test_freertos_install_reports_failed_copy);
 
     printf("backend install: %d/%d passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
