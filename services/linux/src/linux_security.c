@@ -423,8 +423,14 @@ void eos_kaudit_init(EosKaudit *ka, EosKauditState state) {
 }
 
 int eos_kaudit_add_rule(EosKaudit *ka, const char *rule, const char *key) {
+    if (!ka || !rule) return -1;
     if (ka->rule_count >= EOS_KAUDIT_MAX_RULES) return -1;
     EosKauditRule *r = &ka->rules[ka->rule_count];
+    /* Refuse, never truncate: a shortened rule is a different rule -- a
+     * watch on another path, or a syscall rule without its filter -- and
+     * auditd would enforce that instead of what the caller asked for. */
+    if (strlen(rule) >= sizeof(r->rule)) return -1;
+    if (key && strlen(key) >= sizeof(r->key)) return -1;
     strncpy(r->rule, rule, sizeof(r->rule) - 1);
     if (key) strncpy(r->key, key, sizeof(r->key) - 1);
     r->enabled = 1;
@@ -435,15 +441,20 @@ int eos_kaudit_add_rule(EosKaudit *ka, const char *rule, const char *key) {
 int eos_kaudit_add_watch(EosKaudit *ka, const char *path,
                          const char *permissions, const char *key) {
     char rule[256];
-    snprintf(rule, sizeof(rule), "-w %s -p %s", path, permissions ? permissions : "rwxa");
+    if (!path) return -1;
+    int n = snprintf(rule, sizeof(rule), "-w %s -p %s", path,
+                     permissions ? permissions : "rwxa");
+    if (n < 0 || (size_t)n >= sizeof(rule)) return -1;  /* would be cut short */
     return eos_kaudit_add_rule(ka, rule, key);
 }
 
 int eos_kaudit_add_syscall(EosKaudit *ka, const char *syscall,
                            const char *filter, const char *key) {
     char rule[256];
-    snprintf(rule, sizeof(rule), "-a always,exit -F arch=b64 -S %s%s%s",
-             syscall, filter ? " -F " : "", filter ? filter : "");
+    if (!syscall) return -1;
+    int n = snprintf(rule, sizeof(rule), "-a always,exit -F arch=b64 -S %s%s%s",
+                     syscall, filter ? " -F " : "", filter ? filter : "");
+    if (n < 0 || (size_t)n >= sizeof(rule)) return -1;  /* would be cut short */
     return eos_kaudit_add_rule(ka, rule, key);
 }
 

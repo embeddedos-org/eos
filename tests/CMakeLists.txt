@@ -522,6 +522,12 @@ if(UNIX)
     add_test(NAME test_linux_security_paths COMMAND test_linux_security_paths)
 endif()
 
+# --- test_linux_kaudit: audit rules are stored whole or refused ---
+# Portable: the rule builders run no shell.
+add_executable(test_linux_kaudit test_linux_kaudit.c)
+target_link_libraries(test_linux_kaudit PRIVATE eos_linux_security)
+add_test(NAME test_linux_kaudit COMMAND test_linux_kaudit)
+
 # --- test_pkg_fetch: source fetch refuses an unverifiable download ---
 add_executable(test_pkg_fetch test_pkg_fetch.c)
 target_link_libraries(test_pkg_fetch PRIVATE eos_pkg eos_core)
