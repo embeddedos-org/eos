@@ -527,6 +527,12 @@ add_executable(test_pkg_fetch test_pkg_fetch.c)
 target_link_libraries(test_pkg_fetch PRIVATE eos_pkg eos_core)
 add_test(NAME test_pkg_fetch COMMAND test_pkg_fetch)
 
+# --- test_linux_security_fit: SELinux/IMA paths are stored whole or refused ---
+# Portable: the setters run no shell.
+add_executable(test_linux_security_fit test_linux_security_fit.c)
+target_link_libraries(test_linux_security_fit PRIVATE eos_linux_security)
+add_test(NAME test_linux_security_fit COMMAND test_linux_security_fit)
+
 # --- test_exec_argv: argv-form exec never invokes a shell (issue #172) ---
 add_executable(test_exec_argv test_exec_argv.c ../cmd/eos/exec_argv.c)
 target_include_directories(test_exec_argv PRIVATE ../cmd/eos)
