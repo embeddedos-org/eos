@@ -16,6 +16,12 @@
  * rather than assumed.
  */
 
+/* Override the registry size the way a project configuration would. The
+ * timeout constants must not depend on whether this is overridden. The value
+ * matches the library's default so the registry tests below still describe
+ * the library this file links against. */
+#define EOS_MAX_OS_ADAPTERS 4
+
 #include "eos/os_adapter.h"
 
 #include <stdio.h>
@@ -62,6 +68,22 @@ static int test_registry(void)
 #endif
 
     printf("  [PASS] registry\n");
+    return 0;
+}
+
+/* EOS_MAX_OS_ADAPTERS is defined above, before the header, so this checks the
+ * timeout constants survive that override. */
+static int test_timeout_constants_survive_max_adapters_override(void)
+{
+    printf("-- timeout constants with EOS_MAX_OS_ADAPTERS overridden --\n");
+#if !defined(EOS_OSA_WAIT_FOREVER) || !defined(EOS_OSA_NO_WAIT)
+    CHECK(0, "EOS_OSA_WAIT_FOREVER and EOS_OSA_NO_WAIT are defined");
+#else
+    CHECK(EOS_OSA_WAIT_FOREVER == 0xFFFFFFFFU, "EOS_OSA_WAIT_FOREVER value");
+    CHECK(EOS_OSA_NO_WAIT == 0U, "EOS_OSA_NO_WAIT value");
+#endif
+
+    printf("  [PASS] timeout constants defined\n");
     return 0;
 }
 
@@ -301,6 +323,7 @@ int main(void)
     printf("=== EoS OS Adapter Tests ===\n");
 
     if (test_registry()) return 1;
+    if (test_timeout_constants_survive_max_adapters_override()) return 1;
 
 #ifdef EOS_HAVE_POSIX_ADAPTER
     if (test_vtable_is_complete()) return 1;
