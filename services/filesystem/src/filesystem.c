@@ -9,6 +9,10 @@
 
 #define MAX_INODES 32
 #define BLOCK_SIZE 4096
+/* "/", created by eos_fs_init(). Removing, renaming or replacing it would
+ * free the slot, and an O_CREATE open of "/" would then make the root a
+ * regular file. */
+#define ROOT_INODE 0
 
 /* `unlinked` marks an inode whose name has been removed but which still has
  * open descriptors: the name is gone from lookups, the storage is not. The
@@ -218,6 +222,7 @@ int eos_fs_closedir(eos_dir_t d) { if (d < 0 || d >= 4 || !g_dirs[d].in_use) ret
 int eos_fs_remove(const char *path) {
     if (!g_init || eos_fs_validate_path(path) != 0) return -1;
     int i = find_inode(path); if (i < 0) return -1;
+    if (i == ROOT_INODE) return -1;
     unlink_inode(i); return 0;
 }
 
@@ -226,6 +231,7 @@ int eos_fs_rename(const char *old_path, const char *new_path) {
     int i = find_inode(old_path); if (i < 0) return -1;
     int existing = find_inode(new_path);
     if (existing == i) return 0;
+    if (i == ROOT_INODE || existing == ROOT_INODE) return -1;
     /* Without this the new name was written over the old one with no regard
      * for what was already there, leaving two in_use inodes carrying the same
      * path: find_inode() saw one of them, readdir() listed both, and removing
