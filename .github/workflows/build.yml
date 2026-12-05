@@ -112,6 +112,27 @@ jobs:
           arm-none-eabi-size _build_arm/eos_system_test.elf
           echo "✓ ARM Cortex-M4 build complete"
 
+      - name: Compile extended HAL (STM32F4, all five peripherals)
+        run: |
+          # PR-EOS-10: hal_extended.c is the STM32F4 implementation of the
+          # extended HAL. It must compile with every peripheral it implements
+          # enabled, and linking it against the stubs (with
+          # EOS_HAL_EXTENDED_REAL) must not produce duplicate symbols.
+          CC=arm-none-eabi-gcc
+          CF="-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 \
+              -std=c11 -Wall -Os -g -ffunction-sections -fdata-sections \
+              -fno-common -specs=nosys.specs -DEOS_MCU_STM32F4 \
+              -DEOS_ENABLE_FLASH=1 -DEOS_ENABLE_DMA=1 -DEOS_ENABLE_WDT=1 \
+              -DEOS_ENABLE_RTC=1 -DEOS_ENABLE_ADC=1 \
+              -Iinclude -Ihal/include"
+          mkdir -p _build_arm
+          $CC $CF -c hal/src/hal_extended.c -o _build_arm/hal_extended.o
+          $CC $CF -DEOS_HAL_EXTENDED_REAL=1 -c hal/src/hal_extended_stubs.c \
+              -o _build_arm/hal_extended_stubs.o
+          arm-none-eabi-ld -r _build_arm/hal_extended.o \
+              _build_arm/hal_extended_stubs.o -o _build_arm/hal_extended_combined.o
+          echo "✓ Extended HAL compiles with no duplicate symbols"
+
       - name: Upload firmware artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
