@@ -442,6 +442,31 @@ TEST(test_ota_url_check_accepts_url_characters) {
     ASSERT(ota.local_path[0] != '\0');
 }
 
+/* A URL longer than the url field used to be cut to fit and accepted: the
+ * prefix is still an http(s) URL, so download would fetch a different
+ * resource than the one asked for. */
+TEST(test_ota_set_source_rejects_a_url_that_does_not_fit) {
+    EosOtaUpdate ota;
+    char url[sizeof(ota.url) + 64];
+    size_t prefix;
+    snprintf(url, sizeof(url), "%s", "https://example.invalid/fw.bin?pad=");
+    prefix = strlen(url);
+    memset(url + prefix, 'a', sizeof(url) - prefix - 1);
+    url[sizeof(url) - 1] = '\0';
+
+    eos_ota_update_init(&ota);
+    ASSERT(eos_ota_set_source(&ota, url, NULL) == -1);
+    ASSERT(ota.url[0] == '\0');
+    ASSERT(eos_ota_download(&ota) == -1);
+    ASSERT(ota.local_path[0] == '\0');
+
+    /* The longest URL that fits is still accepted whole. */
+    url[sizeof(ota.url) - 1] = '\0';
+    eos_ota_update_init(&ota);
+    ASSERT(eos_ota_set_source(&ota, url, NULL) == 0);
+    ASSERT(strcmp(ota.url, url) == 0);
+}
+
 TEST(test_ota_install_copies_the_file_and_runs_nothing) {
     EosOtaUpdate ota;
     const char payload[] = "firmware bytes\x00\x01\x02 end";
@@ -680,6 +705,7 @@ int main(void) {
     run_test_storage_rejects_a_key_that_does_not_fit();
     run_test_ota_download_refuses_a_url_that_is_not_an_http_url();
     run_test_ota_url_check_accepts_url_characters();
+    run_test_ota_set_source_rejects_a_url_that_does_not_fit();
     run_test_ota_install_copies_the_file_and_runs_nothing();
     run_test_ota_install_refuses_a_missing_source_or_target();
     run_test_storage_load_rejects_a_negative_count();

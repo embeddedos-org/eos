@@ -133,6 +133,10 @@ void eos_ota_update_init(EosOtaUpdate *ota) {
 
 int eos_ota_set_source(EosOtaUpdate *ota, const char *url,
                        const char *expected_hash) {
+    /* A URL that does not fit would be stored truncated, and the prefix is
+     * still a fetchable URL: download would fetch a different resource.
+     * Refuse it instead. */
+    if (strlen(url) >= sizeof(ota->url)) return -1;
     strncpy(ota->url, url, sizeof(ota->url) - 1);
     if (expected_hash)
         strncpy(ota->expected_hash, expected_hash, sizeof(ota->expected_hash) - 1);
