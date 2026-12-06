@@ -159,6 +159,22 @@ if(TARGET eos_linux_ipc)
     add_test(NAME test_linux_ipc_pipe COMMAND test_linux_ipc_pipe)
 endif()
 
+# --- test_sysv_native_mode: native SysV pass-through creates 0600 objects ---
+# Compiles linux_sysv_ipc.c's EOS_PLATFORM_LINUX branch on its own; no build
+# defines that platform, so it is otherwise never compiled. Any host with
+# SysV IPC (Linux, macOS) runs it.
+if(UNIX AND NOT CMAKE_CROSSCOMPILING)
+    add_executable(test_sysv_native_mode test_sysv_native_mode.c
+        ${EoS_SOURCE_DIR}/services/linux_ipc/src/linux_sysv_ipc.c)
+    target_compile_definitions(test_sysv_native_mode PRIVATE EOS_PLATFORM_LINUX=1)
+    target_include_directories(test_sysv_native_mode PRIVATE
+        ${EoS_SOURCE_DIR}/services/linux_ipc/include
+        ${EoS_SOURCE_DIR}/kernel/include
+        ${EoS_SOURCE_DIR}/hal/include
+        ${EoS_SOURCE_DIR}/include)
+    add_test(NAME test_sysv_native_mode COMMAND test_sysv_native_mode)
+endif()
+
 # --- test_multicore: Multicore framework ---
 add_executable(test_multicore test_multicore.c)
 target_link_libraries(test_multicore PRIVATE eos_kernel)
