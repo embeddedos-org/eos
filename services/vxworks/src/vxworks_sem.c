@@ -175,6 +175,12 @@ STATUS semGive(SEM_ID semId)
 
     switch (e->type) {
     case VXW_SEM_TYPE_BINARY:
+        /* VxWorks: giving a binary semaphore that is already full has no
+         * effect and returns OK.  The EoS semaphore under it has a maximum
+         * of 1 and reports that give as EOS_KERN_FULL. */
+        rc = eos_sem_post(e->handle.sem);
+        if (rc == EOS_KERN_FULL) rc = EOS_KERN_OK;
+        break;
     case VXW_SEM_TYPE_COUNTING:
         rc = eos_sem_post(e->handle.sem);
         break;
