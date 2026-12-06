@@ -10,6 +10,7 @@
  */
 
 #include "eos/mem.h"
+#include "eos/arch.h"
 #include <string.h>
 
 /* Block header — prepended to every allocation.
@@ -32,7 +33,13 @@ static size_t heap_total = 0;
 /* Statistics */
 static eos_heap_stats_t stats;
 
-int eos_heap_init(void *heap_base, size_t heap_size)
+/* Every public entry point runs inside the port's critical section. The free
+ * list is shared by every task (and any ISR that allocates); unlocked, two
+ * concurrent calls could relink it at the same time and hand one block to
+ * two callers or leave the list cyclic. The *_unlocked helpers assume the
+ * caller holds it. */
+
+static int heap_init_unlocked(void *heap_base, size_t heap_size)
 {
     if (!heap_base || heap_size < MIN_BLOCK_SIZE) return -1;
 
@@ -59,7 +66,15 @@ int eos_heap_init(void *heap_base, size_t heap_size)
     return 0;
 }
 
-void *eos_malloc(size_t size)
+int eos_heap_init(void *heap_base, size_t heap_size)
+{
+    uint32_t crit = eos_port_enter_critical();
+    int rc = heap_init_unlocked(heap_base, heap_size);
+    eos_port_exit_critical(crit);
+    return rc;
+}
+
+static void *malloc_unlocked(size_t size)
 {
     if (size == 0 || !free_list) return NULL;
 
@@ -106,6 +121,14 @@ void *eos_malloc(size_t size)
     stats.alloc_count++;
 
     return (void *)((uint8_t *)best + HEADER_SIZE);
+}
+
+void *eos_malloc(size_t size)
+{
+    uint32_t crit = eos_port_enter_critical();
+    void *p = malloc_unlocked(size);
+    eos_port_exit_critical(crit);
+    return p;
 }
 
 /**
@@ -158,7 +181,7 @@ static void coalesce(block_header_t *block)
     }
 }
 
-void eos_free(void *ptr)
+static void free_unlocked(void *ptr)
 {
     if (!ptr) return;
 
@@ -188,10 +211,19 @@ void eos_free(void *ptr)
     }
 }
 
-void *eos_realloc(void *ptr, size_t new_size)
+void eos_free(void *ptr)
 {
-    if (!ptr) return eos_malloc(new_size);
-    if (new_size == 0) { eos_free(ptr); return NULL; }
+    uint32_t crit = eos_port_enter_critical();
+    free_unlocked(ptr);
+    eos_port_exit_critical(crit);
+}
+
+/* One critical section for the whole move, so the old block cannot be freed
+ * or reused between reading its size and copying out of it. */
+static void *realloc_unlocked(void *ptr, size_t new_size)
+{
+    if (!ptr) return malloc_unlocked(new_size);
+    if (new_size == 0) { free_unlocked(ptr); return NULL; }
 
     block_header_t *block = block_from_ptr(ptr);
     if (!block) return NULL;  /* Not ours, or the header is not believable */
@@ -201,12 +233,20 @@ void *eos_realloc(void *ptr, size_t new_size)
     if (new_size <= current_usable) return ptr;  /* Fits in current block */
 
     /* Allocate new block, copy, free old */
-    void *new_ptr = eos_malloc(new_size);
+    void *new_ptr = malloc_unlocked(new_size);
     if (!new_ptr) return NULL;
 
     memcpy(new_ptr, ptr, current_usable);
-    eos_free(ptr);
+    free_unlocked(ptr);
     return new_ptr;
+}
+
+void *eos_realloc(void *ptr, size_t new_size)
+{
+    uint32_t crit = eos_port_enter_critical();
+    void *p = realloc_unlocked(ptr, new_size);
+    eos_port_exit_critical(crit);
+    return p;
 }
 
 void *eos_calloc(size_t nmemb, size_t size)
@@ -221,6 +261,7 @@ void *eos_calloc(size_t nmemb, size_t size)
 void eos_heap_stats(eos_heap_stats_t *out)
 {
     if (!out) return;
+    uint32_t crit = eos_port_enter_critical();
 
     /* Recalculate largest free block */
     size_t largest = 0;
@@ -234,4 +275,5 @@ void eos_heap_stats(eos_heap_stats_t *out)
     stats.largest_free_block = largest > HEADER_SIZE ? largest - HEADER_SIZE : 0;
 
     memcpy(out, &stats, sizeof(stats));
+    eos_port_exit_critical(crit);
 }

@@ -138,6 +138,11 @@ add_test(NAME test_priority_inherit COMMAND test_priority_inherit)
 # --- test_heap: Kernel allocator and overflow handling ---
 add_executable(test_heap test_heap.c)
 target_link_libraries(test_heap PRIVATE eos_kernel)
+if(NOT WIN32)
+    # The port critical section is a pthread mutex there; threads contend.
+    find_package(Threads REQUIRED)
+    target_link_libraries(test_heap PRIVATE Threads::Threads)
+endif()
 add_test(NAME test_heap COMMAND test_heap)
 
 # --- test_datacenter: RAID bookkeeping in the datacenter service ---
