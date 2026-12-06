@@ -68,6 +68,13 @@ if(EOS_BUILD_TESTS AND NOT EOS_PRODUCT)
     message(STATUS "  Test features: multicore net power ota sensor filesystem motor_ctrl")
 endif()
 
+# services/linux_ipc is a CMake-level switch (services/CMakeLists.txt) with a
+# host test (test_linux_ipc_pipe). Nothing else turns it on, so without this
+# it was never compiled. Not on Windows: its MSVC build is unverified.
+if(EOS_BUILD_TESTS AND NOT EOS_PRODUCT AND NOT WIN32)
+    set(EOS_ENABLE_LINUX_IPC ON)
+endif()
+
 # The GDB stub is compiled out by default (EOS_ENABLE_GDB_STUB defaults to 0
 # in eos_config.h) and has no authentication, so no product build ever turns
 # it on. The test suite exercises it (test_debug links eos_debug), so test

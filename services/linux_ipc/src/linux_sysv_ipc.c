@@ -19,6 +19,7 @@
 #include "eos/linux_sysv_ipc.h"
 #include "eos/kernel.h"
 #include "eos/hal.h"
+#include <stdio.h>
 #include <string.h>
 
 #ifdef EOS_PLATFORM_LINUX
