@@ -115,42 +115,101 @@ int eos_core_get_info(uint8_t core_id, eos_core_info_t *info)
 
 /* ---- Spinlocks ---- */
 
-void eos_spin_init(eos_spinlock_t *lock)
+/* Atomic primitives. The lock and the eos_atomic_* calls used to be plain
+ * read-then-write sequences: two cores (or a task and an ISR) could both see
+ * a lock free and both take it, and concurrent adds lost updates. */
+#if defined(__GNUC__) || defined(__clang__)
+#define MC_XCHG(p, v)      __atomic_exchange_n((p), (v), __ATOMIC_ACQUIRE)
+#define MC_RELEASE(p, v)   __atomic_store_n((p), (v), __ATOMIC_RELEASE)
+#define MC_PEEK(p)         __atomic_load_n((p), __ATOMIC_RELAXED)
+#elif defined(_MSC_VER)
+#include <intrin.h>
+#define MC_XCHG(p, v)      ((uint32_t)_InterlockedExchange((volatile long *)(p), (long)(v)))
+#define MC_RELEASE(p, v)   ((void)_InterlockedExchange((volatile long *)(p), (long)(v)))
+#define MC_PEEK(p)         (*(p))
+#else
+#error "multicore.c: no atomic primitives for this compiler"
+#endif
+
+/* Mask interrupts on this CPU only, returning the previous state.
+ *
+ * Deliberately not eos_port_enter_critical(): on SMP builds that also takes
+ * the kernel's cross-CPU lock, so a CPU spinning here while holding it would
+ * deadlock against a CPU that holds this spinlock and calls into the kernel. */
+static inline uint32_t mc_local_irq_save(void)
 {
-    if (lock) *lock = 0;
+#if defined(__arm__) && defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'M')
+    uint32_t primask;
+    __asm__ volatile ("mrs %0, primask\n\tcpsid i" : "=r" (primask) :: "memory");
+    return primask;
+#elif defined(__arm__) && !defined(__unix__)
+    uint32_t cpsr;
+    __asm__ volatile ("mrs %0, cpsr\n\tcpsid i" : "=r" (cpsr) :: "memory");
+    return cpsr;
+#elif defined(__XTENSA__)
+    uint32_t ps;
+    /* Only ever raise the level (see the xtensa port): 3 masks every line
+     * the port uses, and a caller already above 3 keeps its level. */
+    __asm__ volatile ("rsr.ps %0" : "=a" (ps) :: "memory");
+    if ((ps & 0xFU) < 3U) {
+        __asm__ volatile ("rsil %0, 3" : "=a" (ps) :: "memory");
+    }
+    return ps;
+#elif defined(__unix__) || defined(__APPLE__) || defined(_WIN32)
+    return 0; /* hosted build: no interrupts to mask */
+#else
+#error "multicore.c: no local interrupt mask for this architecture"
+#endif
 }
 
-void eos_spin_lock(eos_spinlock_t *lock)
+static inline void mc_local_irq_restore(uint32_t state)
 {
-    if (!lock) return;
-    /* Stub: real implementation uses atomic test-and-set */
-    while (*lock) { /* spin */ }
-    *lock = 1;
+#if defined(__arm__) && defined(__ARM_ARCH_PROFILE) && (__ARM_ARCH_PROFILE == 'M')
+    __asm__ volatile ("msr primask, %0" :: "r" (state) : "memory");
+#elif defined(__arm__) && !defined(__unix__)
+    __asm__ volatile ("msr cpsr_c, %0" :: "r" (state) : "memory");
+#elif defined(__XTENSA__)
+    __asm__ volatile ("wsr.ps %0\n\trsync" :: "a" (state) : "memory");
+#else
+    (void)state;
+#endif
+}
+
+void eos_spin_init(eos_spinlock_t *lock)
+{
+    if (lock) MC_RELEASE(lock, 0U);
 }
 
 bool eos_spin_trylock(eos_spinlock_t *lock)
 {
     if (!lock) return false;
-    if (*lock) return false;
-    *lock = 1;
-    return true;
+    return MC_XCHG(lock, 1U) == 0U;
+}
+
+void eos_spin_lock(eos_spinlock_t *lock)
+{
+    if (!lock) return;
+    while (!eos_spin_trylock(lock)) {
+        while (MC_PEEK(lock)) { /* spin on a read until it looks free */ }
+    }
 }
 
 void eos_spin_unlock(eos_spinlock_t *lock)
 {
-    if (lock) *lock = 0;
+    if (lock) MC_RELEASE(lock, 0U);
 }
 
 void eos_spin_lock_irqsave(eos_spinlock_t *lock, uint32_t *flags)
 {
-    if (flags) *flags = 0; /* stub: save interrupt state */
+    uint32_t state = mc_local_irq_save();
+    if (flags) *flags = state;
     eos_spin_lock(lock);
 }
 
 void eos_spin_unlock_irqrestore(eos_spinlock_t *lock, uint32_t flags)
 {
     eos_spin_unlock(lock);
-    (void)flags; /* stub: restore interrupt state */
+    mc_local_irq_restore(flags);
 }
 
 /* ---- IPI ---- */
@@ -315,7 +374,9 @@ int eos_rproc_set_rx_callback(uint8_t rproc_id,
 void eos_dmb(void)
 {
 #if defined(__GNUC__) || defined(__clang__)
-    __asm__ volatile("" ::: "memory");
+    /* A hardware fence (dmb on ARM), not only a compiler barrier: the other
+     * core observes memory through its own pipeline. */
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
 #elif defined(_MSC_VER)
     _ReadWriteBarrier();
 #endif
@@ -326,38 +387,68 @@ void eos_isb(void) { eos_dmb(); }
 
 /* ---- Atomics ---- */
 
+#if defined(__GNUC__) || defined(__clang__)
+
 int32_t eos_atomic_add(volatile int32_t *ptr, int32_t val)
 {
-    if (!ptr) return 0;
-    int32_t old = *ptr;
-    *ptr += val;
-    return old;
+    return ptr ? __atomic_fetch_add(ptr, val, __ATOMIC_SEQ_CST) : 0;
 }
 
 int32_t eos_atomic_sub(volatile int32_t *ptr, int32_t val)
 {
-    if (!ptr) return 0;
-    int32_t old = *ptr;
-    *ptr -= val;
-    return old;
+    return ptr ? __atomic_fetch_sub(ptr, val, __ATOMIC_SEQ_CST) : 0;
 }
 
 int32_t eos_atomic_cas(volatile int32_t *ptr, int32_t expected, int32_t desired)
 {
     if (!ptr) return 0;
-    int32_t old = *ptr;
-    if (old == expected) *ptr = desired;
-    return old;
+    /* On failure the builtin writes the current value into `expected`, so
+     * either way it holds the value that was there: the old-value contract. */
+    __atomic_compare_exchange_n(ptr, &expected, desired, false,
+                                __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    return expected;
 }
 
 int32_t eos_atomic_load(volatile const int32_t *ptr)
 {
-    return ptr ? *ptr : 0;
+    return ptr ? __atomic_load_n(ptr, __ATOMIC_SEQ_CST) : 0;
 }
 
 void eos_atomic_store(volatile int32_t *ptr, int32_t val)
 {
-    if (ptr) *ptr = val;
+    if (ptr) __atomic_store_n(ptr, val, __ATOMIC_SEQ_CST);
 }
+
+#else /* _MSC_VER: the #error above rules out anything else */
+
+int32_t eos_atomic_add(volatile int32_t *ptr, int32_t val)
+{
+    return ptr ? (int32_t)_InterlockedExchangeAdd((volatile long *)ptr, (long)val) : 0;
+}
+
+int32_t eos_atomic_sub(volatile int32_t *ptr, int32_t val)
+{
+    return ptr ? (int32_t)_InterlockedExchangeAdd((volatile long *)ptr,
+                                                  -(long)val) : 0;
+}
+
+int32_t eos_atomic_cas(volatile int32_t *ptr, int32_t expected, int32_t desired)
+{
+    return ptr ? (int32_t)_InterlockedCompareExchange((volatile long *)ptr,
+                                                      (long)desired,
+                                                      (long)expected) : 0;
+}
+
+int32_t eos_atomic_load(volatile const int32_t *ptr)
+{
+    return ptr ? (int32_t)_InterlockedCompareExchange((volatile long *)ptr, 0, 0) : 0;
+}
+
+void eos_atomic_store(volatile int32_t *ptr, int32_t val)
+{
+    if (ptr) (void)_InterlockedExchange((volatile long *)ptr, (long)val);
+}
+
+#endif
 
 #endif /* EOS_ENABLE_MULTICORE */

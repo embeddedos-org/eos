@@ -5,6 +5,9 @@
 #define EOS_ENABLE_MULTICORE 1
 #include "eos/eos_config.h"
 #include "eos/multicore.h"
+#ifndef _WIN32
+#include <pthread.h>
+#endif
 
 static int passed = 0;
 #define PASS(name) do { printf("[PASS] %s\n", name); passed++; } while(0)
@@ -237,6 +240,52 @@ static void test_atomic_load_store(void) {
     PASS("atomic load/store");
 }
 
+static void test_spinlock_trylock_held(void) {
+    eos_spinlock_t lock = EOS_SPINLOCK_INIT;
+    eos_spin_init(&lock);
+    assert(eos_spin_trylock(&lock) == true);
+    assert(eos_spin_trylock(&lock) == false);   /* already held */
+    eos_spin_unlock(&lock);
+    assert(eos_spin_trylock(&lock) == true);
+    eos_spin_unlock(&lock);
+    PASS("spinlock trylock on a held lock fails");
+}
+
+#ifndef _WIN32
+/* Real contention from host threads. The lock and atomics used to be plain
+ * read-then-write sequences, so two threads could both take the lock and
+ * concurrent adds lost updates; the totals below then came up short. */
+enum { CONTEND_THREADS = 4, CONTEND_ITERS = 200000 };
+static eos_spinlock_t g_contend_lock = EOS_SPINLOCK_INIT;
+static volatile int32_t g_locked_counter;
+static volatile int32_t g_atomic_counter;
+
+static void *contend(void *arg) {
+    (void)arg;
+    for (int i = 0; i < CONTEND_ITERS; i++) {
+        eos_spin_lock(&g_contend_lock);
+        g_locked_counter = g_locked_counter + 1;
+        eos_spin_unlock(&g_contend_lock);
+        eos_atomic_add(&g_atomic_counter, 1);
+    }
+    return NULL;
+}
+
+static void test_spinlock_and_atomics_under_contention(void) {
+    pthread_t t[CONTEND_THREADS];
+    eos_spin_init(&g_contend_lock);
+    g_locked_counter = 0;
+    g_atomic_counter = 0;
+    for (int i = 0; i < CONTEND_THREADS; i++)
+        assert(pthread_create(&t[i], NULL, contend, NULL) == 0);
+    for (int i = 0; i < CONTEND_THREADS; i++)
+        assert(pthread_join(t[i], NULL) == 0);
+    assert(g_locked_counter == CONTEND_THREADS * CONTEND_ITERS);
+    assert(eos_atomic_load(&g_atomic_counter) == CONTEND_THREADS * CONTEND_ITERS);
+    PASS("spinlock and atomics under contention");
+}
+#endif
+
 static void test_memory_barriers(void) {
     eos_dmb();
     eos_dsb();
@@ -278,6 +327,10 @@ int main(void) {
     test_spinlock_basic();
     test_spinlock_trylock();
     test_spinlock_irqsave();
+    test_spinlock_trylock_held();
+#ifndef _WIN32
+    test_spinlock_and_atomics_under_contention();
+#endif
     test_ipi_send();
     test_ipi_broadcast();
     test_ipi_register_handler();

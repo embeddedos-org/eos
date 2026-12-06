@@ -148,6 +148,11 @@ add_test(NAME test_datacenter COMMAND test_datacenter)
 # --- test_multicore: Multicore framework ---
 add_executable(test_multicore test_multicore.c)
 target_link_libraries(test_multicore PRIVATE eos_kernel)
+if(NOT WIN32)
+    # Host threads contend on the spinlock and atomics.
+    find_package(Threads REQUIRED)
+    target_link_libraries(test_multicore PRIVATE Threads::Threads)
+endif()
 add_test(NAME test_multicore COMMAND test_multicore)
 
 # --- test_drivers: Driver framework ---
