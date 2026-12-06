@@ -440,6 +440,13 @@ TEST(test_ota_url_check_accepts_url_characters) {
     eos_ota_set_source(&ota, "https://example.invalid/fw.bin?X-Sig=a%2Fb&Expires=1;v=2", NULL);
     (void)eos_ota_download(&ota);
     ASSERT(ota.local_path[0] != '\0');
+#ifndef _WIN32
+    {   /* the download's private directory (see the test below) */
+        char *slash = strrchr(ota.local_path, '/');
+        unlink(ota.local_path);
+        if (slash) { *slash = '\0'; rmdir(ota.local_path); }
+    }
+#endif
 }
 
 TEST(test_ota_install_copies_the_file_and_runs_nothing) {
@@ -581,6 +588,143 @@ TEST(test_storage_save_load_round_trips) {
     remove(STORE_FIXTURE);
 }
 
+/* Encryption at rest is not implemented; the call used to store the key,
+ * mark every item "(encrypted)" and write it in plaintext. It now refuses
+ * and marks nothing. */
+TEST(test_storage_set_encryption_refuses) {
+    EosSecureStorage ss;
+    uint8_t key[32];
+    int v = 7;
+    memset(key, 0xA5, sizeof(key));
+    eos_storage_init(&ss, NULL);
+    ASSERT(eos_storage_set_encryption(&ss, key) == -1);
+    ASSERT(ss.encryption_enabled == 0);
+    ASSERT(eos_storage_set(&ss, "k", &v, sizeof(v)) == 0);
+    ASSERT(ss.items[0].encrypted == 0);
+}
+
+#ifndef _WIN32
+/* The store holds plaintext, so other local users must not be able to read
+ * it -- whatever the umask, and also when the file already existed with a
+ * wider mode. */
+TEST(test_storage_save_is_owner_only) {
+    EosSecureStorage ss;
+    struct stat st;
+    int v = 1;
+    mode_t old = umask(022);
+    FILE *f = fopen(STORE_FIXTURE, "wb");      /* pre-existing, 0644 */
+    ASSERT(f != NULL);
+    fclose(f);
+    ASSERT(chmod(STORE_FIXTURE, 0644) == 0);
+    eos_storage_init(&ss, STORE_FIXTURE);
+    ASSERT(eos_storage_set(&ss, "secret", &v, sizeof(v)) == 0);
+    ASSERT(eos_storage_save(&ss) == 0);
+    ASSERT(stat(STORE_FIXTURE, &st) == 0);
+    ASSERT((st.st_mode & 0777) == 0600);
+
+    remove(STORE_FIXTURE);                     /* freshly created */
+    ASSERT(eos_storage_save(&ss) == 0);
+    ASSERT(stat(STORE_FIXTURE, &st) == 0);
+    ASSERT((st.st_mode & 0777) == 0600);
+    umask(old);
+    remove(STORE_FIXTURE);
+}
+
+/* Directory part of a download path, or "" if it has none. */
+static void dir_of(const char *path, char *out, size_t out_sz) {
+    char *slash;
+    snprintf(out, out_sz, "%s", path);
+    slash = strrchr(out, '/');
+    if (slash) *slash = '\0'; else out[0] = '\0';
+}
+
+static int path_exists(const char *p) {
+    struct stat st;
+    return lstat(p, &st) == 0;
+}
+
+/* The download must not land on a fixed name in the shared /tmp, where
+ * another local user could create it first: each one gets its own
+ * directory, owned by this user and closed to everyone else. That directory
+ * is removed again when the fetch fails, when the image is installed, and
+ * when the same handle downloads again -- otherwise every download left one
+ * behind. A fake wget first on PATH stands in for the network. */
+TEST(test_ota_download_uses_a_private_directory) {
+    static const char fake_wget[] =
+        "#!/bin/sh\n"
+        "while [ $# -gt 0 ]; do\n"
+        "  if [ \"$1\" = -O ]; then shift; printf fw > \"$1\"; fi\n"
+        "  shift\n"
+        "done\n"
+        "exit ${EOS_FAKE_WGET_RC:-0}\n";
+    char bindir[] = "/tmp/eos-test-bin-XXXXXX";
+    char script[64], newpath[4096], dir_a[512], dir_b[512], dir_b2[512], dir_c[512];
+    const char *old_path = getenv("PATH");
+    char *saved = strdup(old_path ? old_path : "");
+    EosOtaUpdate a, b, c;
+    struct stat st;
+    FILE *f;
+
+    ASSERT(saved != NULL);
+    ASSERT(mkdtemp(bindir) != NULL);
+    snprintf(script, sizeof(script), "%s/wget", bindir);
+    f = fopen(script, "w");
+    ASSERT(f != NULL);
+    ASSERT(fputs(fake_wget, f) >= 0);
+    fclose(f);
+    ASSERT(chmod(script, 0755) == 0);
+    snprintf(newpath, sizeof(newpath), "%s:%s", bindir, saved);
+    ASSERT(setenv("PATH", newpath, 1) == 0);
+    ASSERT(setenv("EOS_FAKE_WGET_RC", "0", 1) == 0);
+
+    eos_ota_update_init(&a);
+    eos_ota_update_init(&b);
+    eos_ota_update_init(&c);
+    eos_ota_set_source(&a, "https://example.invalid/fw.bin", NULL);
+    eos_ota_set_source(&b, "https://example.invalid/fw.bin", NULL);
+    eos_ota_set_source(&c, "https://example.invalid/fw.bin", NULL);
+
+    /* Two downloads: two distinct private directories. */
+    ASSERT(eos_ota_download(&a) == 0);
+    ASSERT(eos_ota_download(&b) == 0);
+    ASSERT(strcmp(a.local_path, b.local_path) != 0);
+    dir_of(a.local_path, dir_a, sizeof(dir_a));
+    dir_of(b.local_path, dir_b, sizeof(dir_b));
+    ASSERT(lstat(dir_a, &st) == 0);
+    ASSERT(S_ISDIR(st.st_mode));
+    ASSERT(st.st_uid == getuid());
+    ASSERT((st.st_mode & 0777) == 0700);
+    ASSERT(path_exists(a.local_path));
+
+    /* Installing spends the download. */
+    ASSERT(eos_ota_install(&a, "eos_ota_test_private_target") == 0);
+    ASSERT(!path_exists(a.local_path));
+    ASSERT(!path_exists(dir_a));
+    remove("eos_ota_test_private_target");
+
+    /* Downloading again through a handle replaces its earlier download. */
+    ASSERT(eos_ota_download(&b) == 0);
+    dir_of(b.local_path, dir_b2, sizeof(dir_b2));
+    ASSERT(strcmp(dir_b, dir_b2) != 0);
+    ASSERT(!path_exists(dir_b));
+    ASSERT(path_exists(b.local_path));
+
+    /* A failed fetch leaves nothing behind. */
+    ASSERT(setenv("EOS_FAKE_WGET_RC", "1", 1) == 0);
+    ASSERT(eos_ota_download(&c) == -1);
+    ASSERT(c.state == EOS_OTA_FAILED);
+    dir_of(c.local_path, dir_c, sizeof(dir_c));
+    ASSERT(dir_c[0] != '\0');
+    ASSERT(!path_exists(dir_c));
+
+    unlink(b.local_path); rmdir(dir_b2);
+    unlink(script); rmdir(bindir);
+    ASSERT(setenv("PATH", saved, 1) == 0);
+    unsetenv("EOS_FAKE_WGET_RC");
+    free(saved);
+}
+#endif
+
 /* With no expected digest, verify used to return 0 for any download. */
 TEST(test_ota_verify_refuses_without_an_expected_hash) {
     EosOtaUpdate ota;
@@ -685,6 +829,11 @@ int main(void) {
     run_test_storage_load_rejects_a_negative_count();
     run_test_storage_load_rejects_bad_items();
     run_test_storage_save_load_round_trips();
+    run_test_storage_set_encryption_refuses();
+#ifndef _WIN32
+    run_test_storage_save_is_owner_only();
+    run_test_ota_download_uses_a_private_directory();
+#endif
     run_test_ota_verify_refuses_without_an_expected_hash();
     run_test_win_arg_quoting_round_trips();
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);

@@ -206,13 +206,20 @@ static void test_ota_apply_honours_a_rejecting_authenticator(void) {
     printf("[PASS] ota apply honours a rejecting authenticator\n");
 }
 
-/* The authenticator has to see the digest the service computed over the bytes
- * it received, not the one the update declared -- otherwise the signature
- * would cover an attacker-chosen value. */
+/* The authenticator has to see a digest of the hash the service computed over
+ * the bytes it received, not the one the update declared -- otherwise the
+ * signature would cover an attacker-chosen value. The expected value is built
+ * here from the documented formula, not from eos_ota_signed_digest(). */
 static void test_ota_authenticator_sees_the_computed_digest(void) {
     eos_ota_init();
     uint8_t fw[48]; memset(fw, 0x5A, sizeof(fw));
     uint8_t hash[32]; sha256_of(fw, sizeof(fw), hash);
+
+    uint8_t msg[10 + 4 + 32];
+    memcpy(msg, "EOS-OTA-v1", 10);
+    msg[10] = 0x00; msg[11] = 0x00; msg[12] = 0x00; msg[13] = 0x02;
+    memcpy(msg + 14, hash, 32);
+    uint8_t expected[32]; sha256_of(msg, sizeof(msg), expected);
 
     g_auth_calls = 0;
     memset(g_auth_digest, 0, sizeof(g_auth_digest));
@@ -221,9 +228,50 @@ static void test_ota_authenticator_sees_the_computed_digest(void) {
     assert(eos_ota_apply() == 0);
 
     assert(g_auth_calls == 1);
-    assert(memcmp(g_auth_digest, hash, 32) == 0);
+    assert(memcmp(g_auth_digest, expected, 32) == 0);
     eos_ota_deinit();
     printf("[PASS] ota authenticator sees the computed digest\n");
+}
+
+/* Stands in for a real signature check: accepts exactly one signed digest,
+ * the one the vendor signed for (image, version_code 7). */
+static uint8_t g_signed_for[32];
+static int auth_accept_signed_digest(const uint8_t digest[32],
+                                     const uint8_t *sig, size_t sig_len,
+                                     void *ctx) {
+    (void)sig; (void)sig_len; (void)ctx;
+    return memcmp(digest, g_signed_for, 32) == 0 ? 0 : -1;
+}
+
+/* Anti-rollback must not be bypassable by relabelling: a genuinely signed
+ * old image (signed as version 7) presented with version_code 0xFFFFFFFF
+ * passes the floor check, so the signature has to cover the version. */
+static void test_ota_relabelled_version_code_is_rejected(void) {
+    eos_ota_init();
+    uint8_t fw[64]; memset(fw, 0x3C, sizeof(fw));
+    uint8_t hash[32]; sha256_of(fw, sizeof(fw), hash);
+    eos_ota_signed_digest(7, hash, g_signed_for);
+    assert(eos_ota_set_authenticator(auth_accept_signed_digest, NULL) == 0);
+    assert(eos_ota_set_rollback_floor(5) == 0);
+
+    stage_update(fw, sizeof(fw), hash, 0xFFFFFFFFu);
+    assert(eos_ota_apply() == -1);
+
+    eos_ota_status_t st;
+    assert(eos_ota_get_status(&st) == 0);
+    assert(st.rollback_floor == 5);          /* floor not pushed to max */
+    assert(eos_ota_get_active_slot() == EOS_OTA_SLOT_A);
+
+    /* The same image under the version it was signed for still installs. */
+    eos_ota_abort();
+    stage_update(fw, sizeof(fw), hash, 7);
+    assert(eos_ota_apply() == 0);
+    assert(eos_ota_get_status(&st) == 0);
+    assert(st.rollback_floor == 7);
+
+    eos_ota_set_authenticator(NULL, NULL);
+    eos_ota_deinit();
+    printf("[PASS] ota relabelled version_code is rejected\n");
 }
 
 /* A slot that was downloaded and hashed but never applied still holds a
@@ -506,6 +554,7 @@ int main(void) {
     test_ota_apply_refuses_without_authenticator();
     test_ota_apply_honours_a_rejecting_authenticator();
     test_ota_authenticator_sees_the_computed_digest();
+    test_ota_relabelled_version_code_is_rejected();
     test_ota_unapplied_slot_is_not_a_rollback_target();
     test_ota_slot_being_written_is_not_a_rollback_target();
     test_ota_write_chunk_overflow();

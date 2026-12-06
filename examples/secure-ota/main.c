@@ -33,9 +33,10 @@
  * at manufacture and stores it somewhere immutable. */
 static const uint8_t g_vendor_pubkey[32] = { 0 };
 
-/* Called by eos_ota_apply() with the digest the OTA service computed over the
- * bytes it actually received. This is where a signature check belongs: verify
- * `signature` over `digest` under g_vendor_pubkey and return 0 only then.
+/* Called by eos_ota_apply() with eos_ota_signed_digest(): the hash the OTA
+ * service computed over the bytes it actually received, bound to the update's
+ * version_code. This is where a signature check belongs: verify `signature`
+ * over `digest` under g_vendor_pubkey and return 0 only then.
  *
  * services/crypto's verify routines are still stubs and refuse to run unless a
  * build defines EOS_ALLOW_STUB_CRYPTO, so this returns -1 rather than pretend.

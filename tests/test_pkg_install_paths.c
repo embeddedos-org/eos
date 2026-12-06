@@ -137,12 +137,18 @@ static void clean_fixture(void)
     remove_tree_best_effort(ESCAPE_DIR, "payload");
     snprintf(p, sizeof(p), "%s/%s", APPS_DIR, GOOD_ID);
     remove_tree_best_effort(p, GOOD_NAME);
+    /* update()'s staging and backup directories, or a file squatting on one */
+    snprintf(p, sizeof(p), "%s/.%s~new", APPS_DIR, GOOD_ID);
+    remove(p);
+    remove_tree_best_effort(p, GOOD_NAME);
+    snprintf(p, sizeof(p), "%s/.%s~old", APPS_DIR, GOOD_ID);
+    remove_tree_best_effort(p, GOOD_NAME);
     remove_tree_best_effort(APPS_DIR, ".eapp_db");
 }
 
-/* Sign the v2 envelope of (h, T2_MSG, no resources) with the test key and
+/* Sign the v2 envelope of (h, msg, no resources) with the test key and
  * embed the signature, so the names below are covered by a real signature. */
-static void sign_v2(eapp_header_t *h)
+static void sign_v2(eapp_header_t *h, const uint8_t *msg, uint32_t msg_len)
 {
     uint8_t digest[EAPP_HASH_LEN];
     uint8_t pub[EAPP_PUBKEY_LEN], priv[64];
@@ -151,7 +157,7 @@ static void sign_v2(eapp_header_t *h)
     ed25519_create_keypair(pub, priv, TEST_SEED);
     ASSERT(memcmp(pub, TEST_PUB, EAPP_PUBKEY_LEN) == 0);
     memset(h->signature, 0, sizeof(h->signature));
-    eos_pkg_envelope_digest(h, T2_MSG, (uint32_t)sizeof(T2_MSG), NULL, 0, digest);
+    eos_pkg_envelope_digest(h, msg, msg_len, NULL, 0, digest);
     ed25519_sign(sig, digest, sizeof(digest), pub, priv);
     memset(priv, 0, sizeof(priv));
     memcpy(h->signature, sig, sizeof(sig));
@@ -184,7 +190,7 @@ static void write_eapp_named(const uint8_t *name_raw, size_t name_len,
     eos_sha256_init(&c);
     eos_sha256_update(&c, T2_MSG, sizeof(T2_MSG));
     eos_sha256_final(&c, h.hash);
-    sign_v2(&h);
+    sign_v2(&h, T2_MSG, (uint32_t)sizeof(T2_MSG));
 
 #ifdef _WIN32
     f = fopen(EAPP_PATH, "wb");
@@ -207,6 +213,52 @@ static void write_eapp_with_strings(const char *name, const char *id)
     write_eapp_named((const uint8_t *)name, strlen(name),
                      (const uint8_t *)id, strlen(id));
 }
+
+/* A genuinely signed GOOD_NAME/GOOD_ID package at version major.0.0 whose
+ * binary is `payload`. */
+static void write_eapp_version(uint8_t major, const char *payload)
+{
+    eapp_header_t h;
+    EosSha256 c;
+    size_t len = strlen(payload);
+    FILE *f;
+
+    memset(&h, 0, sizeof(h));
+    h.magic = EAPP_MAGIC;
+    h.version = EAPP_VERSION;
+    memcpy(h.name, GOOD_NAME, strlen(GOOD_NAME));
+    memcpy(h.package_id, GOOD_ID, strlen(GOOD_ID));
+    h.ver_major = major;
+    h.arch_count = 1;
+    memset(h.supported_archs, 1, sizeof(h.supported_archs));
+    h.binary_offset = (uint32_t)sizeof(h);
+    h.binary_size = (uint32_t)len;
+    eos_sha256_init(&c);
+    eos_sha256_update(&c, payload, len);
+    eos_sha256_final(&c, h.hash);
+    sign_v2(&h, (const uint8_t *)payload, (uint32_t)len);
+
+    f = create_fixture(EAPP_PATH);
+    ASSERT(f != NULL);
+    ASSERT(fwrite(&h, sizeof(h), 1, f) == 1);
+    ASSERT(fwrite(payload, 1, len, f) == len);
+    fclose(f);
+}
+
+/* The installed binary holds exactly `want`. */
+static int installed_binary_is(const char *want)
+{
+    char buf[64] = {0};
+    size_t n;
+    FILE *f = fopen(APPS_DIR "/" GOOD_ID "/" GOOD_NAME, "rb");
+    if (!f) return 0;
+    n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    return n == strlen(want) && memcmp(buf, want, n) == 0;
+}
+
+#define STAGED_DIR  APPS_DIR "/." GOOD_ID "~new"
+#define BACKUP_DIR  APPS_DIR "/." GOOD_ID "~old"
 
 static void fresh_db(eapp_db_t *db)
 {
@@ -487,6 +539,101 @@ TEST(test_install_fails_cleanly_when_the_binary_cannot_be_created)
     ASSERT(eos_test_rmdir(APPS_DIR "/" GOOD_ID "/" GOOD_NAME) == 0);
 }
 
+/* An older release is still validly signed. update() used to install
+ * whatever verified, so it rolled a package back to a version with known
+ * bugs; it now takes only a strictly newer version, and a refused update
+ * leaves the installed one as it was. */
+TEST(test_update_refuses_an_older_or_equal_version)
+{
+    eapp_db_t db;
+    fresh_db(&db);
+    write_eapp_version(2, "two");
+    ASSERT(eos_pkg_install(&db, EAPP_PATH) == 0);
+
+    write_eapp_version(1, "one");
+    ASSERT(eos_pkg_update(&db, EAPP_PATH) != 0);
+    write_eapp_version(2, "two-again");
+    ASSERT(eos_pkg_update(&db, EAPP_PATH) != 0);
+
+    ASSERT(db.count == 1);
+    ASSERT(db.packages[0].ver_major == 2);
+    ASSERT(db.packages[0].state == EAPP_STATE_INSTALLED);
+    ASSERT(installed_binary_is("two"));
+}
+
+TEST(test_update_installs_a_newer_version)
+{
+    eapp_db_t db;
+    fresh_db(&db);
+    write_eapp_version(1, "one");
+    ASSERT(eos_pkg_install(&db, EAPP_PATH) == 0);
+
+    write_eapp_version(3, "three");
+    ASSERT(eos_pkg_update(&db, EAPP_PATH) == 0);
+    ASSERT(db.count == 1);
+    ASSERT(db.packages[0].ver_major == 3);
+    ASSERT(db.packages[0].state == EAPP_STATE_INSTALLED);
+    ASSERT(installed_binary_is("three"));
+    ASSERT(!path_exists(STAGED_DIR));
+    ASSERT(!path_exists(BACKUP_DIR));
+
+    /* the record survives a reload */
+    ASSERT(eos_pkg_init(&db, APPS_DIR) == 0);
+    ASSERT(db.count == 1 && db.packages[0].ver_major == 3);
+}
+
+/* update() used to remove the old version before installing the new one, so
+ * any failure after that left nothing installed. A file squatting on the
+ * staging path makes writing the new version fail; the old one must stay. */
+TEST(test_update_keeps_the_old_version_when_the_new_one_cannot_be_written)
+{
+    eapp_db_t db;
+    FILE *f;
+    fresh_db(&db);
+    write_eapp_version(1, "one");
+    ASSERT(eos_pkg_install(&db, EAPP_PATH) == 0);
+
+    f = create_fixture(STAGED_DIR);
+    ASSERT(f != NULL);
+    fclose(f);
+
+    write_eapp_version(2, "two");
+    ASSERT(eos_pkg_update(&db, EAPP_PATH) != 0);
+    ASSERT(db.count == 1);
+    ASSERT(db.packages[0].ver_major == 1);
+    ASSERT(db.packages[0].state == EAPP_STATE_INSTALLED);
+    ASSERT(installed_binary_is("one"));
+    remove(STAGED_DIR);
+}
+
+/* A crash between update()'s two renames leaves the old version only in
+ * the backup directory. The next update must put it back, not delete it:
+ * here the next update also fails, and the old version must still be
+ * installed afterwards. */
+TEST(test_update_restores_the_backup_of_an_interrupted_update)
+{
+    eapp_db_t db;
+    FILE *f;
+    fresh_db(&db);
+    write_eapp_version(1, "one");
+    ASSERT(eos_pkg_install(&db, EAPP_PATH) == 0);
+
+    ASSERT(rename(APPS_DIR "/" GOOD_ID, BACKUP_DIR) == 0);   /* the crash */
+    f = create_fixture(STAGED_DIR);                           /* staging fails */
+    ASSERT(f != NULL);
+    fclose(f);
+
+    write_eapp_version(2, "two");
+    ASSERT(eos_pkg_update(&db, EAPP_PATH) != 0);
+    ASSERT(installed_binary_is("one"));
+    ASSERT(!path_exists(BACKUP_DIR));
+    remove(STAGED_DIR);
+
+    /* and with staging possible, the update then goes through */
+    ASSERT(eos_pkg_update(&db, EAPP_PATH) == 0);
+    ASSERT(installed_binary_is("two"));
+}
+
 /* The control: the same signed payload under a plain reverse-DNS id and a
  * name with every allowed punctuation character installs where it should. */
 TEST(test_install_accepts_a_plain_name)
@@ -518,6 +665,10 @@ int main(void)
     run_test_remove_deletes_the_package_tree_and_nothing_else();
     run_test_install_fails_cleanly_when_the_binary_cannot_be_created();
     run_test_install_accepts_a_plain_name();
+    run_test_update_refuses_an_older_or_equal_version();
+    run_test_update_installs_a_newer_version();
+    run_test_update_keeps_the_old_version_when_the_new_one_cannot_be_written();
+    run_test_update_restores_the_backup_of_an_interrupted_update();
     clean_fixture();
     printf("%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;

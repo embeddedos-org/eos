@@ -291,6 +291,26 @@ static int copy_file(const char *src, const char *dst) {
     return ok ? 0 : -1;
 }
 
+#ifndef _WIN32
+#define OTA_TMP_PREFIX "/tmp/eos-ota-"
+
+/* Remove a download eos_ota_download() made: the file and its private
+ * directory. Without this every download left a directory, and on a failed
+ * fetch a partial image, in /tmp. Only a path of that shape is touched --
+ * never a local_path a caller filled in for themselves. */
+static void ota_discard_download(const EosOtaUpdate *ota) {
+    char dir[sizeof(ota->local_path)];
+    char *slash;
+    if (strncmp(ota->local_path, OTA_TMP_PREFIX, sizeof(OTA_TMP_PREFIX) - 1) != 0 ||
+        strstr(ota->local_path, "..") != NULL)
+        return;
+    snprintf(dir, sizeof(dir), "%s", ota->local_path);
+    slash = strrchr(dir, '/');
+    (void)unlink(ota->local_path);
+    if (slash) { *slash = '\0'; (void)rmdir(dir); }
+}
+#endif
+
 int eos_ota_download(EosOtaUpdate *ota) {
     if (!ota || !url_is_fetchable(ota->url)) {
         if (ota) ota->state = EOS_OTA_FAILED;
@@ -305,10 +325,26 @@ int eos_ota_download(EosOtaUpdate *ota) {
         if (run_argv(argv) != 0) { ota->state = EOS_OTA_FAILED; return -1; }
     }
 #else
-    snprintf(ota->local_path, sizeof(ota->local_path), "/tmp/eos_ota_update.bin");
+    /* Download into a fresh directory only this user can enter. A fixed
+     * name in the shared /tmp could be created first by another local user
+     * -- as a symlink wget would follow, or as a file they own and could
+     * rewrite between verify() hashing it and install() copying it. Inside a
+     * 0700 directory made by mkdtemp() nobody else can create, replace or
+     * modify the file, so the bytes verify() hashes are the bytes install()
+     * copies. */
+    ota_discard_download(ota);   /* an earlier download through this handle */
+    {
+        char dir[] = OTA_TMP_PREFIX "XXXXXX";
+        if (!mkdtemp(dir)) { ota->state = EOS_OTA_FAILED; return -1; }
+        snprintf(ota->local_path, sizeof(ota->local_path), "%s/update.bin", dir);
+    }
     {
         char *const argv[] = { "wget", "-q", "-O", ota->local_path, ota->url, NULL };
-        if (run_argv(argv) != 0) { ota->state = EOS_OTA_FAILED; return -1; }
+        if (run_argv(argv) != 0) {
+            ota_discard_download(ota);
+            ota->state = EOS_OTA_FAILED;
+            return -1;
+        }
     }
 #endif
     ota->state = EOS_OTA_VERIFYING;
@@ -346,6 +382,9 @@ int eos_ota_install(EosOtaUpdate *ota, const char *target_path) {
         ota->state = EOS_OTA_FAILED;
         return -1;
     }
+#ifndef _WIN32
+    ota_discard_download(ota);   /* installed: the download is spent */
+#endif
     ota->state = EOS_OTA_COMPLETE;
     return 0;
 }
@@ -496,8 +535,15 @@ int eos_storage_delete(EosSecureStorage *ss, const char *key) {
 
 int eos_storage_save(const EosSecureStorage *ss) {
     if (!ss->store_path[0]) return -1;
-    FILE *fp = fopen(ss->store_path, "wb");
+    /* The store is written in plaintext (see eos_storage_set_encryption), so
+     * it is owner read/write only. fopen("wb") created it 0666 & ~umask --
+     * readable by every local user under the usual 022 -- and an existing
+     * file keeps the mode it was created with, so tighten that too. */
+    FILE *fp = create_private(ss->store_path);
     if (!fp) return -1;
+#ifndef _WIN32
+    if (fchmod(fileno(fp), S_IRUSR | S_IWUSR) != 0) { fclose(fp); return -1; }
+#endif
     fwrite(&ss->count, sizeof(int), 1, fp);
     for (int i = 0; i < ss->count; i++) {
         fwrite(&ss->items[i], sizeof(EosStorageItem), 1, fp);
@@ -528,9 +574,12 @@ int eos_storage_load(EosSecureStorage *ss) {
     return ok ? 0 : -1;
 }
 
-void eos_storage_set_encryption(EosSecureStorage *ss, const uint8_t key[32]) {
-    memcpy(ss->encryption_key, key, 32);
-    ss->encryption_enabled = 1;
+/* Encryption at rest is not implemented: the key used to be stored and never
+ * used, while every item was marked "(encrypted)" and written in plaintext.
+ * Refuse instead, so a caller relying on it finds out. */
+int eos_storage_set_encryption(EosSecureStorage *ss, const uint8_t key[32]) {
+    (void)ss; (void)key;
+    return -1;
 }
 
 void eos_storage_dump(const EosSecureStorage *ss) {

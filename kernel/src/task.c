@@ -210,6 +210,22 @@ static int find_next_task(void)
     return best;
 }
 
+/* Take a task out of the system: free its slot and remove it from every wait
+ * list, so nothing can make it runnable again. Caller holds the critical
+ * section. Shared by eos_task_delete() and the stack-overflow check. */
+static void task_retire(eos_task_handle_t h)
+{
+    g_tasks[h].state = EOS_TASK_DELETED;
+    g_tasks[h].entry = NULL;
+    g_tasks[h].wake_armed = 0;
+    g_task_count--;
+    /* A task deleted while blocked is still on a wait list. Left there, an
+     * unlock hands the mutex to the dead task and a post or send wakes it
+     * instead of a live waiter. */
+    eos_sync_forget_task(h);
+    eos_ipc_forget_task(h);
+}
+
 /**
  * @brief Called by PendSV to select the next task.
  *
@@ -220,9 +236,16 @@ void eos_schedule(void)
     /* Validate the outgoing task before making it eligible for selection. */
     if (g_current >= 0 && g_tasks[g_current].stack_base) {
         if (g_tasks[g_current].stack_base[0] != EOS_STACK_CANARY) {
-            /* Stack overflow detected! */
+            /* Stack overflow detected! Retire the task as eos_task_delete()
+             * would. Marking it DELETED alone left it on its wait lists, and
+             * the next unlock, post or send made it READY and ran it again
+             * on the corrupted stack. The idle task is never retired (see
+             * the comment at next < 0 below). */
             /* In production: trigger fault handler or reboot */
-            g_tasks[g_current].state = EOS_TASK_DELETED;
+            if (g_current >= FIRST_USER_SLOT && g_tasks[g_current].entry != NULL)
+                task_retire((eos_task_handle_t)g_current);
+            else
+                g_tasks[g_current].state = EOS_TASK_DELETED;
         }
     }
 
@@ -554,15 +577,7 @@ int eos_task_delete(eos_task_handle_t h)
         eos_port_exit_critical(crit);
         return EOS_KERN_INVALID;
     }
-    g_tasks[h].state = EOS_TASK_DELETED;
-    g_tasks[h].entry = NULL;
-    g_tasks[h].wake_armed = 0;
-    g_task_count--;
-    /* A task deleted while blocked is still on a wait list. Left there, an
-     * unlock hands the mutex to the dead task and a post or send wakes it
-     * instead of a live waiter. */
-    eos_sync_forget_task(h);
-    eos_ipc_forget_task(h);
+    task_retire(h);
     /* Running here or on another CPU: that CPU must switch away. */
     bool running = task_cpu(h) >= 0;
     eos_port_exit_critical(crit);
@@ -831,9 +846,13 @@ void eos_task_block_with_timeout(eos_task_handle_t h, uint32_t timeout_ms)
 void eos_task_unblock(eos_task_handle_t h)
 {
     if (h >= EOS_MAX_TASKS) return;
-    g_tasks[h].state = EOS_TASK_READY;
     g_tasks[h].wake_tick = 0;
     g_tasks[h].wake_armed = 0;
+    /* Only a blocked task becomes ready. A suspended task stays suspended
+     * until eos_task_resume(), and a deleted one stays deleted: setting READY
+     * unconditionally undid both. */
+    if (g_tasks[h].state != EOS_TASK_BLOCKED) return;
+    g_tasks[h].state = EOS_TASK_READY;
 #if EOS_SMP_CORES > 1
     /* Another CPU may be idle and able to run it now, instead of at its
      * next tick: ping-pong across CPUs took one tick per round trip. */

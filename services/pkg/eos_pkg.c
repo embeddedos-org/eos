@@ -695,6 +695,149 @@ int eos_pkg_verify(const char *eapp_path)
 }
 
 /* --------------------------------------------------------------------------
+ * Shared by install and update
+ * -------------------------------------------------------------------------- */
+
+/* Read the binary and resources hdr describes from f, check the binary's
+ * hash and the signature over the v2 envelope (which covers *hdr itself,
+ * signature zeroed). On success the caller owns *bin_out and *res_out (the
+ * latter NULL when there are no resources). */
+static int eos_pkg_read_signed_payload(FILE *f, const eapp_header_t *hdr,
+                                       uint8_t **bin_out, uint8_t **res_out)
+{
+    *bin_out = NULL;
+    *res_out = NULL;
+
+    /* Before the allocation below, and before the signature: the sizes are
+     * still unauthenticated claims at this point. */
+    if (eos_pkg_check_payload_sizes(hdr->binary_size, hdr->resources_size) != 0) {
+        fprintf(stderr, "eos-pkg: package payload (%u binary + %u resources bytes) "
+                        "exceeds the pre-authentication limit (%u bytes)\n",
+                hdr->binary_size, hdr->resources_size,
+                (unsigned)EOS_PKG_MAX_PAYLOAD_BYTES);
+        return -1;
+    }
+
+    if (fseek(f, hdr->binary_offset, SEEK_SET) != 0) {
+        fprintf(stderr, "eos-pkg: cannot seek to binary data\n");
+        return -1;
+    }
+
+    uint8_t *binary_data = (uint8_t *)malloc(hdr->binary_size);
+    if (!binary_data) {
+        fprintf(stderr, "eos-pkg: out of memory\n");
+        return -1;
+    }
+
+    if (fread(binary_data, 1, hdr->binary_size, f) != hdr->binary_size) {
+        fprintf(stderr, "eos-pkg: truncated binary data\n");
+        free(binary_data);
+        return -1;
+    }
+
+    uint8_t computed_hash[EAPP_HASH_LEN];
+    EosSha256 sha_ctx;
+    eos_sha256_init(&sha_ctx);
+    eos_sha256_update(&sha_ctx, binary_data, hdr->binary_size);
+    eos_sha256_final(&sha_ctx, computed_hash);
+    if (memcmp(computed_hash, hdr->hash, EAPP_HASH_LEN) != 0) {
+        fprintf(stderr, "eos-pkg: hash verification failed\n");
+        free(binary_data);
+        return -1;
+    }
+
+    /* The signature covers the envelope: header (signature zeroed), binary,
+     * resources. Read the resources now; a declared-but-unreadable blob
+     * yields NULL, which the digest treats as absent and the signature then
+     * fails to match -- fail-closed. */
+    uint8_t *res_data = eos_pkg_read_blob(f, hdr->resources_offset,
+                                          hdr->resources_size);
+
+    if (eos_pkg_check_signature(hdr, binary_data, hdr->binary_size,
+                                res_data, hdr->resources_size) != 0) {
+        free(res_data);
+        free(binary_data);
+        return -1;
+    }
+
+    *bin_out = binary_data;
+    *res_out = res_data;
+    return 0;
+}
+
+/* Write a verified payload into dir: the binary as dir/<name> (0755) and the
+ * resources, if any, as dir/resources/data.bin. */
+static int eos_pkg_write_payload(const char *dir, const eapp_header_t *hdr,
+                                 const uint8_t *binary_data,
+                                 const uint8_t *res_data)
+{
+    if (eos_mkdir_recursive(dir) != 0) {
+        struct stat st;
+        if (stat(dir, &st) != 0) {
+            fprintf(stderr, "eos-pkg: cannot create '%s'\n", dir);
+            return -1;
+        }
+    }
+
+    char binary_path[EAPP_MAX_PATH];
+    snprintf(binary_path, EAPP_MAX_PATH, "%s%c%s",
+             dir, EOS_PATH_SEP, hdr->name);
+
+    FILE *fbin = fopen(binary_path, "wb");
+    if (!fbin) {
+        fprintf(stderr, "eos-pkg: cannot create binary '%s'\n", binary_path);
+        return -1;
+    }
+
+    if (fwrite(binary_data, 1, hdr->binary_size, fbin) != hdr->binary_size) {
+        fprintf(stderr, "eos-pkg: failed to write binary\n");
+        fclose(fbin);
+        return -1;
+    }
+    fclose(fbin);
+
+#ifndef _WIN32
+    chmod(binary_path, 0755);
+#endif
+
+    if (res_data) {
+        char res_path[EAPP_MAX_PATH];
+        snprintf(res_path, EAPP_MAX_PATH, "%s%cresources", dir, EOS_PATH_SEP);
+        eos_mkdir_recursive(res_path);
+
+        char res_file[EAPP_MAX_PATH];
+        snprintf(res_file, EAPP_MAX_PATH, "%s%cdata.bin",
+                 res_path, EOS_PATH_SEP);
+        FILE *fres = fopen(res_file, "wb");
+        if (fres) {
+            if (fwrite(res_data, 1, hdr->resources_size, fres) != hdr->resources_size)
+                fprintf(stderr, "eos-pkg: warning -- short write on resources\n");
+            fclose(fres);
+        }
+    }
+    return 0;
+}
+
+static void eos_pkg_fill_record(eapp_package_t *pkg, const eapp_header_t *hdr,
+                                const char *install_dir, eapp_arch_t arch)
+{
+    memset(pkg, 0, sizeof(eapp_package_t));
+    strncpy(pkg->name, hdr->name, EAPP_MAX_NAME - 1);
+    strncpy(pkg->package_id, hdr->package_id, EAPP_MAX_NAME - 1);
+    strncpy(pkg->install_path, install_dir, EAPP_MAX_PATH - 1);
+    pkg->ver_major = hdr->ver_major;
+    pkg->ver_minor = hdr->ver_minor;
+    pkg->ver_patch = hdr->ver_patch;
+    pkg->capabilities = hdr->capabilities;
+    pkg->arch = arch;
+    pkg->state = EAPP_STATE_INSTALLED;
+    pkg->installed_size = hdr->binary_size + hdr->resources_size;
+    pkg->install_time = (uint32_t)time(NULL);
+    pkg->has_gui = hdr->has_gui;
+    pkg->has_cli = hdr->has_cli;
+}
+
+/* --------------------------------------------------------------------------
  * eos_pkg_install — install a .eapp package
  * -------------------------------------------------------------------------- */
 int eos_pkg_install(eapp_db_t *db, const char *eapp_path)
@@ -762,140 +905,23 @@ int eos_pkg_install(eapp_db_t *db, const char *eapp_path)
         return -1;
     }
 
-    /* Before the allocation below, and before the signature: the sizes are
-     * still unauthenticated claims at this point. */
-    if (eos_pkg_check_payload_sizes(hdr.binary_size, hdr.resources_size) != 0) {
-        fprintf(stderr, "eos-pkg: package payload (%u binary + %u resources bytes) "
-                        "exceeds the pre-authentication limit (%u bytes)\n",
-                hdr.binary_size, hdr.resources_size,
-                (unsigned)EOS_PKG_MAX_PAYLOAD_BYTES);
-        fclose(f);
-        return -1;
-    }
-
-    if (fseek(f, hdr.binary_offset, SEEK_SET) != 0) {
-        fprintf(stderr, "eos-pkg: cannot seek to binary data\n");
-        fclose(f);
-        return -1;
-    }
-
-    uint8_t *binary_data = (uint8_t *)malloc(hdr.binary_size);
-    if (!binary_data) {
-        fprintf(stderr, "eos-pkg: out of memory\n");
-        fclose(f);
-        return -1;
-    }
-
-    if (fread(binary_data, 1, hdr.binary_size, f) != hdr.binary_size) {
-        fprintf(stderr, "eos-pkg: truncated binary data\n");
-        free(binary_data);
-        fclose(f);
-        return -1;
-    }
-
-    uint8_t computed_hash[EAPP_HASH_LEN];
-    EosSha256 sha_ctx;
-    eos_sha256_init(&sha_ctx);
-    eos_sha256_update(&sha_ctx, binary_data, hdr.binary_size);
-    eos_sha256_final(&sha_ctx, computed_hash);
-    if (memcmp(computed_hash, hdr.hash, EAPP_HASH_LEN) != 0) {
-        fprintf(stderr, "eos-pkg: hash verification failed\n");
-        free(binary_data);
-        fclose(f);
-        return -1;
-    }
-
-    /* The signature covers the envelope: header (signature zeroed), binary,
-     * resources. Read the resources now; a declared-but-unreadable blob
-     * yields NULL, which the digest treats as absent and the signature then
-     * fails to match -- fail-closed. The package file is not needed after
-     * this point. */
-    uint8_t *res_data = eos_pkg_read_blob(f, hdr.resources_offset,
-                                          hdr.resources_size);
+    /* The package file is not needed after this point. */
+    uint8_t *binary_data = NULL, *res_data = NULL;
+    int rc = eos_pkg_read_signed_payload(f, &hdr, &binary_data, &res_data);
     fclose(f);
-
-    if (eos_pkg_check_signature(&hdr, binary_data, hdr.binary_size,
-                                res_data, hdr.resources_size) != 0) {
-        free(res_data);
-        free(binary_data);
-        return -1;
-    }
+    if (rc != 0) return -1;
 
     char install_dir[EAPP_MAX_PATH];
     snprintf(install_dir, EAPP_MAX_PATH, "%s%c%s",
              db->apps_dir, EOS_PATH_SEP, hdr.package_id);
 
-    if (eos_mkdir_recursive(install_dir) != 0) {
-        struct stat st;
-        if (stat(install_dir, &st) != 0) {
-            fprintf(stderr, "eos-pkg: cannot create '%s'\n", install_dir);
-            free(res_data);
-            free(binary_data);
-            return -1;
-        }
-    }
-
-    char binary_path[EAPP_MAX_PATH];
-    snprintf(binary_path, EAPP_MAX_PATH, "%s%c%s",
-             install_dir, EOS_PATH_SEP, hdr.name);
-
-    FILE *fbin = fopen(binary_path, "wb");
-    if (!fbin) {
-        fprintf(stderr, "eos-pkg: cannot create binary '%s'\n", binary_path);
-        free(res_data);
-        free(binary_data);
-        return -1;
-    }
-
-    if (fwrite(binary_data, 1, hdr.binary_size, fbin) != hdr.binary_size) {
-        fprintf(stderr, "eos-pkg: failed to write binary\n");
-        fclose(fbin);
-        free(res_data);
-        free(binary_data);
-        return -1;
-    }
-    fclose(fbin);
-
-#ifndef _WIN32
-    chmod(binary_path, 0755);
-#endif
-
-    /* res_data was read (and signature-checked) above; reuse it instead of
-     * re-reading from the package file. */
-    if (res_data) {
-        char res_path[EAPP_MAX_PATH];
-        snprintf(res_path, EAPP_MAX_PATH, "%s%cresources", install_dir, EOS_PATH_SEP);
-        eos_mkdir_recursive(res_path);
-
-        char res_file[EAPP_MAX_PATH];
-        snprintf(res_file, EAPP_MAX_PATH, "%s%cdata.bin",
-                 res_path, EOS_PATH_SEP);
-        FILE *fres = fopen(res_file, "wb");
-        if (fres) {
-            if (fwrite(res_data, 1, hdr.resources_size, fres) != hdr.resources_size)
-                fprintf(stderr, "eos-pkg: warning -- short write on resources\n");
-            fclose(fres);
-        }
-    }
-
+    rc = eos_pkg_write_payload(install_dir, &hdr, binary_data, res_data);
     free(res_data);
     free(binary_data);
+    if (rc != 0) return -1;
 
     eapp_package_t *pkg = &db->packages[db->count];
-    memset(pkg, 0, sizeof(eapp_package_t));
-    strncpy(pkg->name, hdr.name, EAPP_MAX_NAME - 1);
-    strncpy(pkg->package_id, hdr.package_id, EAPP_MAX_NAME - 1);
-    strncpy(pkg->install_path, install_dir, EAPP_MAX_PATH - 1);
-    pkg->ver_major = hdr.ver_major;
-    pkg->ver_minor = hdr.ver_minor;
-    pkg->ver_patch = hdr.ver_patch;
-    pkg->capabilities = hdr.capabilities;
-    pkg->arch = host_arch;
-    pkg->state = EAPP_STATE_INSTALLED;
-    pkg->installed_size = hdr.binary_size + hdr.resources_size;
-    pkg->install_time = (uint32_t)time(NULL);
-    pkg->has_gui = hdr.has_gui;
-    pkg->has_cli = hdr.has_cli;
+    eos_pkg_fill_record(pkg, &hdr, install_dir, host_arch);
     db->count++;
 
     if (eos_pkg_save_db(db) != 0) {
@@ -964,8 +990,25 @@ int eos_pkg_remove(eapp_db_t *db, const char *package_id)
 }
 
 /* --------------------------------------------------------------------------
- * eos_pkg_update — atomic update (keep old until new verified)
+ * eos_pkg_update — replace an installed package with a newer signed version
+ *
+ * The package is read and verified once, through one open file, and the
+ * header everything below acts on is the one the signature covers. (update()
+ * used to read the header, verify by re-opening the path, remove the package
+ * named by its own first read, then install by opening the path a third
+ * time.) Only a strictly newer version is accepted: an older release is
+ * still validly signed, so the signature alone does not stop a downgrade.
+ * The new files are written to a staging directory first and swapped in by
+ * rename, so a failed update leaves the installed version in place.
  * -------------------------------------------------------------------------- */
+static int eos_pkg_version_cmp(const eapp_header_t *hdr, const eapp_package_t *pkg)
+{
+    if (hdr->ver_major != pkg->ver_major) return hdr->ver_major < pkg->ver_major ? -1 : 1;
+    if (hdr->ver_minor != pkg->ver_minor) return hdr->ver_minor < pkg->ver_minor ? -1 : 1;
+    if (hdr->ver_patch != pkg->ver_patch) return hdr->ver_patch < pkg->ver_patch ? -1 : 1;
+    return 0;
+}
+
 int eos_pkg_update(eapp_db_t *db, const char *eapp_path)
 {
     if (!db || !eapp_path) return -1;
@@ -982,49 +1025,125 @@ int eos_pkg_update(eapp_db_t *db, const char *eapp_path)
         fclose(f);
         return -1;
     }
-    fclose(f);
 
-    /* This copy of the header is the one everything below uses; verify()
-     * re-opens the file and validates its own, which says nothing about
-     * this one if the file changed in between. */
-    if (eos_pkg_check_header_names(&hdr) != 0) return -1;
+    if (hdr.version != EAPP_VERSION) {
+        fprintf(stderr, "eos-pkg: unsupported package version %u\n", hdr.version);
+        fclose(f);
+        return -1;
+    }
+
+    if (eos_pkg_check_header_names(&hdr) != 0 ||
+        hdr.binary_size == 0 || hdr.binary_offset == 0) {
+        fclose(f);
+        return -1;
+    }
 
     /* Verify before the lookup, so an unverifiable package is not told
      * whether its package_id is installed. */
-    if (eos_pkg_verify(eapp_path) != 0) {
+    uint8_t *binary_data = NULL, *res_data = NULL;
+    int rc = eos_pkg_read_signed_payload(f, &hdr, &binary_data, &res_data);
+    fclose(f);
+    if (rc != 0) {
         fprintf(stderr, "eos-pkg: new package failed verification — update aborted\n");
         return -1;
     }
+    rc = -1;
 
     eapp_package_t *existing = eos_pkg_find(db, hdr.package_id);
     if (!existing) {
         fprintf(stderr, "eos-pkg: '%s' is not installed (use 'install' instead)\n",
                 hdr.package_id);
-        return -1;
+        goto out;
     }
 
-    existing->state = EAPP_STATE_UPDATING;
-    eos_pkg_save_db(db);
+    if (existing->state == EAPP_STATE_RUNNING) {
+        fprintf(stderr, "eos-pkg: cannot update '%s' — still running (stop it first)\n",
+                hdr.package_id);
+        goto out;
+    }
 
+    if (eos_pkg_version_cmp(&hdr, existing) <= 0) {
+        fprintf(stderr, "eos-pkg: refusing to update '%s' from v%u.%u.%u to v%u.%u.%u: "
+                        "not a newer version\n",
+                hdr.package_id, existing->ver_major, existing->ver_minor,
+                existing->ver_patch, hdr.ver_major, hdr.ver_minor, hdr.ver_patch);
+        goto out;
+    }
+
+    eapp_arch_t host_arch = eos_pkg_detect_arch();
+    if (host_arch < EAPP_ARCH_COUNT && !hdr.supported_archs[host_arch]) {
+        fprintf(stderr, "eos-pkg: package does not support host architecture '%s'\n",
+                eos_pkg_arch_name(host_arch));
+        goto out;
+    }
+
+    /* '~' is outside the package_id charset, so neither name can be the
+     * install directory of another package. */
+    char final_dir[EAPP_MAX_PATH], staged[EAPP_MAX_PATH], backup[EAPP_MAX_PATH];
+    snprintf(final_dir, sizeof(final_dir), "%s%c%s",
+             db->apps_dir, EOS_PATH_SEP, hdr.package_id);
+    snprintf(staged, sizeof(staged), "%s%c.%s~new",
+             db->apps_dir, EOS_PATH_SEP, hdr.package_id);
+    snprintf(backup, sizeof(backup), "%s%c.%s~old",
+             db->apps_dir, EOS_PATH_SEP, hdr.package_id);
+    struct stat st;
+    /* An update that died between its two renames left no install directory
+     * and the old version only in the backup: put it back rather than
+     * delete the one copy there is. */
+    if (stat(final_dir, &st) != 0 && stat(backup, &st) == 0 &&
+        rename(backup, final_dir) != 0) {
+        fprintf(stderr, "eos-pkg: cannot restore '%s' from an interrupted update\n",
+                final_dir);
+        goto out;
+    }
+    (void)eos_rmdir_recursive(staged);   /* leftovers of an interrupted update */
+    (void)eos_rmdir_recursive(backup);
+
+    eapp_state_t old_state = existing->state;
     uint8_t old_major = existing->ver_major;
     uint8_t old_minor = existing->ver_minor;
     uint8_t old_patch = existing->ver_patch;
+    existing->state = EAPP_STATE_UPDATING;
+    eos_pkg_save_db(db);
 
-    if (eos_pkg_remove(db, hdr.package_id) != 0) {
-        fprintf(stderr, "eos-pkg: failed to remove old version — update aborted\n");
-        return -1;
+    if (eos_pkg_write_payload(staged, &hdr, binary_data, res_data) != 0) {
+        (void)eos_rmdir_recursive(staged);
+        fprintf(stderr, "eos-pkg: failed to stage new version — '%s' left unchanged\n",
+                hdr.package_id);
+        existing->state = old_state;
+        eos_pkg_save_db(db);
+        goto out;
     }
 
-    if (eos_pkg_install(db, eapp_path) != 0) {
-        fprintf(stderr, "eos-pkg: failed to install new version — CRITICAL: old version removed\n");
-        return -1;
+    int had_old = stat(final_dir, &st) == 0;
+    if ((had_old && rename(final_dir, backup) != 0) ||
+        rename(staged, final_dir) != 0) {
+        if (had_old && stat(final_dir, &st) != 0) (void)rename(backup, final_dir);
+        (void)eos_rmdir_recursive(staged);
+        fprintf(stderr, "eos-pkg: failed to swap in new version — '%s' left unchanged\n",
+                hdr.package_id);
+        existing->state = old_state;
+        eos_pkg_save_db(db);
+        goto out;
+    }
+    if (had_old && eos_rmdir_recursive(backup) != 0) {
+        fprintf(stderr, "eos-pkg: warning — could not fully remove '%s'\n", backup);
+    }
+
+    eos_pkg_fill_record(existing, &hdr, final_dir, host_arch);
+    if (eos_pkg_save_db(db) != 0) {
+        fprintf(stderr, "eos-pkg: warning — failed to save database\n");
     }
 
     printf("eos-pkg: updated '%s' from v%u.%u.%u to v%u.%u.%u\n",
            hdr.package_id, old_major, old_minor, old_patch,
            hdr.ver_major, hdr.ver_minor, hdr.ver_patch);
+    rc = 0;
 
-    return 0;
+out:
+    free(res_data);
+    free(binary_data);
+    return rc;
 }
 
 /* --------------------------------------------------------------------------

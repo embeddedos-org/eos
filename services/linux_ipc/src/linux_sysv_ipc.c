@@ -19,6 +19,7 @@
 #include "eos/linux_sysv_ipc.h"
 #include "eos/kernel.h"
 #include "eos/hal.h"
+#include <stdio.h>
 #include <string.h>
 
 #ifdef EOS_PLATFORM_LINUX
@@ -33,11 +34,19 @@
 int eos_sysv_ipc_init(void)  { return 0; }
 void eos_sysv_ipc_deinit(void) {}
 
+/* Mode for every object created here: owner read/write only. It was 0666,
+ * which let any local user attach, read and write a segment, inject or
+ * drain messages, and IPC_RMID the object. The EOS_IPC_* flags occupy the
+ * low bits a native mode would use, so a caller's mode cannot be passed
+ * through without an API change; processes sharing an object must run as
+ * the same user. */
+#define EOS_SYSV_MODE 0600
+
 int eos_shmget(eos_key_t key, size_t size, int shmflg) {
     int flags = 0;
     if (shmflg & EOS_IPC_CREAT) flags |= IPC_CREAT;
     if (shmflg & EOS_IPC_EXCL)  flags |= IPC_EXCL;
-    flags |= 0666;
+    flags |= EOS_SYSV_MODE;
     return shmget((key_t)key, size, flags);
 }
 
@@ -74,7 +83,7 @@ int eos_msgget(eos_key_t key, int msgflg) {
     int flags = 0;
     if (msgflg & EOS_IPC_CREAT) flags |= IPC_CREAT;
     if (msgflg & EOS_IPC_EXCL)  flags |= IPC_EXCL;
-    flags |= 0666;
+    flags |= EOS_SYSV_MODE;
     return msgget((key_t)key, flags);
 }
 
@@ -113,7 +122,7 @@ int eos_semget(eos_key_t key, int nsems, int semflg) {
     int flags = 0;
     if (semflg & EOS_IPC_CREAT) flags |= IPC_CREAT;
     if (semflg & EOS_IPC_EXCL)  flags |= IPC_EXCL;
-    flags |= 0666;
+    flags |= EOS_SYSV_MODE;
     return semget((key_t)key, nsems, flags);
 }
 
