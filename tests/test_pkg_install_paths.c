@@ -606,6 +606,34 @@ TEST(test_update_keeps_the_old_version_when_the_new_one_cannot_be_written)
     remove(STAGED_DIR);
 }
 
+/* A crash between update()'s two renames leaves the old version only in
+ * the backup directory. The next update must put it back, not delete it:
+ * here the next update also fails, and the old version must still be
+ * installed afterwards. */
+TEST(test_update_restores_the_backup_of_an_interrupted_update)
+{
+    eapp_db_t db;
+    FILE *f;
+    fresh_db(&db);
+    write_eapp_version(1, "one");
+    ASSERT(eos_pkg_install(&db, EAPP_PATH) == 0);
+
+    ASSERT(rename(APPS_DIR "/" GOOD_ID, BACKUP_DIR) == 0);   /* the crash */
+    f = create_fixture(STAGED_DIR);                           /* staging fails */
+    ASSERT(f != NULL);
+    fclose(f);
+
+    write_eapp_version(2, "two");
+    ASSERT(eos_pkg_update(&db, EAPP_PATH) != 0);
+    ASSERT(installed_binary_is("one"));
+    ASSERT(!path_exists(BACKUP_DIR));
+    remove(STAGED_DIR);
+
+    /* and with staging possible, the update then goes through */
+    ASSERT(eos_pkg_update(&db, EAPP_PATH) == 0);
+    ASSERT(installed_binary_is("two"));
+}
+
 /* The control: the same signed payload under a plain reverse-DNS id and a
  * name with every allowed punctuation character installs where it should. */
 TEST(test_install_accepts_a_plain_name)
@@ -640,6 +668,7 @@ int main(void)
     run_test_update_refuses_an_older_or_equal_version();
     run_test_update_installs_a_newer_version();
     run_test_update_keeps_the_old_version_when_the_new_one_cannot_be_written();
+    run_test_update_restores_the_backup_of_an_interrupted_update();
     clean_fixture();
     printf("%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;

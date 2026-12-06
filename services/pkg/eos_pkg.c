@@ -1086,6 +1086,16 @@ int eos_pkg_update(eapp_db_t *db, const char *eapp_path)
              db->apps_dir, EOS_PATH_SEP, hdr.package_id);
     snprintf(backup, sizeof(backup), "%s%c.%s~old",
              db->apps_dir, EOS_PATH_SEP, hdr.package_id);
+    struct stat st;
+    /* An update that died between its two renames left no install directory
+     * and the old version only in the backup: put it back rather than
+     * delete the one copy there is. */
+    if (stat(final_dir, &st) != 0 && stat(backup, &st) == 0 &&
+        rename(backup, final_dir) != 0) {
+        fprintf(stderr, "eos-pkg: cannot restore '%s' from an interrupted update\n",
+                final_dir);
+        goto out;
+    }
     (void)eos_rmdir_recursive(staged);   /* leftovers of an interrupted update */
     (void)eos_rmdir_recursive(backup);
 
@@ -1105,7 +1115,6 @@ int eos_pkg_update(eapp_db_t *db, const char *eapp_path)
         goto out;
     }
 
-    struct stat st;
     int had_old = stat(final_dir, &st) == 0;
     if ((had_old && rename(final_dir, backup) != 0) ||
         rename(staged, final_dir) != 0) {
