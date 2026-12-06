@@ -131,6 +131,36 @@ static int sem_remove_waiter(sem_t *sm, uint8_t task)
     return 0;
 }
 
+/* Pass a fully released mutex to its highest-priority waiter, or free it.
+ * Returns the new owner, or MTX_NO_OWNER. Caller holds the critical section
+ * and re-derives priorities afterwards. */
+static uint8_t mtx_hand_over(mtx_t *m)
+{
+    if (m->waiter_count == 0) {
+        m->locked = 0;
+        m->owner = MTX_NO_OWNER;
+        m->rec_count = 0;
+        return MTX_NO_OWNER;
+    }
+    int best = 0;
+    uint8_t best_prio = 255;
+    for (int i = 0; i < m->waiter_count; i++) {
+        uint8_t wp = eos_task_get_priority_internal(m->waiters[i]);
+        if (wp < best_prio) { best_prio = wp; best = i; }
+    }
+    uint8_t next_owner = m->waiters[best];
+    for (int j = best; j < m->waiter_count - 1; j++)
+        m->waiters[j] = m->waiters[j + 1];
+    m->waiter_count--;
+
+    m->owner = next_owner;
+    m->rec_count = 1;
+    if (task_valid(next_owner))
+        g_blocked_on[next_owner] = 0;
+    eos_task_unblock(next_owner);
+    return next_owner;
+}
+
 int eos_mutex_create(eos_mutex_handle_t *out)
 {
     if (!out) return EOS_KERN_INVALID;
@@ -235,29 +265,7 @@ int eos_mutex_unlock(eos_mutex_handle_t h)
         return EOS_KERN_OK;
     }
 
-    /* Grant to highest-priority waiter */
-    uint8_t next_owner = MTX_NO_OWNER;
-    if (g_mtx[h].waiter_count > 0) {
-        int best = 0;
-        uint8_t best_prio = 255;
-        for (int i = 0; i < g_mtx[h].waiter_count; i++) {
-            uint8_t wp = eos_task_get_priority_internal(g_mtx[h].waiters[i]);
-            if (wp < best_prio) { best_prio = wp; best = i; }
-        }
-        next_owner = g_mtx[h].waiters[best];
-        for (int j = best; j < g_mtx[h].waiter_count - 1; j++)
-            g_mtx[h].waiters[j] = g_mtx[h].waiters[j + 1];
-        g_mtx[h].waiter_count--;
-
-        g_mtx[h].owner = next_owner;
-        g_mtx[h].rec_count = 1;
-        if (task_valid(next_owner))
-            g_blocked_on[next_owner] = 0;
-        eos_task_unblock(next_owner);
-    } else {
-        g_mtx[h].locked = 0;
-        g_mtx[h].owner = MTX_NO_OWNER;
-    }
+    uint8_t next_owner = mtx_hand_over(&g_mtx[h]);
 
     /* Recompute after ownership has moved, so the releasing task keeps any
      * boost its other mutexes still justify. */
@@ -303,6 +311,17 @@ void eos_sync_forget_task(eos_task_handle_t h)
     for (int i = 0; i < EOS_MAX_MUTEXES; i++) {
         if (g_mtx[i].in_use && mtx_remove_waiter(&g_mtx[i], h))
             pi_propagate(g_mtx[i].owner);
+    }
+    /* A mutex the task still owns would stay locked by a dead handle: its
+     * waiters would sleep forever, and a task created later in the same slot
+     * would pass the owner check and could unlock it without locking it.
+     * Release it as a final unlock would. */
+    for (int i = 0; i < EOS_MAX_MUTEXES; i++) {
+        if (!g_mtx[i].in_use || !g_mtx[i].locked || g_mtx[i].owner != h)
+            continue;
+        uint8_t next_owner = mtx_hand_over(&g_mtx[i]);
+        if (next_owner != MTX_NO_OWNER)
+            pi_propagate(next_owner);
     }
     for (int i = 0; i < EOS_MAX_SEMAPHORES; i++) {
         if (g_sem[i].in_use)

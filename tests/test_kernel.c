@@ -760,6 +760,62 @@ static void test_delete_blocked_task_leaves_wait_lists(void) {
     printf("[PASS] deleting a blocked task leaves the wait lists\n");
 }
 
+/* A task deleted while it owns a mutex: the mutex used to stay locked by
+ * the dead handle, so its waiters slept forever and a task created in the
+ * same slot could unlock it without ever locking it. */
+static int mo_owner, mo_waiter, mo_other;
+static eos_mutex_handle_t mo_m;
+
+static void mo_delete_owner_hook(void) {
+    q7_yield_hook = NULL;
+    eos_task_set_current_internal((eos_task_handle_t)mo_other);
+    assert(eos_task_delete((eos_task_handle_t)mo_owner) == EOS_KERN_OK);
+    eos_task_set_current_internal((eos_task_handle_t)mo_waiter);
+}
+
+static void test_delete_mutex_owner_releases_the_mutex(void) {
+    /* No waiters: the mutex is freed, and the slot's next task does not
+     * inherit it. */
+    eos_kernel_init();
+    assert(eos_mutex_create(&mo_m) == EOS_KERN_OK);
+    mo_owner = eos_task_create("mo_owner", test_entry, NULL, 5, 512);
+    mo_other = eos_task_create("mo_other", test_entry, NULL, 5, 512);
+    assert(mo_owner > 0 && mo_other > 0);
+    eos_task_set_current_internal((eos_task_handle_t)mo_owner);
+    assert(eos_mutex_lock(mo_m, EOS_NO_WAIT) == EOS_KERN_OK);
+    assert(eos_mutex_lock(mo_m, EOS_NO_WAIT) == EOS_KERN_OK);   /* recursive */
+    eos_task_set_current_internal((eos_task_handle_t)mo_other);
+    assert(eos_task_delete((eos_task_handle_t)mo_owner) == EOS_KERN_OK);
+
+    int reused = eos_task_create("mo_reuse", test_entry, NULL, 5, 512);
+    assert(reused == mo_owner);                 /* same slot, same handle */
+    eos_task_set_current_internal((eos_task_handle_t)reused);
+    assert(eos_mutex_unlock(mo_m) == EOS_KERN_INVALID);
+    eos_task_set_current_internal((eos_task_handle_t)mo_other);
+    assert(eos_mutex_lock(mo_m, EOS_NO_WAIT) == EOS_KERN_OK);
+    assert(eos_mutex_unlock(mo_m) == EOS_KERN_OK);
+    assert(eos_mutex_delete(mo_m) == EOS_KERN_OK);
+
+    /* A waiter: it is handed the mutex and its wait succeeds. */
+    eos_kernel_init();
+    assert(eos_mutex_create(&mo_m) == EOS_KERN_OK);
+    mo_owner = eos_task_create("mo_owner", test_entry, NULL, 5, 512);
+    mo_waiter = eos_task_create("mo_waiter", test_entry, NULL, 3, 512);
+    mo_other = eos_task_create("mo_other", test_entry, NULL, 5, 512);
+    assert(mo_owner > 0 && mo_waiter > 0 && mo_other > 0);
+    eos_task_set_current_internal((eos_task_handle_t)mo_owner);
+    assert(eos_mutex_lock(mo_m, EOS_NO_WAIT) == EOS_KERN_OK);
+    q7_yield_hook = mo_delete_owner_hook;
+    eos_task_set_current_internal((eos_task_handle_t)mo_waiter);
+    assert(eos_mutex_lock(mo_m, EOS_WAIT_FOREVER) == EOS_KERN_OK);
+    assert(q7_yield_hook == NULL);              /* the hook did run */
+    assert(eos_task_get_state((eos_task_handle_t)mo_waiter) != EOS_TASK_BLOCKED);
+    assert(eos_mutex_unlock(mo_m) == EOS_KERN_OK);
+    assert(eos_mutex_delete(mo_m) == EOS_KERN_OK);
+
+    printf("[PASS] deleting a mutex owner releases the mutex\n");
+}
+
 /* Mock port functions for host-based simulation/testing */
 uint32_t eos_port_enter_critical(void) {
     uint32_t previous = g_critical_depth;
@@ -847,6 +903,7 @@ int main(void) {
     RUN(test_tick_reached_64bit);
     RUN(test_swtimer_one_shot_restart_from_callback);
     RUN(test_delete_blocked_task_leaves_wait_lists);
+    RUN(test_delete_mutex_owner_releases_the_mutex);
     /* Counted rather than written out: the literal said 12/12 while a
      * thirteenth test sat in this file uncalled, so the number agreed
      * with the omission instead of exposing it. */
