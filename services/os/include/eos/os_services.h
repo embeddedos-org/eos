@@ -155,7 +155,12 @@ int  eos_storage_get(const EosSecureStorage *ss, const char *key,
 int  eos_storage_delete(EosSecureStorage *ss, const char *key);
 int  eos_storage_save(const EosSecureStorage *ss);
 int  eos_storage_load(EosSecureStorage *ss);
-void eos_storage_set_encryption(EosSecureStorage *ss,
+/**
+ * Encryption at rest is not implemented: always returns -1 and leaves the
+ * store unencrypted. Values are saved in plaintext to a file created
+ * owner read/write only (0600 on POSIX); protect secrets accordingly.
+ */
+int  eos_storage_set_encryption(EosSecureStorage *ss,
                                 const uint8_t key[32]);
 void eos_storage_dump(const EosSecureStorage *ss);
 

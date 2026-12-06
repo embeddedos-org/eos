@@ -440,6 +440,13 @@ TEST(test_ota_url_check_accepts_url_characters) {
     eos_ota_set_source(&ota, "https://example.invalid/fw.bin?X-Sig=a%2Fb&Expires=1;v=2", NULL);
     (void)eos_ota_download(&ota);
     ASSERT(ota.local_path[0] != '\0');
+#ifndef _WIN32
+    {   /* the download's private directory (see the test below) */
+        char *slash = strrchr(ota.local_path, '/');
+        unlink(ota.local_path);
+        if (slash) { *slash = '\0'; rmdir(ota.local_path); }
+    }
+#endif
 }
 
 TEST(test_ota_install_copies_the_file_and_runs_nothing) {
@@ -581,6 +588,80 @@ TEST(test_storage_save_load_round_trips) {
     remove(STORE_FIXTURE);
 }
 
+/* Encryption at rest is not implemented; the call used to store the key,
+ * mark every item "(encrypted)" and write it in plaintext. It now refuses
+ * and marks nothing. */
+TEST(test_storage_set_encryption_refuses) {
+    EosSecureStorage ss;
+    uint8_t key[32];
+    int v = 7;
+    memset(key, 0xA5, sizeof(key));
+    eos_storage_init(&ss, NULL);
+    ASSERT(eos_storage_set_encryption(&ss, key) == -1);
+    ASSERT(ss.encryption_enabled == 0);
+    ASSERT(eos_storage_set(&ss, "k", &v, sizeof(v)) == 0);
+    ASSERT(ss.items[0].encrypted == 0);
+}
+
+#ifndef _WIN32
+/* The store holds plaintext, so other local users must not be able to read
+ * it -- whatever the umask, and also when the file already existed with a
+ * wider mode. */
+TEST(test_storage_save_is_owner_only) {
+    EosSecureStorage ss;
+    struct stat st;
+    int v = 1;
+    mode_t old = umask(022);
+    FILE *f = fopen(STORE_FIXTURE, "wb");      /* pre-existing, 0644 */
+    ASSERT(f != NULL);
+    fclose(f);
+    ASSERT(chmod(STORE_FIXTURE, 0644) == 0);
+    eos_storage_init(&ss, STORE_FIXTURE);
+    ASSERT(eos_storage_set(&ss, "secret", &v, sizeof(v)) == 0);
+    ASSERT(eos_storage_save(&ss) == 0);
+    ASSERT(stat(STORE_FIXTURE, &st) == 0);
+    ASSERT((st.st_mode & 0777) == 0600);
+
+    remove(STORE_FIXTURE);                     /* freshly created */
+    ASSERT(eos_storage_save(&ss) == 0);
+    ASSERT(stat(STORE_FIXTURE, &st) == 0);
+    ASSERT((st.st_mode & 0777) == 0600);
+    umask(old);
+    remove(STORE_FIXTURE);
+}
+
+/* The download must not land on a fixed name in the shared /tmp, where
+ * another local user could create it first. Each download gets its own
+ * directory, owned by this user and closed to everyone else. Holds whether
+ * or not a downloader is installed: the directory is made before it runs. */
+TEST(test_ota_download_uses_a_private_directory) {
+    EosOtaUpdate a, b;
+    char dir_a[512], dir_b[512];
+    struct stat st;
+    char *slash;
+    eos_ota_update_init(&a);
+    eos_ota_update_init(&b);
+    eos_ota_set_source(&a, "https://example.invalid/fw.bin", NULL);
+    eos_ota_set_source(&b, "https://example.invalid/fw.bin", NULL);
+    (void)eos_ota_download(&a);
+    (void)eos_ota_download(&b);
+    ASSERT(a.local_path[0] != '\0' && b.local_path[0] != '\0');
+    ASSERT(strcmp(a.local_path, b.local_path) != 0);
+
+    snprintf(dir_a, sizeof(dir_a), "%s", a.local_path);
+    snprintf(dir_b, sizeof(dir_b), "%s", b.local_path);
+    slash = strrchr(dir_a, '/'); ASSERT(slash != NULL); *slash = '\0';
+    slash = strrchr(dir_b, '/'); ASSERT(slash != NULL); *slash = '\0';
+    ASSERT(lstat(dir_a, &st) == 0);
+    ASSERT(S_ISDIR(st.st_mode));
+    ASSERT(st.st_uid == getuid());
+    ASSERT((st.st_mode & 0777) == 0700);
+
+    unlink(a.local_path); rmdir(dir_a);
+    unlink(b.local_path); rmdir(dir_b);
+}
+#endif
+
 /* With no expected digest, verify used to return 0 for any download. */
 TEST(test_ota_verify_refuses_without_an_expected_hash) {
     EosOtaUpdate ota;
@@ -685,6 +766,11 @@ int main(void) {
     run_test_storage_load_rejects_a_negative_count();
     run_test_storage_load_rejects_bad_items();
     run_test_storage_save_load_round_trips();
+    run_test_storage_set_encryption_refuses();
+#ifndef _WIN32
+    run_test_storage_save_is_owner_only();
+    run_test_ota_download_uses_a_private_directory();
+#endif
     run_test_ota_verify_refuses_without_an_expected_hash();
     run_test_win_arg_quoting_round_trips();
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
