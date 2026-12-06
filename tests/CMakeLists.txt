@@ -151,8 +151,9 @@ target_link_libraries(test_datacenter PRIVATE eos_datacenter)
 add_test(NAME test_datacenter COMMAND test_datacenter)
 
 # --- test_linux_ipc_pipe: pipe emulation hands out two descriptors ---
-# eos_linux_ipc exists only when EOS_ENABLE_LINUX_IPC is set (the vbox_test
-# product the CI test job builds), so the test follows the library.
+# eos_linux_ipc exists only when EOS_ENABLE_LINUX_IPC is set (the top-level
+# CMakeLists.txt sets it for non-Windows test builds), so the test follows
+# the library.
 if(TARGET eos_linux_ipc)
     add_executable(test_linux_ipc_pipe test_linux_ipc_pipe.c)
     target_link_libraries(test_linux_ipc_pipe PRIVATE eos_linux_ipc)

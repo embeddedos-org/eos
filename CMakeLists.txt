@@ -69,9 +69,12 @@ if(EOS_BUILD_TESTS AND NOT EOS_PRODUCT)
 endif()
 
 # services/linux_ipc is a CMake-level switch (services/CMakeLists.txt) with a
-# host test (test_linux_ipc_pipe). Nothing else turns it on, so without this
-# it was never compiled. Not on Windows: its MSVC build is unverified.
-if(EOS_BUILD_TESTS AND NOT EOS_PRODUCT AND NOT WIN32)
+# host test (test_linux_ipc_pipe). Nothing else turns it on -- a product
+# header's EOS_ENABLE_LINUX_IPC is a C macro, not this variable -- so without
+# this it was never compiled. Every test build, product or not, since the CI
+# test jobs build with -DEOS_PRODUCT=vbox_test. Not on Windows: its MSVC
+# build is unverified.
+if(EOS_BUILD_TESTS AND NOT WIN32)
     set(EOS_ENABLE_LINUX_IPC ON)
 endif()
 
