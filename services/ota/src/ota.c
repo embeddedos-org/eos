@@ -39,6 +39,22 @@ static struct {
     uint8_t          slot_valid[2];
 } g_ota;
 
+void eos_ota_signed_digest(uint32_t version_code,
+                           const uint8_t image_sha256[32],
+                           uint8_t out[32]) {
+    static const char domain[] = EOS_OTA_SIGNED_DIGEST_DOMAIN;
+    const uint8_t ver[4] = {
+        (uint8_t)(version_code >> 24), (uint8_t)(version_code >> 16),
+        (uint8_t)(version_code >> 8),  (uint8_t)version_code,
+    };
+    EosSha256 ctx;
+    eos_sha256_init(&ctx);
+    eos_sha256_update(&ctx, domain, sizeof(domain) - 1);
+    eos_sha256_update(&ctx, ver, sizeof(ver));
+    eos_sha256_update(&ctx, image_sha256, 32);
+    eos_sha256_final(&ctx, out);
+}
+
 int eos_ota_init(void) {
     memset(&g_ota, 0, sizeof(g_ota));
     g_ota.active_slot = EOS_OTA_SLOT_A;
@@ -164,9 +180,15 @@ int eos_ota_apply(void) {
         return -1;
 
     if (g_ota.auth_cb) {
-        /* The authenticator is given the digest this service computed, never
-         * the one the update declared. */
-        if (g_ota.auth_cb(g_ota.actual_hash, g_ota.signature,
+        /* The authenticator is given a digest of the image hash this service
+         * computed (never the one the update declared) bound to the
+         * version_code the floor check above trusted. Without the binding a
+         * genuinely signed old image could be relabelled with any
+         * version_code and pass the anti-rollback floor. */
+        uint8_t signed_digest[32];
+        eos_ota_signed_digest(g_ota.update_version_code, g_ota.actual_hash,
+                              signed_digest);
+        if (g_ota.auth_cb(signed_digest, g_ota.signature,
                           g_ota.signature_len, g_ota.auth_ctx) != 0) {
             g_ota.authenticated = 0;
             return -1;

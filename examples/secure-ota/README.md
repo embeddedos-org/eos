@@ -2,7 +2,7 @@
 
 Demonstrates a complete over-the-air firmware update flow: check for updates, download, check SHA-256 integrity, authenticate the image, apply to the inactive A/B slot, and reboot. Includes a watchdog task for safety.
 
-Integrity and authenticity are separate steps. `eos_ota_verify()` compares the download against the SHA-256 the update source declared, which catches a corrupted transfer and nothing more — that digest travels with the update, so anyone able to replace the image can replace the digest. `eos_ota_apply()` then calls the authenticator registered with `eos_ota_set_authenticator()`, which is where a signature check against a provisioned public key belongs. With no authenticator installed, `apply()` refuses.
+Integrity and authenticity are separate steps. `eos_ota_verify()` compares the download against the SHA-256 the update source declared, which catches a corrupted transfer and nothing more — that digest travels with the update, so anyone able to replace the image can replace the digest. `eos_ota_apply()` then calls the authenticator registered with `eos_ota_set_authenticator()`, which is where a signature check against a provisioned public key belongs. The digest it receives is `eos_ota_signed_digest()`: the image hash bound to the update's `version_code`, so the release signer must sign that value. With no authenticator installed, `apply()` refuses.
 
 ## What it demonstrates
 

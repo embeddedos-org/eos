@@ -78,11 +78,15 @@ typedef void (*eos_ota_progress_cb)(uint8_t progress_pct, void *ctx);
 /**
  * @brief Authenticity check for a downloaded image.
  *
- * Called by eos_ota_apply() with the SHA-256 the service computed over the
- * bytes it actually received -- not the one the update source declared -- plus
- * whatever signature material accompanied the update. The platform installs
- * one of these with eos_ota_set_authenticator(); it is where a public key and
- * a real signature verifier belong (see services/security).
+ * Called by eos_ota_apply() with the signed digest of the update -- see
+ * eos_ota_signed_digest() -- plus whatever signature material accompanied
+ * the update. That digest is built from the SHA-256 the service computed over
+ * the bytes it actually received (not the one the update source declared) and
+ * from the update's version_code, so a signature that verifies over it covers
+ * both: an old signed image cannot be relabelled with a higher version_code
+ * to pass the anti-rollback floor. The platform installs one of these with
+ * eos_ota_set_authenticator(); it is where a public key and a real signature
+ * verifier belong (see services/security).
  *
  * @return 0 if the image is authentic, non-zero otherwise.
  */
@@ -90,6 +94,22 @@ typedef int (*eos_ota_authenticator_cb)(const uint8_t digest[32],
                                         const uint8_t *signature,
                                         size_t signature_len,
                                         void *ctx);
+
+/** Domain-separation prefix of eos_ota_signed_digest() (10 bytes, no NUL). */
+#define EOS_OTA_SIGNED_DIGEST_DOMAIN "EOS-OTA-v1"
+
+/**
+ * @brief Compute the digest an OTA signature must cover.
+ *
+ *     SHA-256( "EOS-OTA-v1" || version_code as 4 bytes big-endian
+ *              || SHA-256(image) )
+ *
+ * eos_ota_apply() hands exactly this value to the authenticator. Release
+ * signing tools sign it instead of the bare image hash.
+ */
+void eos_ota_signed_digest(uint32_t version_code,
+                           const uint8_t image_sha256[32],
+                           uint8_t out[32]);
 
 int  eos_ota_init(void);
 void eos_ota_deinit(void);
