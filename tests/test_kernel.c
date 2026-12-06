@@ -816,6 +816,65 @@ static void test_delete_mutex_owner_releases_the_mutex(void) {
     printf("[PASS] deleting a mutex owner releases the mutex\n");
 }
 
+/* eos_task_unblock() made any task READY, so a post to a semaphore a
+ * suspended (or overflow-killed) task was waiting on ran it anyway. */
+static int ub_task, ub_other;
+static eos_sem_handle_t ub_sem;
+
+static void ub_suspend_and_post_hook(void) {
+    q7_yield_hook = NULL;
+    eos_task_set_current_internal((eos_task_handle_t)ub_other);
+    assert(eos_task_suspend((eos_task_handle_t)ub_task) == EOS_KERN_OK);
+    assert(eos_sem_post(ub_sem) == EOS_KERN_OK);
+    assert(eos_task_get_state((eos_task_handle_t)ub_task) == EOS_TASK_SUSPENDED);
+    assert(eos_task_resume((eos_task_handle_t)ub_task) == EOS_KERN_OK);
+    eos_task_set_current_internal((eos_task_handle_t)ub_task);
+}
+
+static void ub_overflow_and_post_hook(void) {
+    q7_yield_hook = NULL;
+    /* The task overflowed its stack before it was switched out. */
+    g_tasks[ub_task].stack_base[0] = 0;
+    eos_task_set_current_internal((eos_task_handle_t)ub_task);
+    eos_schedule();
+    assert(eos_task_get_state((eos_task_handle_t)ub_task) == EOS_TASK_DELETED);
+    eos_task_set_current_internal((eos_task_handle_t)ub_other);
+    assert(eos_sem_post(ub_sem) == EOS_KERN_OK);
+    assert(eos_task_get_state((eos_task_handle_t)ub_task) == EOS_TASK_DELETED);
+    /* The post was not spent on the dead waiter: a live task gets it. */
+    assert(eos_sem_wait(ub_sem, EOS_NO_WAIT) == EOS_KERN_OK);
+}
+
+static void ub_setup(void) {
+    eos_kernel_init();
+    ub_task = eos_task_create("ub_task", test_entry, NULL, 5, 512);
+    ub_other = eos_task_create("ub_other", test_entry, NULL, 6, 512);
+    assert(ub_task > 0 && ub_other > 0);
+    assert(eos_sem_create(&ub_sem, 0, 1) == EOS_KERN_OK);
+}
+
+static void test_unblock_wakes_only_blocked_tasks(void) {
+    ub_setup();
+    q7_yield_hook = ub_suspend_and_post_hook;
+    eos_task_set_current_internal((eos_task_handle_t)ub_task);
+    (void)eos_sem_wait(ub_sem, EOS_WAIT_FOREVER);
+    assert(q7_yield_hook == NULL);
+    assert(eos_sem_delete(ub_sem) == EOS_KERN_OK);
+
+    /* An overflowed task is retired: off the wait list, slot freed. */
+    ub_setup();
+    q7_yield_hook = ub_overflow_and_post_hook;
+    eos_task_set_current_internal((eos_task_handle_t)ub_task);
+    (void)eos_sem_wait(ub_sem, EOS_WAIT_FOREVER);
+    assert(q7_yield_hook == NULL);
+    eos_task_set_current_internal((eos_task_handle_t)ub_other);
+    int reused = eos_task_create("ub_reuse", test_entry, NULL, 5, 512);
+    assert(reused == ub_task);            /* the slot was freed */
+    assert(eos_sem_delete(ub_sem) == EOS_KERN_OK);
+
+    printf("[PASS] unblock wakes only blocked tasks; overflow retires the task\n");
+}
+
 /* Mock port functions for host-based simulation/testing */
 uint32_t eos_port_enter_critical(void) {
     uint32_t previous = g_critical_depth;
@@ -904,6 +963,7 @@ int main(void) {
     RUN(test_swtimer_one_shot_restart_from_callback);
     RUN(test_delete_blocked_task_leaves_wait_lists);
     RUN(test_delete_mutex_owner_releases_the_mutex);
+    RUN(test_unblock_wakes_only_blocked_tasks);
     /* Counted rather than written out: the literal said 12/12 while a
      * thirteenth test sat in this file uncalled, so the number agreed
      * with the omission instead of exposing it. */
