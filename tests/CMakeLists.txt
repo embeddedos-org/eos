@@ -592,6 +592,19 @@ target_include_directories(test_posix_threads PRIVATE
     ${EoS_SOURCE_DIR}/hal/include)
 add_test(NAME test_posix_threads COMMAND test_posix_threads)
 
+# --- test_vxworks_sem: VxWorks semaphore layer over the EoS kernel ---
+# #includes services/vxworks/src/vxworks_sem.c with the kernel semaphore and
+# mutex calls stubbed in the suite, so eos_vxworks (EOS_ENABLE_VXWORKS, off by
+# default) is not needed. Pins that semGive() on a full binary semaphore is a
+# no-op that returns OK, as in VxWorks. Portable: no UNIX-only header is used.
+add_executable(test_vxworks_sem test_vxworks_sem.c)
+target_include_directories(test_vxworks_sem PRIVATE
+    ${EoS_SOURCE_DIR}/services/vxworks/include
+    ${EoS_SOURCE_DIR}/kernel/include
+    ${EoS_SOURCE_DIR}/hal/include
+    ${EoS_SOURCE_DIR}/include)
+add_test(NAME test_vxworks_sem COMMAND test_vxworks_sem)
+
 # --- example_secure_ota: examples/secure-ota must keep compiling ---
 # It includes eos/ota.h and eos/os_services.h together, which failed while
 # both declared eos_ota_init/verify/rollback with different signatures. It
