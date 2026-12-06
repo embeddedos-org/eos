@@ -630,35 +630,98 @@ TEST(test_storage_save_is_owner_only) {
     remove(STORE_FIXTURE);
 }
 
-/* The download must not land on a fixed name in the shared /tmp, where
- * another local user could create it first. Each download gets its own
- * directory, owned by this user and closed to everyone else. Holds whether
- * or not a downloader is installed: the directory is made before it runs. */
-TEST(test_ota_download_uses_a_private_directory) {
-    EosOtaUpdate a, b;
-    char dir_a[512], dir_b[512];
-    struct stat st;
+/* Directory part of a download path, or "" if it has none. */
+static void dir_of(const char *path, char *out, size_t out_sz) {
     char *slash;
+    snprintf(out, out_sz, "%s", path);
+    slash = strrchr(out, '/');
+    if (slash) *slash = '\0'; else out[0] = '\0';
+}
+
+static int path_exists(const char *p) {
+    struct stat st;
+    return lstat(p, &st) == 0;
+}
+
+/* The download must not land on a fixed name in the shared /tmp, where
+ * another local user could create it first: each one gets its own
+ * directory, owned by this user and closed to everyone else. That directory
+ * is removed again when the fetch fails, when the image is installed, and
+ * when the same handle downloads again -- otherwise every download left one
+ * behind. A fake wget first on PATH stands in for the network. */
+TEST(test_ota_download_uses_a_private_directory) {
+    static const char fake_wget[] =
+        "#!/bin/sh\n"
+        "while [ $# -gt 0 ]; do\n"
+        "  if [ \"$1\" = -O ]; then shift; printf fw > \"$1\"; fi\n"
+        "  shift\n"
+        "done\n"
+        "exit ${EOS_FAKE_WGET_RC:-0}\n";
+    char bindir[] = "/tmp/eos-test-bin-XXXXXX";
+    char script[64], newpath[4096], dir_a[512], dir_b[512], dir_b2[512], dir_c[512];
+    const char *old_path = getenv("PATH");
+    char *saved = strdup(old_path ? old_path : "");
+    EosOtaUpdate a, b, c;
+    struct stat st;
+    FILE *f;
+
+    ASSERT(saved != NULL);
+    ASSERT(mkdtemp(bindir) != NULL);
+    snprintf(script, sizeof(script), "%s/wget", bindir);
+    f = fopen(script, "w");
+    ASSERT(f != NULL);
+    ASSERT(fputs(fake_wget, f) >= 0);
+    fclose(f);
+    ASSERT(chmod(script, 0755) == 0);
+    snprintf(newpath, sizeof(newpath), "%s:%s", bindir, saved);
+    ASSERT(setenv("PATH", newpath, 1) == 0);
+    ASSERT(setenv("EOS_FAKE_WGET_RC", "0", 1) == 0);
+
     eos_ota_update_init(&a);
     eos_ota_update_init(&b);
+    eos_ota_update_init(&c);
     eos_ota_set_source(&a, "https://example.invalid/fw.bin", NULL);
     eos_ota_set_source(&b, "https://example.invalid/fw.bin", NULL);
-    (void)eos_ota_download(&a);
-    (void)eos_ota_download(&b);
-    ASSERT(a.local_path[0] != '\0' && b.local_path[0] != '\0');
-    ASSERT(strcmp(a.local_path, b.local_path) != 0);
+    eos_ota_set_source(&c, "https://example.invalid/fw.bin", NULL);
 
-    snprintf(dir_a, sizeof(dir_a), "%s", a.local_path);
-    snprintf(dir_b, sizeof(dir_b), "%s", b.local_path);
-    slash = strrchr(dir_a, '/'); ASSERT(slash != NULL); *slash = '\0';
-    slash = strrchr(dir_b, '/'); ASSERT(slash != NULL); *slash = '\0';
+    /* Two downloads: two distinct private directories. */
+    ASSERT(eos_ota_download(&a) == 0);
+    ASSERT(eos_ota_download(&b) == 0);
+    ASSERT(strcmp(a.local_path, b.local_path) != 0);
+    dir_of(a.local_path, dir_a, sizeof(dir_a));
+    dir_of(b.local_path, dir_b, sizeof(dir_b));
     ASSERT(lstat(dir_a, &st) == 0);
     ASSERT(S_ISDIR(st.st_mode));
     ASSERT(st.st_uid == getuid());
     ASSERT((st.st_mode & 0777) == 0700);
+    ASSERT(path_exists(a.local_path));
 
-    unlink(a.local_path); rmdir(dir_a);
-    unlink(b.local_path); rmdir(dir_b);
+    /* Installing spends the download. */
+    ASSERT(eos_ota_install(&a, "eos_ota_test_private_target") == 0);
+    ASSERT(!path_exists(a.local_path));
+    ASSERT(!path_exists(dir_a));
+    remove("eos_ota_test_private_target");
+
+    /* Downloading again through a handle replaces its earlier download. */
+    ASSERT(eos_ota_download(&b) == 0);
+    dir_of(b.local_path, dir_b2, sizeof(dir_b2));
+    ASSERT(strcmp(dir_b, dir_b2) != 0);
+    ASSERT(!path_exists(dir_b));
+    ASSERT(path_exists(b.local_path));
+
+    /* A failed fetch leaves nothing behind. */
+    ASSERT(setenv("EOS_FAKE_WGET_RC", "1", 1) == 0);
+    ASSERT(eos_ota_download(&c) == -1);
+    ASSERT(c.state == EOS_OTA_FAILED);
+    dir_of(c.local_path, dir_c, sizeof(dir_c));
+    ASSERT(dir_c[0] != '\0');
+    ASSERT(!path_exists(dir_c));
+
+    unlink(b.local_path); rmdir(dir_b2);
+    unlink(script); rmdir(bindir);
+    ASSERT(setenv("PATH", saved, 1) == 0);
+    unsetenv("EOS_FAKE_WGET_RC");
+    free(saved);
 }
 #endif
 

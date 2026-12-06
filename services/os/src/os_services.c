@@ -291,6 +291,26 @@ static int copy_file(const char *src, const char *dst) {
     return ok ? 0 : -1;
 }
 
+#ifndef _WIN32
+#define OTA_TMP_PREFIX "/tmp/eos-ota-"
+
+/* Remove a download eos_ota_download() made: the file and its private
+ * directory. Without this every download left a directory, and on a failed
+ * fetch a partial image, in /tmp. Only a path of that shape is touched --
+ * never a local_path a caller filled in for themselves. */
+static void ota_discard_download(const EosOtaUpdate *ota) {
+    char dir[sizeof(ota->local_path)];
+    char *slash;
+    if (strncmp(ota->local_path, OTA_TMP_PREFIX, sizeof(OTA_TMP_PREFIX) - 1) != 0 ||
+        strstr(ota->local_path, "..") != NULL)
+        return;
+    snprintf(dir, sizeof(dir), "%s", ota->local_path);
+    slash = strrchr(dir, '/');
+    (void)unlink(ota->local_path);
+    if (slash) { *slash = '\0'; (void)rmdir(dir); }
+}
+#endif
+
 int eos_ota_download(EosOtaUpdate *ota) {
     if (!ota || !url_is_fetchable(ota->url)) {
         if (ota) ota->state = EOS_OTA_FAILED;
@@ -312,14 +332,19 @@ int eos_ota_download(EosOtaUpdate *ota) {
      * 0700 directory made by mkdtemp() nobody else can create, replace or
      * modify the file, so the bytes verify() hashes are the bytes install()
      * copies. */
+    ota_discard_download(ota);   /* an earlier download through this handle */
     {
-        char dir[] = "/tmp/eos-ota-XXXXXX";
+        char dir[] = OTA_TMP_PREFIX "XXXXXX";
         if (!mkdtemp(dir)) { ota->state = EOS_OTA_FAILED; return -1; }
         snprintf(ota->local_path, sizeof(ota->local_path), "%s/update.bin", dir);
     }
     {
         char *const argv[] = { "wget", "-q", "-O", ota->local_path, ota->url, NULL };
-        if (run_argv(argv) != 0) { ota->state = EOS_OTA_FAILED; return -1; }
+        if (run_argv(argv) != 0) {
+            ota_discard_download(ota);
+            ota->state = EOS_OTA_FAILED;
+            return -1;
+        }
     }
 #endif
     ota->state = EOS_OTA_VERIFYING;
@@ -357,6 +382,9 @@ int eos_ota_install(EosOtaUpdate *ota, const char *target_path) {
         ota->state = EOS_OTA_FAILED;
         return -1;
     }
+#ifndef _WIN32
+    ota_discard_download(ota);   /* installed: the download is spent */
+#endif
     ota->state = EOS_OTA_COMPLETE;
     return 0;
 }
