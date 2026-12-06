@@ -132,6 +132,9 @@ clone_or_update() {
     if [ -d "${dest}/.git" ]; then
         if [ "$UPDATE" = true ]; then
             info "Updating ${name} to ${commit}..."
+            # A checkout made by an earlier version of this script points at
+            # a repository that does not exist; fetch from the pinned one.
+            git -C "${dest}" remote set-url origin "${repo}"
             fetch_pinned "${dest}" "${commit}"
             ok "${name} updated"
         else
