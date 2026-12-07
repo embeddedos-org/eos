@@ -42,8 +42,13 @@
 
 #define EOS_STATIC_ASSERT(cond, msg) _Static_assert(cond, msg)
 
+/* API version -- one version for the whole tree. EOS_API_VERSION must
+   always equal the project version in project(EoS VERSION ...) in the
+   root CMakeLists.txt (currently 0.5.0); bump both in the same PR.
+   What the numbers mean, and what (no) stability they promise, is
+   docs/api-versioning-policy.md. */
 #define EOS_API_VERSION_MAJOR 0
-#define EOS_API_VERSION_MINOR 1
+#define EOS_API_VERSION_MINOR 5
 #define EOS_API_VERSION_PATCH 0
 #define EOS_API_VERSION       ((EOS_API_VERSION_MAJOR << 16) | \
                                (EOS_API_VERSION_MINOR << 8)  | \

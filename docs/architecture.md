@@ -319,15 +319,18 @@ include`).
 | OTA (`services/ota/include/eos/ota.h`) | Experimental | Implemented; `eos_ota_apply()` refuses without a registered authenticator. Foundation PR-EOS-4 (S-05): `eos_ota_mark_slot_valid()` requires a verified slot (a slot whose image failed verification can never be marked valid); `eos_ota_write_chunk()` persists bytes through an installed storage writer and `eos_ota_apply()` refuses an image whose bytes were not persisted (partial/empty included); the anti-rollback floor (`eos_ota_set_rollback_floor()`, monotonic `version_code` on the update source) is enforced at apply and the applied version + floor are exposed in `eos_ota_status_t` for eBoot's PR-EBT-2 verifier to consume -- `eos_ota_rollback()` is intentionally not floor-gated (recovery path; the boot-time downgrade decision is eBoot's). **Still not validated end-to-end against eBoot** (`docs/process/STATUS.md`) |
 | Package manager / #162 envelope (`services/pkg/eos_pkg.h`) | Experimental | The v2 envelope signs capabilities + binary + resources, and its trust anchor fails closed. `eos_pkg_run()` enforces the signed capabilities fail-closed: it refuses any package whose capabilities fall outside the enforceable set — currently empty, because this loader has no confinement mechanism (no seccomp, landlock, namespace, uid separation, or chroot) — including unknown capability bits, so only capability-free packages run, and a refused package stays installed. `verify()` and `install()` refuse a declared binary + resources payload over 64 MiB (`EOS_PKG_MAX_PAYLOAD_BYTES`, overridable with `-DEOS_PKG_MAX_PAYLOAD_BYTES=…`) before allocating anything and before signature verification. Foundation PR-EOS-3 (S-03/S-04); issues #245, #246. |
 | Filesystem, power, sensor, motor, GPS, UI, init, compat/posix/linux/vxworks surfaces | Experimental (per `docs/process/STATUS.md` where listed) | Implemented with unit tests named in `docs/process/STATUS.md`; per-driver/per-service depth varies and is not uniform — see `docs/process/STATUS.md` for the per-row evidence, which this document does not restate as stronger than it is |
-| Build-tool API (`core/include/eos/*.h`, `include/eos/backend.h`, `package.h`) | Experimental | The `Eos*`/`EosResult` C API of Half B (§5). Version macro drift exists: `include/eos/quality.h` carries `EOS_API_VERSION` **0.1.0** against project version 0.5.0 (gap G-8) |
+| Build-tool API (`core/include/eos/*.h`, `include/eos/backend.h`, `package.h`) | Experimental | The `Eos*`/`EosResult` C API of Half B (§5). `EOS_API_VERSION` in `include/eos/quality.h` is **0.5.0**, agreeing with project version 0.5.0; see `docs/api-versioning-policy.md` (gap G-8 resolved, PR-EOS-12) |
 
 **Envelope enforcement, honestly:** signing is not enforcement. The loader can enforce no capability at all today, so refusal *is* the enforcement: a package that asks for a device capability cannot run until the loader can confine it to that capability. A platform that gains a real confinement mechanism adds its bits to `eos_pkg_enforceable_capabilities()` and the matching child-side enforcement in `eos_pkg_run()` in the same change, so the mask and the mechanism can never drift apart.
 
 **Versioning, honestly:** the project version is 0.5.0
 (`CMakeLists.txt`, `Doxyfile`, `build.yaml`, `sbom.json`).
-There is no API-versioning policy, no ABI promise, and no
-deprecation process documented in the repo. Consumers today
-pin by commit/repository state, not by a contract version.
+`EOS_API_VERSION` in `include/eos/quality.h` is 0.5.0 and
+agrees with it; `docs/api-versioning-policy.md` states the
+policy (one version, semver rules while 0.x). There is still
+no ABI promise, and no deprecation has been exercised yet;
+consumers today pin by commit/repository state, not by a
+contract version.
 
 ### 7.3 Known contract defects (present state — not planned fixes)
 
@@ -382,8 +385,10 @@ part of the present architecture until a PR removes them:
   products 48 on disk, 42 reachable via `eos_config.h`, 41 in
   the CMake help string; examples documented as 13 apps, 3 of
   the 13 directories contain only an `eos.yaml`.
-- **G-8 Version drift.** `EOS_API_VERSION` 0.1.0 in
-  `include/eos/quality.h` vs project 0.5.0 everywhere else.
+- **G-8 Version drift — resolved (PR-EOS-12).**
+  `EOS_API_VERSION` was 0.1.0 in `include/eos/quality.h`
+  vs project 0.5.0 everywhere else; it is now 0.5.0 and the
+  policy lives in `docs/api-versioning-policy.md`.
 
 ## 8. How the satellite repos attach (eos-side evidence only)
 
@@ -666,7 +671,7 @@ concurrent sweep — see the coherency review for the record).
 | Guard uniqueness; which duplicate header is in use (re-read 2026-11-15, #260) | `tests/check_include_guards.cmake` over the tree with #260 applied (124 tracked headers, 120 guards, each used once; at `dc4a40ed` it reported the three collisions); compiler dependency lists of the 130 translation units of the default host build with tests at `dc4a40ed` (0 included both config headers — `tests/test_config_headers.c`, added by #260, is now the one that does; 0 reach `pkg/include/eos/package.h` or `drivers/include/eos/gps_nmea.h`); `pkg/CMakeLists.txt`; root `CMakeLists.txt` `eos_drivers` |
 | Driver frameworks | `drivers/include/eos/driver.h` vs `drivers.h`; root `CMakeLists.txt` `eos_drivers` sources |
 | Crypto stub posture | `services/crypto/include/eos/crypto.h`; `services/crypto/src/rsa_ecc_sha512.c` (fail-closed guard) |
-| Build-tool half | `core/include/eos/types.h`, `error.h`, `config.h`; `include/eos/backend.h`, `quality.h` (API version 0.1.0); previous `docs/architecture.md` (Half-B diagram/tables — carried forward where consistent with the tree); `systems/src/image.c`, `rootfs.c`, `firmware.c` (pipeline scaffold admissions, §5) |
+| Build-tool half | `core/include/eos/types.h`, `error.h`, `config.h`; `include/eos/backend.h`, `quality.h` (API version 0.5.0); previous `docs/architecture.md` (Half-B diagram/tables — carried forward where consistent with the tree); `systems/src/image.c`, `rootfs.c`, `firmware.c` (pipeline scaffold admissions, §5) |
 | eBoot / ebuild attachment | `docs/integration-guide.md`; `GETTING_STARTED.md`; `DEPLOYMENT.md` (pinned SHAs noted as historical); `build.yaml`; `docs/adr/README.md` (ADR-019 title/status) |
 | eIPC / eAI attachment | `layers/ai/include/eos_ai.h`; `layers/ai/src/eos_ai.c` read in full (bridge functions are success-returning stubs, §8.4); `docs/track1/accelerator-hal-profiles.md` (cross-links) |
 | EoSim attachment | Tree listing: `.github/actions/install-eosim/`, `.github/workflows/eosim-sanity.yml`, `eos-simulation.yml`; `docs/safety/robot-control-contract.md` (companion reference) |

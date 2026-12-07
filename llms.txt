@@ -15,6 +15,7 @@ and a host build for development and testing.
 - [Getting Started with EoS](GETTING_STARTED.md)
 - [🚀 EoS — Getting Started](docs/getting-started.md)
 - [🏗 EoS — Architecture](docs/architecture.md)
+- [API Versioning Policy](docs/api-versioning-policy.md)
 - [API Reference](docs/api-reference.md)
 - [Adding Hardware to EoS and eboot](docs/adding-hardware.md)
 - [Integration Guide: eos + eboot + ebuild](docs/integration-guide.md)
