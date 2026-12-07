@@ -162,7 +162,7 @@ def validate_references(
             else:
                 result.missing_test_files.append((row.req_id, tf, row.line_number))
 
-        if not test_files and row.test_case in ("—", "-"):
+        if not test_files and row.test_case in ("—", "-", "N/A", ""):
             result.skipped_entries.append(
                 (row.req_id, "test: (none specified)", row.line_number)
             )
