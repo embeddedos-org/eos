@@ -439,12 +439,50 @@ static void test_reserved_header_flags(void)
           "SUBACK with a reserved header flag set is malformed");
 }
 
+/* ----------------------------------------------------------------
+ * MQTT 3.1.1 Table 2.2 does not reserve the low nibble as 0000 for
+ * every non-PUBLISH type: SUBSCRIBE, UNSUBSCRIBE and PUBREL MUST
+ * carry 0010. A blanket "non-PUBLISH must be 0000" rule mis-rejects
+ * them, so the rule is per-type.
+ * ---------------------------------------------------------------- */
+static void test_required_0010_header_flags(void)
+{
+    SECTION("Per-type fixed-header flags");
+
+    uint16_t packet_id = 0;
+
+    /* PUBREL is type 6; Table 2.2 requires 0010. */
+    static const uint8_t pubrel_ok[] = {0x62, 0x02, 0x00, 0x07};
+    CHECK(eos_mqtt_decode_packet_id(pubrel_ok, sizeof(pubrel_ok),
+                                    6u, &packet_id) == EOS_MQTT_OK,
+          "PUBREL carrying its required 0010 flags is accepted");
+    CHECK(packet_id == 7, "PUBREL packet identifier survives decoding");
+
+    static const uint8_t pubrel_zero[] = {0x60, 0x02, 0x00, 0x07};
+    CHECK(eos_mqtt_decode_packet_id(pubrel_zero, sizeof(pubrel_zero),
+                                    6u, &packet_id) == EOS_MQTT_MALFORMED,
+          "PUBREL without its required 0010 flags is malformed");
+
+    static const uint8_t unsubscribe_ok[] = {0xA2, 0x02, 0x00, 0x09};
+    CHECK(eos_mqtt_decode_packet_id(unsubscribe_ok, sizeof(unsubscribe_ok),
+                                    EOS_MQTT_PKT_UNSUBSCRIBE, &packet_id)
+              == EOS_MQTT_OK,
+          "UNSUBSCRIBE carrying its required 0010 flags is accepted");
+
+    static const uint8_t unsubscribe_zero[] = {0xA0, 0x02, 0x00, 0x09};
+    CHECK(eos_mqtt_decode_packet_id(unsubscribe_zero, sizeof(unsubscribe_zero),
+                                    EOS_MQTT_PKT_UNSUBSCRIBE, &packet_id)
+              == EOS_MQTT_MALFORMED,
+          "UNSUBSCRIBE without its required 0010 flags is malformed");
+}
+
 int main(void)
 {
     printf("================================================\n");
     printf("  EoS MQTT Codec Tests -- byte-exact fixtures\n");
     printf("================================================\n");
 
+    test_required_0010_header_flags();
     test_remaining_length();
     test_connect();
     test_connack();
