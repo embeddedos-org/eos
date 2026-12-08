@@ -17,8 +17,20 @@
 extern "C" {
 #endif
 
-/* Global tick counter — incremented by SysTick or platform timer */
-extern volatile uint32_t g_tick;
+/* Global tick counter — 64-bit milliseconds since boot (T64 slice 2),
+ * incremented by SysTick or the platform timer. A 32-bit tick wrapped
+ * every ~49.7 days; the 64-bit base does not wrap in practice (~584
+ * million years at 1 ms). Read it only through eos_tick_get64(): on a
+ * 32-bit MCU the load is two 32-bit ops, and the accessor masks
+ * interrupts around it, so no torn value is ever observed. The ISR
+ * increment is safe unmasked: SysTick runs at the lowest priority on
+ * Cortex-M and the tick runs under the dispatch lock on Xtensa SMP.
+ *
+ * Tickless idle (SC1, open) must ADD elapsed ticks to g_tick64 from the
+ * wake source when it re-arms the timer — never re-derive the count from
+ * a 32-bit value. This slice names that constraint; it does not
+ * implement tickless idle. */
+extern volatile uint64_t g_tick64;
 
 /* Task array — accessible to sync.c and ipc.c for priority inheritance */
 extern eos_task_t g_tasks[EOS_MAX_TASKS];
@@ -47,15 +59,16 @@ void eos_schedule(void);
 /**
  * @brief True once @p now has reached or passed @p deadline.
  *
- * Compares the signed difference rather than the two values directly, so
- * the result stays correct when the tick counter wraps past UINT32_MAX.
- * An absolute `now >= deadline` test fires immediately as soon as the
- * deadline wraps, waking the task roughly 2^32 ticks early.
+ * Compares the signed 64-bit difference rather than the two values
+ * directly, so the result stays correct for any deadline less than
+ * 2^63 ticks ahead — effectively unbounded at 1 ms per tick. An
+ * absolute `now >= deadline` test fires immediately as soon as the
+ * deadline wraps, waking the task roughly 2^32 ticks early; the old
+ * 32-bit form had the same failure at the 2^32 boundary (~49.7 days).
  *
- * Valid while the deadline is less than 2^31 ticks ahead — about 24.9 days
- * at 1 ms per tick.
+ * Valid while the deadline is less than 2^63 ticks ahead.
  */
-#define EOS_TICK_REACHED(now, deadline) ((int32_t)((uint32_t)(now) - (uint32_t)(deadline)) >= 0)
+#define EOS_TICK_REACHED(now, deadline) ((int64_t)((uint64_t)(now) - (uint64_t)(deadline)) >= 0)
 
 /**
  * @brief Get a task's current priority.
@@ -78,7 +91,7 @@ void eos_task_set_current_internal(eos_task_handle_t h);
 /**
  * @brief Block a task with a timeout.
  *
- * Sets the task state to BLOCKED and wake_tick to g_tick + timeout_ms,
+ * Sets the task state to BLOCKED and wake_tick to g_tick64 + timeout_ms,
  * marking the deadline live via wake_armed. If timeout_ms is
  * EOS_WAIT_FOREVER, wake_armed stays 0 and the task never auto-wakes.
  */

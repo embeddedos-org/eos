@@ -77,7 +77,13 @@ void eos_fs_deinit(void);
 int  eos_fs_format(void);
 int  eos_fs_stat(eos_fs_stat_t *stat);
 
-/* File operations */
+/* File operations.
+ *
+ * Access enforcement: eos_fs_open() rejects an open naming neither
+ * EOS_O_READ nor EOS_O_WRITE, an open of a directory, and EOS_O_TRUNC
+ * without EOS_O_WRITE. Thereafter eos_fs_read() requires EOS_O_READ and
+ * eos_fs_write()/eos_fs_truncate() require EOS_O_WRITE on the descriptor;
+ * a call without the matching flag fails with -1 and changes nothing. */
 eos_file_t eos_fs_open(const char *path, uint32_t flags);
 int  eos_fs_close(eos_file_t fd);
 int  eos_fs_read(eos_file_t fd, void *buf, size_t len);

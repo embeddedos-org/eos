@@ -106,7 +106,7 @@ typedef struct {
     void *arg;
     uint32_t *stack_base;
     uint32_t *stack_ptr;
-    uint32_t wake_tick;
+    uint64_t wake_tick;   /* 64-bit tick deadline (T64 slice 2); 0 when disarmed */
     uint8_t  wake_armed;   /* 1 when wake_tick holds a real deadline */
     uint32_t run_count;
 #if EOS_SMP_CORES > 1
@@ -269,19 +269,31 @@ int eos_swtimer_delete(eos_swtimer_handle_t handle);
  * ============================================================ */
 
 void eos_kernel_tick(void);
+
+/**
+ * @brief Low 32 bits of the free-running kernel tick counter (1 ms).
+ *
+ * The full counter is 64-bit (see eos_tick_get64()); this returns its
+ * low word, so it wraps every ~49.7 days. Use it only for short
+ * intervals and bounded timeouts, where 32-bit wrap arithmetic stays
+ * correct (deadlines less than 2^31 ticks ahead) — that is what the
+ * sync/IPC wait paths do. Anything that must survive the 49.7-day
+ * boundary must use eos_tick_get64().
+ */
 uint32_t eos_tick_get(void);
 
 /**
- * @brief Current value of the free-running kernel tick counter.
+ * @brief Current value of the free-running 64-bit kernel tick counter.
  *
- * Defined in kernel/src/task.c. It had no declaration in any header, so every
- * caller outside that translation unit relied on an implicit declaration —
- * which -Werror rejects, and which C23 removes entirely.
- *
- * The counter wraps at UINT32_MAX. Compare deadlines with a signed difference,
- * never with `now >= deadline`.
+ * Defined in kernel/src/task.c. Masks interrupts around the 64-bit load
+ * (eos_port_enter_critical()/eos_port_exit_critical()), so the value is
+ * never torn on a 32-bit MCU even when read from a higher-priority ISR;
+ * see the g_tick64 declaration in kernel_internal.h. The tick is read on
+ * wake-check and timer paths, not in a cycle-counted inner loop, so the
+ * few cycles of bounded IRQ latency per read are affordable. No 64-bit
+ * division anywhere in the tick path.
  */
-uint32_t eos_tick_get(void);
+uint64_t eos_tick_get64(void);
 
 #ifdef __cplusplus
 }

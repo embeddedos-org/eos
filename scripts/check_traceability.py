@@ -68,8 +68,12 @@ def parse_matrix(matrix_path: str) -> list[TraceabilityRow]:
         # Parse data rows
         if in_table and line.startswith("|") and header_seen:
             cells = [c.strip() for c in line.split("|")]
-            # Remove empty first/last elements from split
-            cells = [c for c in cells if c != ""]
+            # Remove only the leading/trailing empty strings from the pipe split,
+            # preserving empty middle cells so columns stay aligned.
+            if cells and cells[0] == "":
+                cells = cells[1:]
+            if cells and cells[-1] == "":
+                cells = cells[:-1]
 
             if len(cells) >= 6 and cells[0].startswith("REQ-"):
                 rows.append(
@@ -158,7 +162,7 @@ def validate_references(
             else:
                 result.missing_test_files.append((row.req_id, tf, row.line_number))
 
-        if not test_files and row.test_case in ("—", "-"):
+        if not test_files and row.test_case in ("—", "-", "N/A", ""):
             result.skipped_entries.append(
                 (row.req_id, "test: (none specified)", row.line_number)
             )

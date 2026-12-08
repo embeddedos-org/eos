@@ -14,6 +14,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <limits.h>
 #include <time.h>
 #include <sys/stat.h>
 
@@ -26,6 +27,7 @@
   #endif
   #include <windows.h>
   #include <direct.h>
+  #include <fcntl.h>
   #include <io.h>
   #include <process.h>
   #define EOS_PATH_SEP   '\\'
@@ -51,8 +53,9 @@
   #include <dirent.h>
   #include <errno.h>
   #include <fcntl.h>
-  #include <spawn.h>
-  extern char **environ;
+#ifdef __APPLE__
+  #include <sys/sysctl.h>
+#endif
   #define EOS_PATH_SEP   '/'
   #define eos_mkdir(p)   mkdir(p, 0755)
   #define eos_access(p,m) access(p, m)
@@ -175,16 +178,18 @@ static int eos_rmdir_recursive(const char *path)
  * outside apps_dir, and a 64-byte field with no terminator was printed and
  * joined into paths past the end of the struct. install_path used to be
  * handed to `rm -rf "..."` through system(), so a quote in package_id
- * reached a shell as well; removal is a walk in C now and stop() hands the
- * name to pkill as an argv element, so no field reaches a shell at all.
+ * reached a shell as well; removal is a walk in C now and stop() kills
+ * the PID run() recorded, so no field reaches a shell -- or a
+ * name-pattern process killer -- at all.
  *
  * Each field is a single path component: terminated, non-empty, made of
  * [A-Za-z0-9._-] only, not "." or "..", and not starting with '-'. A
- * leading '-' would reach pkill/taskkill as an option ("-u0" makes
- * `pkill -f -u0` signal every root process). Nothing else is a name. The
- * rule is applied where a header is read (verify, install, update) and
- * where a db record is read (load_db), so a record an earlier version
- * wrote from an unvalidated header is dropped rather than acted on.
+ * leading '-' is refused with the rest of the rule: names are path
+ * components, and a name that could be read as an option must never
+ * reach an argv. Nothing else is a name. The rule is applied where a
+ * header is read (verify, install, update) and where a db record is read
+ * (load_db), so a record an earlier version wrote from an unvalidated
+ * header is dropped rather than acted on.
  * -------------------------------------------------------------------------- */
 static bool eos_pkg_field_is_component(const char *field, size_t field_sz)
 {
@@ -1110,6 +1115,240 @@ int eos_pkg_info(const eapp_db_t *db, const char *package_id)
 }
 
 /* --------------------------------------------------------------------------
+ * The recorded-PID file (foundation PR-EOS-5, S-07)
+ *
+ * run() forks/spawns the binary and used to print the child PID and drop
+ * it: the record had no PID field, no file held one, and run() never
+ * saved the database, so even the RUNNING state was lost across CLI
+ * invocations. stop() then ran `pkill -f -- <name>` -- a full-command-
+ * line regex against every process, with '.' (a wildcard) in the name
+ * charset -- so it could kill unrelated processes whose command line
+ * contained the name and miss the package itself.
+ *
+ * run() now writes the child PID to <install_path>/.eos-pkg.pid and
+ * persists the RUNNING state, and stop() signals exactly that PID. A
+ * pidfile -- not a new eapp_package_t field -- keeps the version-1
+ * .eapp_db record format untouched, so databases written by earlier
+ * versions keep parsing. The file lives inside the install directory,
+ * so remove() takes it with the tree and update() takes it with the old
+ * version. Its content is one decimal PID, a space, the process start
+ * time, and a newline; anything else is a corrupt record and stop()
+ * refuses to act on it. The start time is the identity check against
+ * PID reuse: stop() verifies the live process started when run()
+ * recorded it, and refuses to signal a recycled PID. A pidfile written
+ * before start times were recorded holds only the PID; stop() accepts
+ * that older form and skips the check (start time 0 means "not
+ * recorded"). A start time of 0 also means the platform could not
+ * supply one, so the check is skipped there too rather than failing a
+ * stop that is otherwise safe.
+ * -------------------------------------------------------------------------- */
+#define EOS_PKG_PIDFILE_NAME ".eos-pkg.pid"
+#define EOS_PKG_STOP_GRACE_MS 2000
+
+static int eos_pkg_pidfile_path(const eapp_package_t *pkg, char *out, size_t out_sz)
+{
+    int n = snprintf(out, out_sz, "%s%c%s",
+                     pkg->install_path, EOS_PATH_SEP, EOS_PKG_PIDFILE_NAME);
+    if (n < 0 || (size_t)n >= out_sz) return -1;
+    return 0;
+}
+
+static int eos_pkg_write_pidfile(const eapp_package_t *pkg, long long pid,
+                                 long long start)
+{
+    char path[EAPP_MAX_PATH + sizeof(EOS_PKG_PIDFILE_NAME) + 2];
+    FILE *f;
+
+    if (eos_pkg_pidfile_path(pkg, path, sizeof(path)) != 0) return -1;
+    /* The pidfile names the process stop() will signal, so it must not
+     * be world-writable: anyone able to rewrite it could point stop() at
+     * an arbitrary PID. fopen("w") would create it 0666, so create it
+     * 0600 explicitly (the mode is the point, not the open call). */
+#ifdef _WIN32
+    {
+        int fd = _open(path, _O_WRONLY | _O_CREAT | _O_TRUNC, _S_IREAD | _S_IWRITE);
+        if (fd < 0) return -1;
+        f = _fdopen(fd, "w");
+        if (!f) {
+            _close(fd);
+            return -1;
+        }
+    }
+#else
+    {
+        int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR);
+        if (fd < 0) return -1;
+        f = fdopen(fd, "w");
+        if (!f) {
+            close(fd);
+            return -1;
+        }
+    }
+#endif
+    (void)fprintf(f, "%lld %lld\n", pid, start);
+    if (fclose(f) != 0) {
+        remove(path);
+        return -1;
+    }
+    return 0;
+}
+
+/* The PID run() recorded, or -1 when there is no usable record: no file,
+ * an unreadable file, a non-numeric line, a non-positive value, or
+ * trailing junk after the numbers. The process start time recorded
+ * alongside it is returned through start_out, or 0 when the file holds
+ * only the PID (written before start times were recorded) -- 0 means
+ * "no identity recorded", and stop() skips the check then. */
+static long long eos_pkg_read_pidfile(const eapp_package_t *pkg, long long *start_out)
+{
+    char path[EAPP_MAX_PATH + sizeof(EOS_PKG_PIDFILE_NAME) + 2];
+    char buf[64];
+    char *end = NULL;
+    long long pid;
+    long long start = 0;
+    FILE *f;
+
+    if (eos_pkg_pidfile_path(pkg, path, sizeof(path)) != 0) return -1;
+    f = fopen(path, "r");
+    if (!f) return -1;
+    if (fgets(buf, sizeof(buf), f) == NULL) {
+        fclose(f);
+        return -1;
+    }
+    fclose(f);
+    pid = strtoll(buf, &end, 10);
+    if (end == buf || pid <= 0) return -1;
+    while (*end == ' ' || *end == '\t') end++;
+    if (*end != '\n' && *end != '\0') {
+        /* A second field: the process start time recorded with the PID. */
+        char *num = end;
+        start = strtoll(end, &end, 10);
+        if (end == num || start < 0) return -1;
+        while (*end == ' ' || *end == '\t') end++;
+        if (*end != '\n' && *end != '\0') return -1;
+    }
+    if (start_out) *start_out = start;
+    return pid;
+}
+
+#ifdef _WIN32
+/* The creation time of the process behind h, as seconds since the Unix
+ * epoch, or 0 when it cannot be read. The identity stop() checks the
+ * recorded start time against. */
+static long long eos_pkg_process_start_time(HANDLE h)
+{
+    FILETIME ft_create, ft_exit, ft_kernel, ft_user;
+    ULARGE_INTEGER v;
+    if (!GetProcessTimes(h, &ft_create, &ft_exit, &ft_kernel, &ft_user)) return 0;
+    v.LowPart = ft_create.dwLowDateTime;
+    v.HighPart = ft_create.dwHighDateTime;
+    /* FILETIME counts 100ns ticks since 1601-01-01; the Unix epoch is
+     * 11644473600 seconds later. */
+    if (v.QuadPart < 116444736000000000ULL) return 0;
+    return (long long)((v.QuadPart - 116444736000000000ULL) / 10000000ULL);
+}
+#endif
+
+/* The recorded process is already gone: drop the record and the state,
+ * and report the package stopped rather than failing. */
+static int eos_pkg_stop_clear_dead(const eapp_db_t *db, eapp_package_t *pkg,
+                                   const char *pid_path)
+{
+    remove(pid_path);
+    pkg->state = EAPP_STATE_INSTALLED;
+    if (eos_pkg_save_db(db) != 0) {
+        fprintf(stderr, "eos-pkg: warning -- failed to save database\n");
+    }
+    printf("eos-pkg: stopped '%s' (process already exited)\n", pkg->name);
+    return 0;
+}
+
+#if defined(__linux__) || defined(__APPLE__) || defined(__unix__)
+/* True when pid no longer names a live process. A child of this process
+ * is reaped when found dead, so a zombie is not mistaken for alive; a
+ * process that is not our child is observed with kill(pid, 0). */
+static bool eos_pkg_pid_is_gone(pid_t pid)
+{
+    int status;
+    if (waitpid(pid, &status, WNOHANG) == pid) return true;
+    if (kill(pid, 0) != 0 && errno == ESRCH) return true;
+    return false;
+}
+
+/* Poll until pid is gone, or the timeout (milliseconds) runs out. */
+static int eos_pkg_wait_pid_gone(pid_t pid, int timeout_ms)
+{
+    int waited = 0;
+    while (waited < timeout_ms) {
+        if (eos_pkg_pid_is_gone(pid)) return 0;
+        usleep(50000);
+        waited += 50;
+    }
+    return eos_pkg_pid_is_gone(pid) ? 0 : -1;
+}
+
+/* The start time of pid, in a platform unit that is stable for the life
+ * of the process, or 0 when it cannot be read. Only ever compared
+ * against a value read the same way, so the unit does not matter:
+ * Linux reads /proc/<pid>/stat field 22 (clock ticks since boot),
+ * macOS reads the process start time via sysctl, and other Unix
+ * platforms report 0, which makes stop() skip the check. */
+#if defined(__linux__)
+static long long eos_pkg_pid_start_time(pid_t pid)
+{
+    char path[64];
+    char buf[1024];
+    char *p;
+    char *end = NULL;
+    FILE *f;
+    int field;
+
+    if (snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid) < 0) return 0;
+    f = fopen(path, "r");
+    if (!f) return 0;
+    if (fgets(buf, sizeof(buf), f) == NULL) {
+        fclose(f);
+        return 0;
+    }
+    fclose(f);
+    /* The comm field is parenthesised and may itself contain spaces or
+     * ')', so start after the last one: field 3 (state) is the first
+     * token after it, and the start time is field 22, the 20th token. */
+    p = strrchr(buf, ')');
+    if (!p) return 0;
+    p++;
+    for (field = 3; field <= 22; field++) {
+        long long start;
+        while (*p == ' ') p++;
+        if (*p == '\0') return 0;
+        if (field == 22) {
+            start = strtoll(p, &end, 10);
+            if (end == p || start < 0) return 0;
+            return start;
+        }
+        while (*p != ' ' && *p != '\0') p++;
+    }
+    return 0;
+}
+#elif defined(__APPLE__)
+static long long eos_pkg_pid_start_time(pid_t pid)
+{
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid };
+    struct kinfo_proc kp;
+    size_t len = sizeof(kp);
+    if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0) return 0;
+    return (long long)kp.kp_proc.p_starttime.tv_sec;
+}
+#else
+static long long eos_pkg_pid_start_time(pid_t pid)
+{
+    (void)pid;
+    return 0;
+}
+#endif
+#endif
+
+/* --------------------------------------------------------------------------
  * eos_pkg_run — launch a package binary
  * -------------------------------------------------------------------------- */
 /* Capabilities this loader build can actually enforce on a child process
@@ -1202,17 +1441,66 @@ int eos_pkg_run(const eapp_db_t *db, const char *package_id, int argc, char **ar
     }
     spawn_argv[argc + 1] = NULL;
 
-    intptr_t pid = _spawnvp(_P_NOWAIT, binary_path, (const char *const *)spawn_argv);
+    /* _spawnvp() with _P_NOWAIT returns a process HANDLE, not a PID:
+     * the pidfile must hold the real PID, which stop() hands to
+     * OpenProcess(). */
+    intptr_t child = _spawnvp(_P_NOWAIT, binary_path, (const char *const *)spawn_argv);
     free(spawn_argv);
 
-    if (pid == -1) {
+    if (child == -1) {
         fprintf(stderr, "eos-pkg: failed to launch '%s'\n", binary_path);
         pkg->state = EAPP_STATE_ERROR;
         return -1;
     }
 
+    DWORD pid = GetProcessId((HANDLE)child);
+    if (pid == 0) {
+        fprintf(stderr, "eos-pkg: cannot get pid for '%s' -- stopping it\n",
+                pkg->name);
+        (void)TerminateProcess((HANDLE)child, 1);
+        CloseHandle((HANDLE)child);
+        pkg->state = EAPP_STATE_ERROR;
+        return -1;
+    }
+
+    /* The start time is the identity stop() checks the PID against, so
+     * it is read from the spawn handle before the handle is closed. */
+    long long start = eos_pkg_process_start_time((HANDLE)child);
+
+    /* Record the child before reporting it running: stop() signals
+     * exactly this PID, and the record is what a later process uses to
+     * find it. If the record cannot be written, the launch is undone
+     * rather than reported as running with no way to stop it. */
+    if (eos_pkg_write_pidfile(pkg, (long long)pid, start) != 0) {
+        fprintf(stderr, "eos-pkg: cannot record pid %lu for '%s' -- stopping it\n",
+                (unsigned long)pid, pkg->name);
+        (void)TerminateProcess((HANDLE)child, 1);
+        CloseHandle((HANDLE)child);
+        pkg->state = EAPP_STATE_ERROR;
+        return -1;
+    }
+
     pkg->state = EAPP_STATE_RUNNING;
-    printf("eos-pkg: launched '%s' (pid %lld)\n", pkg->name, (long long)pid);
+    printf("eos-pkg: launched '%s' (pid %lu)\n", pkg->name, (unsigned long)pid);
+    if (eos_pkg_save_db(db) != 0) {
+        /* A save failure used to leave the on-disk state INSTALLED with
+         * a live child and a pidfile: a later stop() then refused on
+         * the state guard and the child was manually-stoppable only.
+         * Undo the launch instead, as the pidfile-failure path does. */
+        char pid_path[EAPP_MAX_PATH + sizeof(EOS_PKG_PIDFILE_NAME) + 2];
+        fprintf(stderr, "eos-pkg: failed to save database -- stopping '%s'\n",
+                pkg->name);
+        (void)TerminateProcess((HANDLE)child, 1);
+        CloseHandle((HANDLE)child);
+        if (eos_pkg_pidfile_path(pkg, pid_path, sizeof(pid_path)) == 0) {
+            remove(pid_path);
+        }
+        pkg->state = EAPP_STATE_ERROR;
+        return -1;
+    }
+    /* The spawn handle is no longer needed: stop() is usually a later
+     * process and reaches the child by PID, not by this handle. */
+    CloseHandle((HANDLE)child);
 
 #elif defined(__linux__) || defined(__APPLE__) || defined(__unix__)
     pid_t pid = fork();
@@ -1238,8 +1526,42 @@ int eos_pkg_run(const eapp_db_t *db, const char *package_id, int argc, char **ar
         _exit(127);
     }
 
+    /* The start time is the identity stop() checks the PID against. */
+    long long start = eos_pkg_pid_start_time(pid);
+
+    /* Record the child before reporting it running: stop() signals
+     * exactly this PID, and the record is what a later process uses to
+     * find it. If the record cannot be written, the launch is undone
+     * rather than reported as running with no way to stop it. */
+    if (eos_pkg_write_pidfile(pkg, (long long)pid, start) != 0) {
+        int status;
+        fprintf(stderr, "eos-pkg: cannot record pid %d for '%s' -- stopping it\n",
+                (int)pid, pkg->name);
+        (void)kill(pid, SIGKILL);
+        (void)waitpid(pid, &status, 0);
+        pkg->state = EAPP_STATE_ERROR;
+        return -1;
+    }
+
     pkg->state = EAPP_STATE_RUNNING;
     printf("eos-pkg: launched '%s' (pid %d)\n", pkg->name, (int)pid);
+    if (eos_pkg_save_db(db) != 0) {
+        /* A save failure used to leave the on-disk state INSTALLED with
+         * a live child and a pidfile: a later stop() then refused on
+         * the state guard and the child was manually-stoppable only.
+         * Undo the launch instead, as the pidfile-failure path does. */
+        int status;
+        char pid_path[EAPP_MAX_PATH + sizeof(EOS_PKG_PIDFILE_NAME) + 2];
+        fprintf(stderr, "eos-pkg: failed to save database -- stopping '%s'\n",
+                pkg->name);
+        (void)kill(pid, SIGKILL);
+        (void)waitpid(pid, &status, 0);
+        if (eos_pkg_pidfile_path(pkg, pid_path, sizeof(pid_path)) == 0) {
+            remove(pid_path);
+        }
+        pkg->state = EAPP_STATE_ERROR;
+        return -1;
+    }
 
 #else
     fprintf(stderr, "eos-pkg: process launch not supported on this platform\n");
@@ -1270,33 +1592,160 @@ int eos_pkg_stop(const eapp_db_t *db, const char *package_id)
         return -1;
     }
 
-    /* The name is one path component (install and load_db both hold it to
-     * that), and it is handed to the process killer as an argv element,
-     * not through a shell line. */
-#if defined(_WIN32)
-    {
-        const char *const argv[] = { "taskkill", "/IM", pkg->name, "/F", NULL };
-        (void)_spawnvp(_P_WAIT, argv[0], argv);
+    /* Stop signals exactly the process run() recorded, by PID -- never by
+     * name. A name is a pattern to pkill -f (and a wildcard at that: '.'
+     * is in the name charset), so killing by name can signal unrelated
+     * processes whose command line contains the name and miss the
+     * package itself. With no PID record there is nothing safe to
+     * signal: refuse, fail-closed, and leave the state alone. */
+    char pid_path[EAPP_MAX_PATH + sizeof(EOS_PKG_PIDFILE_NAME) + 2];
+    if (eos_pkg_pidfile_path(pkg, pid_path, sizeof(pid_path)) != 0) {
+        fprintf(stderr, "eos-pkg: cannot stop '%s': install path too long for a pid record\n",
+                pkg->name);
+        return -1;
     }
-    pkg->state = EAPP_STATE_INSTALLED;
-    printf("eos-pkg: stopped '%s'\n", pkg->name);
+
+    long long start = 0;
+    long long pid_ll = eos_pkg_read_pidfile(pkg, &start);
+    if (pid_ll <= 0) {
+        fprintf(stderr, "eos-pkg: cannot stop '%s': no recorded process id "
+                        "(the package was started before PIDs were recorded, "
+                        "or its record is missing or corrupt); refusing to kill by name\n",
+                pkg->name);
+        return -1;
+    }
+
+#if defined(_WIN32)
+    if (pid_ll > 0xFFFFFFFFLL) {
+        fprintf(stderr, "eos-pkg: recorded pid %lld for '%s' is not a process id\n",
+                pid_ll, pkg->name);
+        return -1;
+    }
+    {
+        /* PROCESS_QUERY_LIMITED_INFORMATION is for GetProcessTimes: the
+         * start-time check that guards against a recycled PID. */
+        HANDLE h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE |
+                               PROCESS_QUERY_LIMITED_INFORMATION,
+                               FALSE, (DWORD)pid_ll);
+        if (!h) {
+            if (GetLastError() == ERROR_INVALID_PARAMETER) {
+                /* No such process: the package is already gone. */
+                return eos_pkg_stop_clear_dead(db, pkg, pid_path);
+            }
+            fprintf(stderr, "eos-pkg: cannot open process %lld for '%s' (error %lu)\n",
+                    pid_ll, pkg->name, (unsigned long)GetLastError());
+            return -1;
+        }
+        if (start != 0) {
+            /* The recorded PID may have been recycled since run(): refuse
+             * to signal a process that did not start when recorded. A
+             * start time of 0 (unreadable, or an older pidfile) skips
+             * the check rather than failing an otherwise safe stop. */
+            long long now = eos_pkg_process_start_time(h);
+            if (now != 0 && now != start) {
+                fprintf(stderr, "eos-pkg: recorded process %lld for '%s' is not "
+                                "the process that was started (start time "
+                                "mismatch) -- refusing to signal a possibly "
+                                "recycled process id\n",
+                        pid_ll, pkg->name);
+                CloseHandle(h);
+                return -1;
+            }
+        }
+        if (!TerminateProcess(h, 1)) {
+            /* Capture the error before anything else runs: a later call
+             * (WaitForSingleObject below) may clobber the last-error
+             * value, and the printed code would be stale. */
+            DWORD err = GetLastError();
+            if (WaitForSingleObject(h, 0) != WAIT_OBJECT_0) {
+                fprintf(stderr, "eos-pkg: cannot terminate process %lld for '%s' (error %lu)\n",
+                        pid_ll, pkg->name, (unsigned long)err);
+                CloseHandle(h);
+                return -1;
+            }
+            /* It exited between the open and the terminate: already gone. */
+        } else {
+            /* TerminateProcess only starts the kill: if the process is
+             * still there after the wait, do not claim it stopped --
+             * leave the pidfile and the RUNNING state so a later
+             * stop() can retry. */
+            if (WaitForSingleObject(h, 5000) != WAIT_OBJECT_0) {
+                fprintf(stderr, "eos-pkg: process %lld for '%s' is still running\n",
+                        pid_ll, pkg->name);
+                CloseHandle(h);
+                return -1;
+            }
+        }
+        CloseHandle(h);
+    }
 
 #elif defined(__linux__) || defined(__APPLE__) || defined(__unix__)
-    {
-        char *const argv[] = { "pkill", "-f", "--", pkg->name, NULL };
-        pid_t pid;
-        int status;
-        if (posix_spawnp(&pid, argv[0], NULL, NULL, argv, environ) == 0)
-            (void)waitpid(pid, &status, 0);
+    if (pid_ll > (long long)INT_MAX) {
+        fprintf(stderr, "eos-pkg: recorded pid %lld for '%s' is not a process id\n",
+                pid_ll, pkg->name);
+        return -1;
     }
-    pkg->state = EAPP_STATE_INSTALLED;
-    printf("eos-pkg: stopped '%s'\n", pkg->name);
+    {
+        pid_t pid = (pid_t)pid_ll;
+        if (kill(pid, 0) != 0) {
+            if (errno == ESRCH) {
+                /* Already dead: clear the record, do not report failure. */
+                return eos_pkg_stop_clear_dead(db, pkg, pid_path);
+            }
+            fprintf(stderr, "eos-pkg: cannot signal process %d for '%s': %s\n",
+                    (int)pid, pkg->name, strerror(errno));
+            return -1;
+        }
+        if (start != 0) {
+            /* The recorded PID may have been recycled since run(): refuse
+             * to signal a process that did not start when recorded. A
+             * start time of 0 (unreadable, or an older pidfile) skips
+             * the check rather than failing an otherwise safe stop. */
+            long long now = eos_pkg_pid_start_time(pid);
+            if (now != 0 && now != start) {
+                fprintf(stderr, "eos-pkg: recorded process %d for '%s' is not "
+                                "the process that was started (start time "
+                                "mismatch) -- refusing to signal a possibly "
+                                "recycled process id\n",
+                        (int)pid, pkg->name);
+                return -1;
+            }
+        }
+        if (kill(pid, SIGTERM) != 0) {
+            if (errno == ESRCH) {
+                /* Died between the check and the signal: same, already gone. */
+                return eos_pkg_stop_clear_dead(db, pkg, pid_path);
+            }
+            fprintf(stderr, "eos-pkg: cannot signal process %d for '%s': %s\n",
+                    (int)pid, pkg->name, strerror(errno));
+            return -1;
+        }
+        if (eos_pkg_wait_pid_gone(pid, EOS_PKG_STOP_GRACE_MS) != 0) {
+            /* Still there after the grace period: escalate once. */
+            if (kill(pid, SIGKILL) != 0 && errno != ESRCH) {
+                fprintf(stderr, "eos-pkg: cannot kill process %d for '%s': %s\n",
+                        (int)pid, pkg->name, strerror(errno));
+                return -1;
+            }
+            if (eos_pkg_wait_pid_gone(pid, EOS_PKG_STOP_GRACE_MS) != 0) {
+                fprintf(stderr, "eos-pkg: process %d for '%s' is still running\n",
+                        (int)pid, pkg->name);
+                return -1;
+            }
+        }
+    }
 
 #else
     fprintf(stderr, "eos-pkg: stop not supported on this platform\n");
     return -1;
 #endif
 
+    remove(pid_path);
+    pkg->state = EAPP_STATE_INSTALLED;
+    if (eos_pkg_save_db(db) != 0) {
+        fprintf(stderr, "eos-pkg: warning -- failed to save database\n");
+    }
+    printf("eos-pkg: stopped '%s'\n", pkg->name);
     return 0;
 }
 

@@ -121,7 +121,7 @@ def render(report: dict) -> None:
 
     print(f"{'component'.ljust(width)}  {'text':>9} {'data':>7} {'bss':>9} "
           f"{'flash':>9} {'ram':>9}")
-    print("-" * (width + 48))
+    print("-" * (width + 49))
 
     for name in sorted(components, key=lambda n: -(components[n].get("text", 0)
                                                    + components[n].get("data", 0))):
@@ -136,7 +136,7 @@ def render(report: dict) -> None:
               f"{flash:>9,} {ram:>9,}")
 
     t = report["total"]
-    print("-" * (width + 48))
+    print("-" * (width + 49))
     print(f"{'TOTAL'.ljust(width)}  {t['text']:>9,} {t['data']:>7,} {t['bss']:>9,} "
           f"{t['flash']:>9,} {t['ram']:>9,}")
     print()
@@ -171,7 +171,7 @@ def compare(report: dict, baseline_path: Path) -> int:
               "recorded against the Nano budget, not discovered later.")
     else:
         print("No growth.")
-    return 0
+    return 1 if regressed else 0
 
 
 def main() -> int:
@@ -204,7 +204,7 @@ def main() -> int:
     status = 0
     if args.compare:
         print()
-        compare(report, args.compare)
+        status = compare(report, args.compare)
 
     for key, ceiling in (("flash", args.budget_flash), ("ram", args.budget_ram)):
         if ceiling is not None and report["total"][key] > ceiling:
