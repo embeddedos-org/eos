@@ -130,6 +130,53 @@ static void gdb_run(void) {
     eos_gdb_handle_exception(&gdb_stub, 5);
 }
 
+/* Auth backends for the scripted sessions. */
+static int auth_accept_all(void *ctx, const uint8_t *token, int token_len) {
+    (void)ctx; (void)token; (void)token_len; return 1;
+}
+
+static int auth_refuse_all(void *ctx, const uint8_t *token, int token_len) {
+    (void)ctx; (void)token; (void)token_len; return 0;
+}
+
+/* Accepts exactly the 4-byte token deadbeef, nothing else. */
+static int auth_expect_deadbeef(void *ctx, const uint8_t *token, int token_len) {
+    (void)ctx;
+    static const uint8_t want[4] = { 0xde, 0xad, 0xbe, 0xef };
+    if (token_len != 4) return 0;
+    return memcmp(token, want, sizeof(want)) == 0;
+}
+
+/* Run the scripted packets with a chosen auth backend installed. The
+ * test pushes its own QAuth packet first when it wants an authenticated
+ * session; with fn NULL there is no backend at all, which is the
+ * fail-closed default. */
+static void gdb_run_backend(eos_gdb_auth_fn fn) {
+    EosGdbIO io = { mock_read, mock_write, NULL };
+    eos_gdb_init(&gdb_stub, EOS_GDB_TRANSPORT_TCP);
+    if (fn) eos_gdb_set_auth(&gdb_stub, fn, NULL);
+    eos_gdb_set_io(&gdb_stub, &io);
+    eos_gdb_start(&gdb_stub, 0);
+    eos_gdb_handle_exception(&gdb_stub, 5);
+}
+
+/* gdb_run() leaves the session unauthenticated, which is the default:
+ * every packet is refused. The packet-parsing tests below are not auth
+ * tests -- they need a session that serves packets -- so they run
+ * authenticated: the QAuth packet is prepended to the script the test
+ * pushed, and a backend that accepts any token is installed. */
+static void gdb_run_authed(void) {
+    char script[GDB_RX_CAP];
+    size_t script_len = gdb_rx_len;
+    memcpy(script, gdb_rx, gdb_rx_len);
+    gdb_reset();
+    gdb_push("QAuth:00");
+    assert(gdb_rx_len + script_len <= GDB_RX_CAP);
+    memcpy(gdb_rx + gdb_rx_len, script, script_len);
+    gdb_rx_len += script_len;
+    gdb_run_backend(auth_accept_all);
+}
+
 /* Is addr in the stub's breakpoint table? */
 static int gdb_has_bp(uint32_t addr) {
     for (int i = 0; i < gdb_stub.bp_count; i++)
@@ -151,7 +198,7 @@ static void test_gdb_write_mem_truncated_payload(void) {
     gdb_reset();
     gdb_push("M0,80:");     /* declares 128 bytes, supplies none */
     gdb_push("D");
-    gdb_run();
+    gdb_run_authed();
     assert(tx_has("E01"));
     printf("[PASS] gdb rejects M packet with truncated payload\n");
 }
@@ -160,7 +207,7 @@ static void test_gdb_write_mem_short_payload(void) {
     gdb_reset();
     gdb_push("M0,4:aabb");  /* declares 4 bytes = 8 digits, supplies 4 */
     gdb_push("D");
-    gdb_run();
+    gdb_run_authed();
     assert(tx_has("E01"));
     printf("[PASS] gdb rejects M packet with short payload\n");
 }
@@ -170,7 +217,7 @@ static void test_gdb_write_mem_non_hex_payload(void) {
     gdb_reset();
     gdb_push("M0,2:zzzz");
     gdb_push("D");
-    gdb_run();
+    gdb_run_authed();
     assert(tx_has("E01"));
     printf("[PASS] gdb rejects M packet with non-hex payload\n");
 }
@@ -179,7 +226,7 @@ static void test_gdb_write_mem_oversized_len(void) {
     gdb_reset();
     gdb_push("M0,1000:aabb");
     gdb_push("D");
-    gdb_run();
+    gdb_run_authed();
     assert(tx_has("E01"));
     printf("[PASS] gdb rejects M packet with oversized length\n");
 }
@@ -188,7 +235,7 @@ static void test_gdb_query_roundtrip(void) {
     gdb_reset();
     gdb_push("qSupported");
     gdb_push("D");
-    gdb_run();
+    gdb_run_authed();
     assert(tx_has("PacketSize"));
     printf("[PASS] gdb qSupported round-trip\n");
 }
@@ -201,7 +248,7 @@ static unsigned advertised_packet_size(void) {
     gdb_reset();
     gdb_push("qSupported");
     gdb_push("D");
-    gdb_run();
+    gdb_run_authed();
     const char *p = strstr(gdb_tx, "PacketSize=");
     assert(p != NULL);
     unsigned size = 0;
@@ -217,6 +264,23 @@ static char first_ack(void) {
     return hash[3];
 }
 
+/* The ack for the n-th scripted packet (0-based). The first '#' in the
+ * transcript belongs to the stop reply, so the ack for packet n follows
+ * the (n+1)-th '#', three bytes past it. Sessions run by gdb_run_authed()
+ * prepend a QAuth packet, which is packet 0: the packet the test pushed
+ * first is packet 1, and first_ack() would report the QAuth ack instead
+ * of its own. */
+static char packet_ack(int n) {
+    const char *p = gdb_tx;
+    for (int i = 0; i <= n; i++) {
+        p = strchr(p, '#');
+        assert(p != NULL && strlen(p) >= 4);
+        if (i == n) return p[3];
+        p++;
+    }
+    return 0;  /* unreachable: the asserts above fire first */
+}
+
 static void test_gdb_packet_of_the_advertised_size_is_accepted(void) {
     unsigned size = advertised_packet_size();
     assert(size >= 64 && size < GDB_RX_CAP - 8);
@@ -229,10 +293,11 @@ static void test_gdb_packet_of_the_advertised_size_is_accepted(void) {
     gdb_reset();
     gdb_push(body);
     gdb_push("D");
-    gdb_run();
+    gdb_run_authed();
     /* '+' acknowledges the long packet, "$#00" is the empty reply to an
-     * unknown query, and D is then handled normally. */
-    assert(first_ack() == '+');
+     * unknown query, and D is then handled normally. Packet 1: packet 0
+     * is the QAuth gdb_run_authed() prepends. */
+    assert(packet_ack(1) == '+');
     assert(tx_has("$#00"));
     assert(tx_has("$OK#"));
     printf("[PASS] gdb packet of the advertised size is accepted\n");
@@ -249,10 +314,10 @@ static void test_gdb_packet_longer_than_advertised_does_not_desync(void) {
     gdb_reset();
     gdb_push(body);
     gdb_push("D");
-    gdb_run();
+    gdb_run_authed();
     /* The oversized packet is refused with '-', nothing of it is answered,
      * and the D that follows still gets its OK: the stream stayed in sync. */
-    assert(first_ack() == '-');
+    assert(packet_ack(1) == '-');   /* packet 1: the long one; packet 0 is QAuth */
     assert(!tx_has("$#00"));
     assert(tx_has("$OK#"));
     printf("[PASS] gdb packet longer than advertised does not desync\n");
@@ -278,9 +343,9 @@ static void test_gdb_watchpoint_types_are_unsupported(void) {
         gdb_reset();
         gdb_push(pkts[i]);
         gdb_push("D");
-        gdb_run();
+        gdb_run_authed();
         assert(tx_has("$#00"));          /* unsupported */
-        assert(tx_count("$OK#") == 1);   /* only D's */
+        assert(tx_count("$OK#") == 2);   /* QAuth's OK, and D's */
         /* The address must not have been stored as a breakpoint: that was
          * the bug, and an empty reply alone would not have caught it. */
         assert(gdb_stub.bp_count == 0);
@@ -298,8 +363,8 @@ static void test_gdb_breakpoint_types_still_supported(void) {
     gdb_push("Z0,08000100,2");
     gdb_push("Z1,08000200,2");
     gdb_push("D");
-    gdb_run();
-    assert(tx_count("$OK#") == 3);   /* Z0, Z1, D */
+    gdb_run_authed();
+    assert(tx_count("$OK#") == 4);   /* QAuth, Z0, Z1, D */
     assert(!tx_has("$#00"));
     assert(!tx_has("E0"));
     assert(gdb_stub.bp_count == 2);
@@ -313,8 +378,8 @@ static void test_gdb_breakpoint_types_still_supported(void) {
     gdb_push("z0,08000100,2");
     gdb_push("z1,08000200,2");
     gdb_push("D");
-    gdb_run();
-    assert(tx_count("$OK#") == 5);
+    gdb_run_authed();
+    assert(tx_count("$OK#") == 6);   /* QAuth, Z0, Z1, z0, z1, D */
     assert(!tx_has("$#00"));
     assert(!tx_has("E0"));
     assert(gdb_stub.bp_count == 0);
@@ -334,8 +399,8 @@ static void test_gdb_corrupt_checksum_is_nacked_and_the_session_continues(void) 
     memcpy(gdb_rx, bad, strlen(bad));
     gdb_rx_len = strlen(bad);
     gdb_push("D");
-    gdb_run();
-    assert(first_ack() == '-');
+    gdb_run_authed();
+    assert(packet_ack(1) == '-');   /* packet 1: the corrupt one; packet 0 is QAuth */
     assert(!tx_has("$1#"));                  /* the refused query got no reply */
     assert(tx_has("$OK#"));                  /* D still handled */
     printf("[PASS] gdb corrupt checksum is NACKed and the session continues\n");
@@ -403,8 +468,8 @@ static void test_gdb_memory_transfer_one_past_the_cap_is_refused(void) {
     snprintf(body, sizeof(body), "M0,%x:aabb", cap + 1);
     gdb_push(body);
     gdb_push("D");
-    gdb_run();
-    assert(first_ack() == '+');                  /* well-formed packet ... */
+    gdb_run_authed();
+    assert(packet_ack(1) == '+');            /* well-formed packet ... (packet 1; packet 0 is QAuth) */
     assert(tx_has("E01"));                       /* ... refused by the cap */
     printf("[PASS] gdb memory transfer one past the cap is refused\n");
 }
@@ -470,14 +535,147 @@ static void test_gdb_memory_access_out_of_range_is_refused(void) {
     gdb_reset();
     gdb_push("m20000000,4");
     gdb_push("D");
-    gdb_run();
+    gdb_run_authed();
     assert(tx_has("E02"));
     gdb_reset();
     gdb_push("M20000000,4:deadbeef");
     gdb_push("D");
-    gdb_run();
+    gdb_run_authed();
     assert(tx_has("E02"));
     printf("[PASS] gdb refuses out-of-range memory access\n");
+}
+
+/* ---- GDB authentication ----
+ *
+ * With no backend registered -- the default -- a session serves nothing:
+ * every packet gets the empty reply, nothing is read or written, no
+ * breakpoint is stored, and execution is never resumed. With a backend,
+ * the session's first packet must be QAuth:<hex-token> and the backend
+ * decides; authentication is per-session, so a second exception on the
+ * same stub starts unauthenticated again. These tests use gdb_run() and
+ * gdb_run_backend() directly: gdb_run_authed() would authenticate the
+ * session for them, which is the thing under test. */
+
+static void test_gdb_auth_registration(void) {
+    EosGdbStub stub;
+    eos_gdb_init(&stub, EOS_GDB_TRANSPORT_TCP);
+    assert(!eos_gdb_is_authenticated(&stub));
+    assert(eos_gdb_set_auth(NULL, auth_accept_all, NULL) == -1);
+    assert(eos_gdb_set_auth(&stub, auth_accept_all, NULL) == 0);
+    /* Clearing the backend restores fail-closed. */
+    assert(eos_gdb_set_auth(&stub, NULL, NULL) == 0);
+    assert(!eos_gdb_is_authenticated(NULL));
+    printf("[PASS] gdb auth registration\n");
+}
+
+static void test_gdb_auth_default_refuses_every_packet(void) {
+    assert(eos_gdb_set_mem_ranges(NULL, 0) == 0);
+    gdb_reset();
+    gdb_push("qSupported");
+    gdb_push("?");
+    gdb_push("g");
+    gdb_push("m20000000,4");
+    gdb_push("M20000000,4:deadbeef");
+    gdb_push("Z0,08000100,2");
+    gdb_push("c");
+    gdb_run();
+    assert(!tx_has("PacketSize"));   /* not even qSupported is answered */
+    assert(!tx_has("$OK#"));         /* nothing was served at all */
+    assert(!tx_has("E0"));           /* ... and nothing was attempted */
+    assert(gdb_stub.bp_count == 0);  /* the breakpoint was not stored */
+    assert(!eos_gdb_is_authenticated(&gdb_stub));
+    printf("[PASS] gdb refuses every packet with no auth backend\n");
+}
+
+static void test_gdb_auth_qauth_admits_with_a_backend(void) {
+    gdb_reset();
+    gdb_push("QAuth:deadbeef");
+    gdb_push("qSupported");
+    gdb_run_backend(auth_expect_deadbeef);
+    assert(tx_count("$OK#") == 1);   /* QAuth's OK, and only that */
+    assert(tx_has("PacketSize"));     /* packets after it are served */
+    assert(eos_gdb_is_authenticated(&gdb_stub));
+    printf("[PASS] gdb QAuth admits a session with a backend\n");
+}
+
+static void test_gdb_auth_wrong_token_is_refused(void) {
+    gdb_reset();
+    gdb_push("QAuth:00000000");       /* well-formed, but not the token */
+    gdb_push("qSupported");
+    gdb_run_backend(auth_expect_deadbeef);
+    assert(tx_has("$#00"));           /* refused, as if unsupported */
+    assert(!tx_has("$OK#"));
+    assert(!tx_has("PacketSize"));
+    assert(!eos_gdb_is_authenticated(&gdb_stub));
+    printf("[PASS] gdb refuses a session with the wrong token\n");
+}
+
+static void test_gdb_auth_refusing_backend_blocks(void) {
+    gdb_reset();
+    gdb_push("QAuth:00");
+    gdb_push("qSupported");
+    gdb_run_backend(auth_refuse_all);
+    assert(!tx_has("$OK#"));
+    assert(!tx_has("PacketSize"));
+    assert(!eos_gdb_is_authenticated(&gdb_stub));
+    printf("[PASS] gdb refuses a session when the backend refuses\n");
+}
+
+static void test_gdb_auth_malformed_token_is_rejected(void) {
+    /* A QAuth the backend never sees: non-hex, odd-length, and empty
+     * tokens are all E01, and the session stays unauthenticated
+     * afterwards. The E01 must come from the packet parsing, not the
+     * backend, so the backend here accepts anything. */
+    static const char *const bad[] = {
+        "QAuth:zz", "QAuth:abc", "QAuth:",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        gdb_reset();
+        gdb_push(bad[i]);
+        gdb_push("qSupported");
+        gdb_run_backend(auth_accept_all);
+        assert(tx_has("E01"));
+        assert(!tx_has("PacketSize"));
+        assert(!eos_gdb_is_authenticated(&gdb_stub));
+    }
+    /* 65 bytes of token: one over EOS_GDB_MAX_AUTH_TOKEN. */
+    char overlong[8 + EOS_GDB_MAX_AUTH_TOKEN * 2 + 1];
+    strcpy(overlong, "QAuth:");
+    memset(overlong + 6, 'a', (size_t)EOS_GDB_MAX_AUTH_TOKEN * 2 + 2);
+    overlong[6 + EOS_GDB_MAX_AUTH_TOKEN * 2 + 2] = '\0';
+    gdb_reset();
+    gdb_push(overlong);
+    gdb_push("qSupported");
+    gdb_run_backend(auth_accept_all);
+    assert(tx_has("E01"));
+    assert(!tx_has("PacketSize"));
+    assert(!eos_gdb_is_authenticated(&gdb_stub));
+    printf("[PASS] gdb rejects a malformed QAuth token\n");
+}
+
+static void test_gdb_auth_each_session_reauthenticates(void) {
+    /* Authenticate one session, then start a second exception on the
+     * same stub object without re-initialising it: the second session
+     * must refuse packets until it authenticates again. */
+    EosGdbIO io = { mock_read, mock_write, NULL };
+    eos_gdb_init(&gdb_stub, EOS_GDB_TRANSPORT_TCP);
+    eos_gdb_set_auth(&gdb_stub, auth_accept_all, NULL);
+    eos_gdb_set_io(&gdb_stub, &io);
+    eos_gdb_start(&gdb_stub, 0);
+
+    gdb_reset();
+    gdb_push("QAuth:00");
+    gdb_push("qSupported");
+    eos_gdb_handle_exception(&gdb_stub, 5);
+    assert(tx_has("PacketSize"));
+    assert(eos_gdb_is_authenticated(&gdb_stub));
+
+    gdb_reset();
+    gdb_push("qSupported");
+    eos_gdb_handle_exception(&gdb_stub, 5);
+    assert(!tx_has("PacketSize"));
+    assert(!eos_gdb_is_authenticated(&gdb_stub));
+    printf("[PASS] gdb requires authentication again for each session\n");
 }
 
 static void test_coredump_init(void) {
@@ -583,6 +781,13 @@ int main(void) {
     test_gdb_mem_allowed_default_deny();
     test_gdb_mem_ranges();
     test_gdb_memory_access_out_of_range_is_refused();
+    test_gdb_auth_registration();
+    test_gdb_auth_default_refuses_every_packet();
+    test_gdb_auth_qauth_admits_with_a_backend();
+    test_gdb_auth_wrong_token_is_refused();
+    test_gdb_auth_refusing_backend_blocks();
+    test_gdb_auth_malformed_token_is_rejected();
+    test_gdb_auth_each_session_reauthenticates();
     test_coredump_init();
     test_coredump_capture();
     test_coredump_clear();
