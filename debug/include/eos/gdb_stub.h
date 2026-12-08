@@ -18,12 +18,24 @@
  * silently. A test build enables the flag (CMakeLists.txt) so the suite
  * can exercise the stub.
  *
- * AUTHENTICATION: there is no authentication. Any peer that can reach
- * the transport can read and write any registered memory range, set
- * breakpoints, and resume execution. Enable the stub only on development
- * images over a trusted link (point-to-point UART or loopback). Never
- * enable it in a shipped/production image, and never expose the TCP
- * transport on a network.
+ * AUTHENTICATION: a session serves no packet until it authenticates.
+ * The integrator registers an auth backend with eos_gdb_set_auth(); the
+ * first packet of a session must be "QAuth:<hex-token>", and the backend
+ * decides whether the token admits the peer. Until then every packet gets
+ * the empty reply the protocol defines for "not supported", and nothing
+ * is read, written, resumed, or reported -- not even qSupported. With no
+ * backend registered -- the default -- no session can authenticate: the
+ * stub is fail-closed, and a build that enables it without a backend
+ * answers every packet with an empty reply. Each exception session
+ * re-authenticates; authentication does not carry across sessions.
+ * EOS_GDB_REQUIRE_AUTH (include/eos/eos_config.h, default 1) is the
+ * escape hatch for a trusted point-to-point link: set it to 0 only on a
+ * development image over a link no one else can reach, never in a
+ * shipped image. The stub itself verifies no token and invents no
+ * crypto: the backend owns the token scheme -- a fixed provisioning-time
+ * token compared in constant time, a challenge/response, or whatever the
+ * product's trust story already provides -- and the stub only asks it
+ * yes-or-no about the bytes the peer sent.
  *
  * MEMORY ACCESS: reads and writes are additionally range-checked. The
  * integrator must register the ranges the stub may touch with
@@ -54,6 +66,21 @@ typedef struct {
     uint32_t lr;       /* link register */
 } EosGdbRegs;
 
+/* A token check: return 1 to admit the peer, 0 to refuse it. The stub
+ * passes exactly the bytes the peer sent in its QAuth packet -- no
+ * decoding beyond the hex, no comparison of its own -- so the backend
+ * decides the scheme and the stub cannot mistake one for the other.
+ * A backend that compares a fixed token must do so in constant time;
+ * a backend that needs a challenge must obtain it from its own ctx,
+ * because the QAuth packet carries a token, not a challenge. */
+typedef int (*eos_gdb_auth_fn)(void *ctx, const uint8_t *token, int token_len);
+
+/* Most token bytes one QAuth packet can carry. "QAuth:" is 6 characters
+ * and the token is two hex digits per byte, so this is far below what
+ * the packet body could hold; a token longer than this is refused as
+ * malformed rather than silently truncated. */
+#define EOS_GDB_MAX_AUTH_TOKEN 64
+
 typedef struct {
     EosGdbTransport transport;
     EosGdbIO        io;
@@ -63,6 +90,9 @@ typedef struct {
     uint32_t        breakpoints[16];
     int             bp_count;
     int             signal;
+    eos_gdb_auth_fn auth;          /* NULL: no backend, sessions cannot authenticate */
+    void           *auth_ctx;
+    int             authenticated; /* 1 once this session's QAuth was accepted */
 } EosGdbStub;
 
 /* Initialize GDB stub */
@@ -79,6 +109,17 @@ void eos_gdb_handle_exception(EosGdbStub *stub, int signal);
 
 /* Set IO callbacks (UART or TCP) */
 void eos_gdb_set_io(EosGdbStub *stub, EosGdbIO *io);
+
+/* Register the auth backend for a stub. Returns 0 on success, -1 for a
+ * NULL stub. Pass fn NULL to clear the backend and restore fail-closed:
+ * with no backend no session can authenticate. Registering (or clearing)
+ * a backend drops the current session's authentication, so a session
+ * that is already running must authenticate again. */
+int  eos_gdb_set_auth(EosGdbStub *stub, eos_gdb_auth_fn fn, void *ctx);
+
+/* 1 if this session has authenticated (its QAuth was accepted), else 0.
+ * A NULL stub reports 0. */
+int  eos_gdb_is_authenticated(const EosGdbStub *stub);
 
 /* Breakpoint management */
 int  eos_gdb_add_breakpoint(EosGdbStub *stub, uint32_t addr);

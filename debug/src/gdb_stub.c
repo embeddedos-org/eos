@@ -156,6 +156,38 @@ static void handle_query(EosGdbStub *stub, const char *pkt) {
     }
 }
 
+/* The most token bytes one QAuth packet may carry, in hex: "QAuth:" is
+ * 6 characters and the token is two hex digits per byte. EOS_GDB_MAX_AUTH_TOKEN
+ * is 64, far below what the packet body could hold, so a longer token is
+ * refused as malformed rather than silently truncated. */
+#define GDB_AUTH_MAX_TOKEN_HEX (EOS_GDB_MAX_AUTH_TOKEN * 2)
+
+static void handle_auth(EosGdbStub *stub, const char *pkt) {
+    /* "QAuth:" + hex. Malformed is E01, the same answer the memory
+     * handlers give a malformed packet; a well-formed token the backend
+     * refuses gets the empty reply, so a refused peer cannot tell a
+     * missing backend from a wrong token. */
+    const char *hex = pkt + 6;  /* strlen("QAuth:") */
+    size_t n = strlen(hex);
+    if (n == 0 || (n % 2) != 0 || n > GDB_AUTH_MAX_TOKEN_HEX) {
+        send_packet(stub, "E01");
+        return;
+    }
+    uint8_t token[EOS_GDB_MAX_AUTH_TOKEN];
+    for (size_t i = 0; i < n / 2; i++) {
+        int hi = hex_val_checked(hex[i * 2]);
+        int lo = hex_val_checked(hex[i * 2 + 1]);
+        if (hi < 0 || lo < 0) { send_packet(stub, "E01"); return; }
+        token[i] = (uint8_t)((hi << 4) | lo);
+    }
+    if (stub->auth && stub->auth(stub->auth_ctx, token, (int)(n / 2))) {
+        stub->authenticated = 1;
+        send_packet(stub, "OK");
+    } else {
+        send_packet(stub, "");
+    }
+}
+
 static void handle_read_mem(EosGdbStub *stub, const char *pkt) {
     uint32_t addr = 0, len = 0;
     if (sscanf(pkt, "m%x,%x", &addr, &len) != 2 || len > GDB_MEM_MAX) {
@@ -265,10 +297,27 @@ void eos_gdb_set_io(EosGdbStub *stub, EosGdbIO *io) {
     if (stub && io) stub->io = *io;
 }
 
+int eos_gdb_set_auth(EosGdbStub *stub, eos_gdb_auth_fn fn, void *ctx) {
+    if (!stub) return -1;
+    stub->auth = fn;
+    stub->auth_ctx = ctx;
+    stub->authenticated = 0;
+    return 0;
+}
+
+int eos_gdb_is_authenticated(const EosGdbStub *stub) {
+    return stub ? stub->authenticated : 0;
+}
+
 void eos_gdb_handle_exception(EosGdbStub *stub, int signal) {
     if (!stub || !stub->running) return;
     stub->signal = signal;
     stub->connected = 1;
+    /* Every exception session re-authenticates: authentication is a
+     * property of the session, not of the stub. A peer that authenticated
+     * once does not stay admitted after the target resumes and faults
+     * again. */
+    stub->authenticated = 0;
 
     char reply[16];
     snprintf(reply, sizeof(reply), "S%02x", signal & 0xFF);
@@ -283,6 +332,22 @@ void eos_gdb_handle_exception(EosGdbStub *stub, int signal) {
          * oversized packet. */
         if (n < 0) continue;
         if (n == 0) continue;
+
+        /* QAuth is the one packet an unauthenticated session may send: it
+         * is how the session authenticates. Every other packet is refused
+         * with the empty reply until the session authenticates -- including
+         * 'c' and 's', so an unauthenticated peer cannot resume execution,
+         * and 'q', so it cannot even learn the PacketSize. With
+         * EOS_GDB_REQUIRE_AUTH off (a trusted point-to-point link only)
+         * the gate is compiled out and sessions serve packets as before. */
+        if (strncmp(pkt, "QAuth:", 6) == 0) {
+            handle_auth(stub, pkt);
+            continue;
+        }
+        if (EOS_GDB_REQUIRE_AUTH && !stub->authenticated) {
+            send_packet(stub, "");
+            continue;
+        }
 
         switch (pkt[0]) {
         case '?': {
