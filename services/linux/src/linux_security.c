@@ -30,6 +30,12 @@ void eos_selinux_init(EosSelinux *se, EosSelinuxMode mode) {
 
 int eos_selinux_set_policy(EosSelinux *se, const char *policy_dir,
                            const char *policy_name) {
+    /* The file is checked under the names given, so store them whole or
+     * not at all: a cut policy_dir is a different directory to install from. */
+    if (strlen(policy_dir) >= sizeof(se->policy_dir) ||
+        strlen(policy_name) >= sizeof(se->policy_name)) {
+        return -1;
+    }
     strncpy(se->policy_dir, policy_dir, sizeof(se->policy_dir) - 1);
     strncpy(se->policy_name, policy_name, sizeof(se->policy_name) - 1);
 
@@ -167,12 +173,15 @@ void eos_ima_init(EosIma *ima, EosImaMode mode) {
     ima->measure_files = 1;
 }
 
+/* A cut path names a different file, so refuse one that does not fit. */
 int eos_ima_set_policy(EosIma *ima, const char *policy_file) {
+    if (strlen(policy_file) >= sizeof(ima->policy_file)) return -1;
     strncpy(ima->policy_file, policy_file, sizeof(ima->policy_file) - 1);
     return 0;
 }
 
 int eos_ima_set_key(EosIma *ima, const char *key_file) {
+    if (strlen(key_file) >= sizeof(ima->key_file)) return -1;
     strncpy(ima->key_file, key_file, sizeof(ima->key_file) - 1);
     return 0;
 }

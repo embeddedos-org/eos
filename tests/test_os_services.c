@@ -345,6 +345,33 @@ TEST(test_storage_string) {
     ASSERT(strcmp(out, "hello storage") == 0);
 }
 
+/* A key longer than the slot used to be stored truncated. set() said 0, but
+ * get() and delete() with the same key compared it against the truncated
+ * copy and missed, and a second set() added a duplicate item. */
+TEST(test_storage_rejects_a_key_that_does_not_fit) {
+    EosSecureStorage ss;
+    char long_key[sizeof(ss.items[0].key) + 1];
+    char fits[sizeof(ss.items[0].key)];
+    int v = 7;
+    memset(long_key, 'k', sizeof(long_key) - 1);
+    long_key[sizeof(long_key) - 1] = '\0';
+    memset(fits, 'k', sizeof(fits) - 1);
+    fits[sizeof(fits) - 1] = '\0';
+
+    eos_storage_init(&ss, NULL);
+    ASSERT(eos_storage_set(&ss, long_key, &v, sizeof(v)) == -1);
+    ASSERT(eos_storage_set(&ss, long_key, &v, sizeof(v)) == -1);
+    ASSERT(ss.count == 0);
+
+    /* The longest key that fits still round-trips. */
+    int out = 0;
+    size_t len = sizeof(out);
+    ASSERT(eos_storage_set(&ss, fits, &v, sizeof(v)) == 0);
+    ASSERT(eos_storage_get(&ss, fits, &out, &len) == 0);
+    ASSERT(out == 7);
+    ASSERT(ss.count == 1);
+}
+
 /* ---- OTA: no shell between the caller's strings and the system ---- */
 
 /* The two shell-injection probes the review executed against the old code,
@@ -650,6 +677,7 @@ int main(void) {
     run_test_storage_delete();
     run_test_storage_not_found();
     run_test_storage_string();
+    run_test_storage_rejects_a_key_that_does_not_fit();
     run_test_ota_download_refuses_a_url_that_is_not_an_http_url();
     run_test_ota_url_check_accepts_url_characters();
     run_test_ota_install_copies_the_file_and_runs_nothing();

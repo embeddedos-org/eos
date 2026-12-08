@@ -444,6 +444,10 @@ void eos_storage_init(EosSecureStorage *ss, const char *path) {
 int eos_storage_set(EosSecureStorage *ss, const char *key,
                     const void *value, size_t len) {
     if (len > EOS_STORAGE_MAX_VALUE) return -1;
+    /* A key that does not fit would be stored truncated: get() and delete()
+     * with the same key would then miss it, and every further set() would
+     * add another copy. Refuse it instead. */
+    if (strlen(key) >= sizeof(ss->items[0].key)) return -1;
 
     /* Update existing */
     for (int i = 0; i < ss->count; i++) {

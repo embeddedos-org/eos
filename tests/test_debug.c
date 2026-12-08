@@ -526,6 +526,43 @@ static void test_coredump_crc(void) {
     printf("[PASS] coredump CRC validation\n");
 }
 
+/* Captures eos_coredump_print() output through the UART hook. */
+static char g_dump_out[4096];
+static size_t g_dump_out_len;
+
+static void dump_capture(const char *buf, int len) {
+    if (len < 0) return;
+    if (g_dump_out_len + (size_t)len >= sizeof(g_dump_out)) return;
+    memcpy(g_dump_out + g_dump_out_len, buf, (size_t)len);
+    g_dump_out_len += (size_t)len;
+    g_dump_out[g_dump_out_len] = '\0';
+}
+
+/* task_name is a fixed 32-byte field; a dump whose name fills it has no NUL
+ * inside the field. Printing it with a bare "%s" ran on into uptime_ms and
+ * beyond. The printed name must stop at the field boundary. */
+static void test_coredump_print_full_task_name_stays_in_bounds(void) {
+    EosCoreDump dump;
+    memset(&dump, 0, sizeof(dump));
+    dump.magic = EOS_COREDUMP_MAGIC;
+    dump.version = 1;
+    memset(dump.task_name, 'A', sizeof(dump.task_name));
+    dump.uptime_ms = 0x42424242u;  /* "BBBB" if it leaks into the name */
+    dump.crc32 = 0;
+
+    g_dump_out_len = 0;
+    g_dump_out[0] = '\0';
+    eos_coredump_set_uart(dump_capture);
+    eos_coredump_print(&dump);
+    eos_coredump_set_uart(NULL);
+
+    char expected[64];
+    snprintf(expected, sizeof(expected), "Task:      %.*s\n",
+             (int)sizeof(dump.task_name), dump.task_name);
+    assert(strstr(g_dump_out, expected) != NULL);
+    printf("[PASS] coredump print bounds a full-length task name\n");
+}
+
 int main(void) {
     printf("=== EoS Debug Tests ===\n");
     test_gdb_init();
@@ -550,6 +587,7 @@ int main(void) {
     test_coredump_capture();
     test_coredump_clear();
     test_coredump_crc();
+    test_coredump_print_full_task_name_stays_in_bounds();
     printf("=== ALL DEBUG TESTS PASSED ===\n");
     return 0;
 }
