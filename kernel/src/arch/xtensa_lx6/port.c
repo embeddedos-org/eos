@@ -81,6 +81,10 @@ static uint32_t s_kdepth[EOS_SMP_CORES];
 
 /* Compare-and-swap with S32C1I: stores @p desired if *addr == @p expected;
  * returns the value *addr held. */
+/* cppcheck-suppress constParameterPointer
+ * S32C1I stores through addr. cppcheck sees it only as an "a" input operand
+ * of the asm and concludes the target is never written, but a const target
+ * cannot be compare-and-swapped. Only EOS_SMP_CORES=2 compiles this. */
 static inline uint32_t cas32(volatile uint32_t *addr, uint32_t expected, uint32_t desired)
 {
     __asm volatile ("wsr.scompare1 %2\n\t"
