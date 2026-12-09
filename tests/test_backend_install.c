@@ -119,6 +119,32 @@ static void test_cargo_install_copies_executables(void) {
     assert(file_exists(expected));
 }
 
+/* An executable that is found but cannot be copied is a failed install, as
+ * it is on Windows. find's "-exec ... \;" discarded cp's exit status, so an
+ * unreadable target/release/app was reported as installed. Mode 0111 keeps
+ * the execute bits find selects on and takes away read. POSIX only: chmod
+ * does not make a file unreadable on Windows, nor to root. */
+static void test_cargo_install_reports_failed_copy(void) {
+#ifndef _WIN32
+    if (geteuid() == 0) return;
+    EosBackend b;
+    char build[1024], inst[1024], artifact[1024], expected[1024];
+    eos_backend_cargo_init(&b);
+    join(build, sizeof(build), g_root, "cargo-unreadable-b");
+    join(inst, sizeof(inst), g_root, "cargo-unreadable-i");
+    join(artifact, sizeof(artifact), build, "target");
+    strcat(artifact, "/release/app");
+    write_file(artifact, "fake-binary");
+    chmod(artifact, 0111);
+    EosResult res = b.install(&b, build, inst);
+    chmod(artifact, 0755);
+    assert(res != EOS_OK);
+    join(expected, sizeof(expected), inst, "bin");
+    strcat(expected, "/app");
+    assert(!file_exists(expected));
+#endif
+}
+
 /* --- zephyr --- */
 static void test_zephyr_install_missing_artifacts(void) {
     EosBackend b;
@@ -240,6 +266,7 @@ int main(void) {
 
     TEST(test_cargo_install_missing_artifacts);
     TEST(test_cargo_install_copies_executables);
+    TEST(test_cargo_install_reports_failed_copy);
     TEST(test_zephyr_install_missing_artifacts);
     TEST(test_zephyr_install_copies_elf_fallback);
     TEST(test_buildroot_install_missing_images);
