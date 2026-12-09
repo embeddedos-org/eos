@@ -517,6 +517,28 @@ static void test_wake_sources_reject_undefined_bits(void) {
     PASS("wake masks with undefined bits are refused");
 }
 
+/* (mv - vbat_empty_mv) * 100 was computed in uint32_t, so a vbat window wide
+ * enough for that product to pass UINT32_MAX wrapped and returned a
+ * plausible-looking wrong percentage -- the same wrap the divider maths was
+ * already guarded against. */
+static void test_battery_pct_does_not_wrap(void) {
+    eos_power_config_t cfg = default_cfg;
+    cfg.vbat_empty_mv     = 0u;
+    cfg.vbat_full_mv      = 100000000u;     /* absurd, but it must not wrap */
+    cfg.divider_ratio_x10 = 10u;            /* no divider */
+    eos_power_register_backend(&fake_backend);
+    fake_reset();
+    assert(eos_power_init(&cfg) == EOS_POWER_OK);
+    fake.report_pin_mv = 50000000u;         /* half the window; x100 is 5e9 */
+    assert(eos_power_get_battery_mv() == 50000000u);
+    assert(eos_power_get_battery_pct() == 50);  /* 32-bit, this was 7 */
+    eos_battery_info_t info;
+    assert(eos_power_get_battery_info(&info) == EOS_POWER_OK);
+    assert(info.percentage == 50);
+    teardown();
+    PASS("battery pct maths does not wrap uint32_t");
+}
+
 int main(void) {
     printf("=== EoS Power Management Tests ===\n");
     test_power_init();
@@ -555,6 +577,7 @@ int main(void) {
     test_battery_divider_below_ten_scales_down();
     test_battery_divider_of_ten_is_identity();
     test_battery_divider_does_not_wrap();
+    test_battery_pct_does_not_wrap();
     test_battery_info_uses_a_single_reading();
     test_wake_sources_reject_undefined_bits();
 

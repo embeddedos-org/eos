@@ -189,7 +189,10 @@ static uint8_t battery_pct_from_mv(uint32_t mv)
     if (mv >= power_cfg.vbat_full_mv) return 100;
     if (mv <= power_cfg.vbat_empty_mv) return 0;
     uint32_t range = power_cfg.vbat_full_mv - power_cfg.vbat_empty_mv;
-    return (uint8_t)(((mv - power_cfg.vbat_empty_mv) * 100) / range);
+    /* 64-bit: (mv - empty) * 100 passes UINT32_MAX once mv is more than
+     * 42,949,672 mV above empty, and a wrapped product is a wrong
+     * percentage -- the same guard the divider maths above has. */
+    return (uint8_t)(((uint64_t)(mv - power_cfg.vbat_empty_mv) * 100u) / range);
 }
 
 uint8_t eos_power_get_battery_pct(void)
