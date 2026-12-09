@@ -576,6 +576,19 @@ target_include_directories(test_posix_time PRIVATE
     ${EoS_SOURCE_DIR}/hal/include)
 add_test(NAME test_posix_time COMMAND test_posix_time)
 
+# --- test_vxworks_task: VxWorks task layer over the EoS kernel ---
+# #includes services/vxworks/src/vxworks_task.c with the kernel task calls
+# stubbed in the suite, so eos_vxworks (EOS_ENABLE_VXWORKS, off by default) is
+# not needed. Pins that a task whose entry point returns is deleted and frees
+# its table slot, as a VxWorks task ends. Portable: setjmp/longjmp only.
+add_executable(test_vxworks_task test_vxworks_task.c)
+target_include_directories(test_vxworks_task PRIVATE
+    ${EoS_SOURCE_DIR}/services/vxworks/include
+    ${EoS_SOURCE_DIR}/kernel/include
+    ${EoS_SOURCE_DIR}/hal/include
+    ${EoS_SOURCE_DIR}/include)
+add_test(NAME test_vxworks_task COMMAND test_vxworks_task)
+
 # --- test_posix_threads: pthread attributes, create/join error paths (#270) ---
 # #includes services/posix/src/posix_threads.c with its POSIX names renamed
 # (it defines pthread_create/join/exit/self and the pthread_attr_* set, which
