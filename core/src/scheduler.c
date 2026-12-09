@@ -55,7 +55,14 @@ static size_t append_clamped(char *buf, size_t cap, size_t len,
 
 static void compute_cache_key(const EosPackage *pkg, const char *toolchain,
                               char *key, size_t key_sz) {
-    char input[2048];
+    /* Sized for the worst case so no option is ever left out of the key:
+     * name, version, build type and toolchain (each under EOS_MAX_NAME),
+     * EOS_MAX_OPTIONS options of ":key=value" (each under EOS_MAX_NAME +
+     * EOS_MAX_PATH), and ":hash". At 2048 bytes four maximal options filled
+     * it, every later option was dropped, and changing one reported a cache
+     * hit for an artifact built with the old value. */
+    char input[4 * EOS_MAX_NAME + EOS_MAX_OPTIONS * (EOS_MAX_NAME + EOS_MAX_PATH)
+               + EOS_HASH_LEN];
     int  n = snprintf(input, sizeof(input), "%s:%s:%s:%s",
                       pkg->name, pkg->version,
                       eos_build_type_str(pkg->build_type),
