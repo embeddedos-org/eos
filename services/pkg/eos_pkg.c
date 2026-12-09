@@ -604,7 +604,7 @@ int eos_pkg_verify(const char *eapp_path)
 
     if (hdr.version != EAPP_VERSION) {
         fprintf(stderr, "eos-pkg: unsupported version %u (expected %u)\n",
-                hdr.version, EAPP_VERSION);
+                hdr.version, (unsigned)EAPP_VERSION);
         fclose(f);
         return -1;
     }
@@ -824,9 +824,31 @@ int eos_pkg_install(eapp_db_t *db, const char *eapp_path)
         return -1;
     }
 
+    /* Build every path this install writes before creating anything. A
+     * path that does not fit was silently truncated, which names a
+     * different location -- possibly another package's directory. */
     char install_dir[EAPP_MAX_PATH];
-    snprintf(install_dir, EAPP_MAX_PATH, "%s%c%s",
-             db->apps_dir, EOS_PATH_SEP, hdr.package_id);
+    char binary_path[EAPP_MAX_PATH];
+    char res_path[EAPP_MAX_PATH];
+    char res_file[EAPP_MAX_PATH];
+    int n1 = snprintf(install_dir, sizeof(install_dir), "%s%c%s",
+                      db->apps_dir, EOS_PATH_SEP, hdr.package_id);
+    int n2 = snprintf(binary_path, sizeof(binary_path), "%s%c%s",
+                      install_dir, EOS_PATH_SEP, hdr.name);
+    int n3 = snprintf(res_path, sizeof(res_path), "%s%cresources",
+                      install_dir, EOS_PATH_SEP);
+    int n4 = snprintf(res_file, sizeof(res_file), "%s%cdata.bin",
+                      res_path, EOS_PATH_SEP);
+    if (n1 < 0 || (size_t)n1 >= sizeof(install_dir) ||
+        n2 < 0 || (size_t)n2 >= sizeof(binary_path) ||
+        n3 < 0 || (size_t)n3 >= sizeof(res_path) ||
+        n4 < 0 || (size_t)n4 >= sizeof(res_file)) {
+        fprintf(stderr, "eos-pkg: install path too long for '%s'\n",
+                hdr.package_id);
+        free(res_data);
+        free(binary_data);
+        return -1;
+    }
 
     if (eos_mkdir_recursive(install_dir) != 0) {
         struct stat st;
@@ -837,10 +859,6 @@ int eos_pkg_install(eapp_db_t *db, const char *eapp_path)
             return -1;
         }
     }
-
-    char binary_path[EAPP_MAX_PATH];
-    snprintf(binary_path, EAPP_MAX_PATH, "%s%c%s",
-             install_dir, EOS_PATH_SEP, hdr.name);
 
     FILE *fbin = fopen(binary_path, "wb");
     if (!fbin) {
@@ -866,13 +884,8 @@ int eos_pkg_install(eapp_db_t *db, const char *eapp_path)
     /* res_data was read (and signature-checked) above; reuse it instead of
      * re-reading from the package file. */
     if (res_data) {
-        char res_path[EAPP_MAX_PATH];
-        snprintf(res_path, EAPP_MAX_PATH, "%s%cresources", install_dir, EOS_PATH_SEP);
         eos_mkdir_recursive(res_path);
 
-        char res_file[EAPP_MAX_PATH];
-        snprintf(res_file, EAPP_MAX_PATH, "%s%cdata.bin",
-                 res_path, EOS_PATH_SEP);
         FILE *fres = fopen(res_file, "wb");
         if (fres) {
             if (fwrite(res_data, 1, hdr.resources_size, fres) != hdr.resources_size)

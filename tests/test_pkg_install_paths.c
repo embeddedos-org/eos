@@ -487,6 +487,39 @@ TEST(test_install_fails_cleanly_when_the_binary_cannot_be_created)
     ASSERT(eos_test_rmdir(APPS_DIR "/" GOOD_ID "/" GOOD_NAME) == 0);
 }
 
+/* Every path install writes is built in an EAPP_MAX_PATH buffer. With a long
+ * apps_dir, apps_dir/<id> still fits but apps_dir/<id>/<name> did not, and
+ * snprintf() silently cut the name short: install returned 0 having written
+ * the binary to a truncated path -- a different file from the one the
+ * database recorded. Install must refuse before it creates anything. */
+TEST(test_install_refuses_a_path_that_would_be_truncated)
+{
+    /* 190 + 1 + 60 = 251 fits in 256; + 1 + 13 for the name does not. */
+    char long_dir[191];
+    char long_id[61];
+    memset(long_dir, 'd', sizeof(long_dir) - 1);
+    memcpy(long_dir, "test_install_paths_long_", 24);
+    long_dir[sizeof(long_dir) - 1] = '\0';
+    memset(long_id, 'a', sizeof(long_id) - 1);
+    memcpy(long_id, "org.eos.test.", 13);
+    long_id[sizeof(long_id) - 1] = '\0';
+
+    clean_fixture();
+    ASSERT(eos_pkg_set_trust_anchor(TEST_PUB) == 0);
+    eapp_db_t db;
+    ASSERT(eos_pkg_init(&db, long_dir) == 0);
+    write_eapp_with_strings(GOOD_NAME, long_id);
+
+    ASSERT(eos_pkg_install(&db, EAPP_PATH) != 0);
+    ASSERT(db.count == 0);
+
+    char pkg_dir[512];
+    snprintf(pkg_dir, sizeof(pkg_dir), "%s/%s", long_dir, long_id);
+    ASSERT(!path_exists(pkg_dir));
+
+    remove_tree_best_effort(long_dir, "");
+}
+
 /* The control: the same signed payload under a plain reverse-DNS id and a
  * name with every allowed punctuation character installs where it should. */
 TEST(test_install_accepts_a_plain_name)
@@ -517,6 +550,7 @@ int main(void)
     run_test_load_db_drops_a_record_that_would_reach_a_shell();
     run_test_remove_deletes_the_package_tree_and_nothing_else();
     run_test_install_fails_cleanly_when_the_binary_cannot_be_created();
+    run_test_install_refuses_a_path_that_would_be_truncated();
     run_test_install_accepts_a_plain_name();
     clean_fixture();
     printf("%d/%d tests passed\n", tests_passed, tests_run);

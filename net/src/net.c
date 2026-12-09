@@ -14,8 +14,6 @@
 
 #if EOS_ENABLE_NET
 
-static bool net_initialized = false;
-
 /* The socket layer below is the freestanding fallback. On a host, ADR-014
  * point 3 maps this API onto POSIX sockets instead; CMake compiles
  * net_posix.c and defines EOS_NET_POSIX, and these stubs step aside so there
@@ -25,6 +23,10 @@ static bool net_initialized = false;
  * failing is the honest answer, and it is what ADR-014 records as the
  * Planned state for the Nano and Edge profiles until lwIP lands. */
 #ifndef EOS_NET_POSIX
+
+/* Only the freestanding stubs below track this; the POSIX backend keeps its
+ * own state, so declaring it outside the guard left it unused there. */
+static bool net_initialized = false;
 
 int eos_net_init(void)
 {

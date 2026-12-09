@@ -319,7 +319,9 @@ EosResult eos_pkg_option_add(EosPackage *pkg, const char *key, const char *value
 
     size_t new_cap = len ? len * 2 : 1024;
     while (new_cap < len + klen + vlen) new_cap *= 2;
-    char *grown = realloc(pkg->options_table, new_cap);
+    /* options_owned (checked above) means this table came from this
+     * function's own realloc(); const in the struct is for readers. */
+    char *grown = realloc((char *)pkg->options_table, new_cap);
     if (!grown) return EOS_ERR_NOMEM;
     pkg->options_table = grown;
     pkg->options_owned = true;

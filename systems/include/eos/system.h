@@ -154,6 +154,16 @@ void eos_hybrid_dump(const EosHybridSystem *hybrid);
 EosResult eos_docs_build(const EosDocsConfig *docs_cfg, const EosConfig *cfg,
                          int dry_run);
 
+/**
+ * @brief Whether a configured hostname is valid per RFC 1123.
+ *
+ * eos_system_build_rootfs() refuses any other hostname: the value is written
+ * into the target's boot script, so it must not carry shell syntax.
+ *
+ * @return 1 if valid, 0 otherwise (including NULL and "").
+ */
+int eos_rootfs_hostname_is_valid(const char *name);
+
 /** @brief Print docs configuration to stdout. */
 void eos_docs_dump(const EosDocsConfig *docs_cfg, const EosConfig *cfg);
 
