@@ -404,12 +404,85 @@ static void test_ping_and_disconnect(void)
           "A truncated packet is incomplete");
 }
 
+/* ----------------------------------------------------------------
+ * Reserved fixed-header flags (MQTT-2.2.2-2): CONNACK, PUBACK,
+ * SUBACK and UNSUBACK must carry 0000 in the low nibble. Each case
+ * is a packet the decoder accepts, with one reserved bit set.
+ * ---------------------------------------------------------------- */
+static void test_reserved_header_flags(void)
+{
+    SECTION("Reserved fixed-header flags");
+
+    eos_mqtt_connack_t ack;
+    static const uint8_t connack[] = {0x21, 0x02, 0x00, 0x00};
+    CHECK(eos_mqtt_decode_connack(connack, sizeof(connack), &ack)
+              == EOS_MQTT_MALFORMED,
+          "CONNACK with a reserved header flag set is malformed");
+
+    uint16_t packet_id = 0;
+    static const uint8_t puback[] = {0x42, 0x02, 0x12, 0x34};
+    CHECK(eos_mqtt_decode_packet_id(puback, sizeof(puback),
+                                    EOS_MQTT_PKT_PUBACK, &packet_id)
+              == EOS_MQTT_MALFORMED,
+          "PUBACK with a reserved header flag set is malformed");
+
+    static const uint8_t unsuback[] = {0xB8, 0x02, 0x00, 0x07};
+    CHECK(eos_mqtt_decode_packet_id(unsuback, sizeof(unsuback),
+                                    EOS_MQTT_PKT_UNSUBACK, &packet_id)
+              == EOS_MQTT_MALFORMED,
+          "UNSUBACK with a reserved header flag set is malformed");
+
+    eos_mqtt_suback_t suback;
+    static const uint8_t suback_bytes[] = {0x94, 0x03, 0x00, 0x07, 0x01};
+    CHECK(eos_mqtt_decode_suback(suback_bytes, sizeof(suback_bytes),
+                                 &suback) == EOS_MQTT_MALFORMED,
+          "SUBACK with a reserved header flag set is malformed");
+}
+
+/* ----------------------------------------------------------------
+ * MQTT 3.1.1 Table 2.2 does not reserve the low nibble as 0000 for
+ * every non-PUBLISH type: SUBSCRIBE, UNSUBSCRIBE and PUBREL MUST
+ * carry 0010. A blanket "non-PUBLISH must be 0000" rule mis-rejects
+ * them, so the rule is per-type.
+ * ---------------------------------------------------------------- */
+static void test_required_0010_header_flags(void)
+{
+    SECTION("Per-type fixed-header flags");
+
+    uint16_t packet_id = 0;
+
+    /* PUBREL is type 6; Table 2.2 requires 0010. */
+    static const uint8_t pubrel_ok[] = {0x62, 0x02, 0x00, 0x07};
+    CHECK(eos_mqtt_decode_packet_id(pubrel_ok, sizeof(pubrel_ok),
+                                    6u, &packet_id) == EOS_MQTT_OK,
+          "PUBREL carrying its required 0010 flags is accepted");
+    CHECK(packet_id == 7, "PUBREL packet identifier survives decoding");
+
+    static const uint8_t pubrel_zero[] = {0x60, 0x02, 0x00, 0x07};
+    CHECK(eos_mqtt_decode_packet_id(pubrel_zero, sizeof(pubrel_zero),
+                                    6u, &packet_id) == EOS_MQTT_MALFORMED,
+          "PUBREL without its required 0010 flags is malformed");
+
+    static const uint8_t unsubscribe_ok[] = {0xA2, 0x02, 0x00, 0x09};
+    CHECK(eos_mqtt_decode_packet_id(unsubscribe_ok, sizeof(unsubscribe_ok),
+                                    EOS_MQTT_PKT_UNSUBSCRIBE, &packet_id)
+              == EOS_MQTT_OK,
+          "UNSUBSCRIBE carrying its required 0010 flags is accepted");
+
+    static const uint8_t unsubscribe_zero[] = {0xA0, 0x02, 0x00, 0x09};
+    CHECK(eos_mqtt_decode_packet_id(unsubscribe_zero, sizeof(unsubscribe_zero),
+                                    EOS_MQTT_PKT_UNSUBSCRIBE, &packet_id)
+              == EOS_MQTT_MALFORMED,
+          "UNSUBSCRIBE without its required 0010 flags is malformed");
+}
+
 int main(void)
 {
     printf("================================================\n");
     printf("  EoS MQTT Codec Tests -- byte-exact fixtures\n");
     printf("================================================\n");
 
+    test_required_0010_header_flags();
     test_remaining_length();
     test_connect();
     test_connack();
@@ -417,6 +490,7 @@ int main(void)
     test_publish_malformed();
     test_subscribe_family();
     test_ping_and_disconnect();
+    test_reserved_header_flags();
 
     printf("\n================================================\n");
     if (fail_count == 0)

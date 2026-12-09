@@ -278,6 +278,37 @@ int eos_mqtt_encode_disconnect(uint8_t *buf, size_t cap)
  * Decoders
  * ================================================================ */
 
+/*
+ * MQTT 3.1.1 Table 2.2 fixes the fixed-header low nibble per packet type.
+ * PUBLISH is the only type whose nibble carries information (dup/qos/
+ * retain), validated by eos_mqtt_decode_publish. SUBSCRIBE, UNSUBSCRIBE
+ * and PUBREL MUST carry 0010. Everything else reserves it as 0000.
+ * Invalid flags make the packet malformed (MQTT-2.2.2-2).
+ *
+ * A blanket "non-PUBLISH must be 0000" rule is wrong: it mis-rejects the
+ * 0010 types the moment one of them is decoded.
+ *
+ * PUBREL is type 6. It has no EOS_MQTT_PKT_* constant because QoS 2 is
+ * outside this codec's encode scope (see mqtt_codec.h), but expected_type
+ * is a plain uint8_t, so a caller can still hand one in; Table 2.2 applies
+ * to it either way.
+ */
+#define MQTT_FIXED_FLAGS_PUBREL 6u
+
+static bool fixed_header_flags_ok(uint8_t type, uint8_t flags)
+{
+    switch (type) {
+    case EOS_MQTT_PKT_PUBLISH:
+        return true;
+    case EOS_MQTT_PKT_SUBSCRIBE:
+    case EOS_MQTT_PKT_UNSUBSCRIBE:
+    case MQTT_FIXED_FLAGS_PUBREL:
+        return flags == 0x02u;
+    default:
+        return flags == 0;
+    }
+}
+
 /* Parse the fixed header and hand back the body span. */
 static eos_mqtt_status_t body_span(const uint8_t *buf, size_t len,
                                    uint8_t expected_type,
@@ -288,6 +319,8 @@ static eos_mqtt_status_t body_span(const uint8_t *buf, size_t len,
     eos_mqtt_status_t st = eos_mqtt_parse_header(buf, len, &hdr);
     if (st != EOS_MQTT_OK) return st;
     if (hdr.type != expected_type) return EOS_MQTT_MALFORMED;
+    if (!fixed_header_flags_ok(expected_type, hdr.flags))
+        return EOS_MQTT_MALFORMED;
     if (len != hdr.header_len + hdr.remaining_length)
         return EOS_MQTT_MALFORMED;
     *body = buf + hdr.header_len;
