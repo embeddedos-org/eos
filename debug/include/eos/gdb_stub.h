@@ -23,11 +23,16 @@
  * first packet of a session must be "QAuth:<hex-token>", and the backend
  * decides whether the token admits the peer. Until then every packet gets
  * the empty reply the protocol defines for "not supported", and nothing
- * is read, written, resumed, or reported -- not even qSupported. With no
+ * is read, written, resumed, or reported -- not even qSupported, and not
+ * the stop reply saying why the target stopped, which is sent after the
+ * QAuth packet's OK instead of at session start (an admitted client can
+ * also re-ask at any time with "?"). With no
  * backend registered -- the default -- no session can authenticate: the
  * stub is fail-closed, and a build that enables it without a backend
  * answers every packet with an empty reply. Each exception session
- * re-authenticates; authentication does not carry across sessions.
+ * re-authenticates; authentication does not carry across sessions, and
+ * eos_gdb_is_authenticated() answers about a live session only -- the
+ * flag is cleared when the session ends, not when the next one starts.
  * EOS_GDB_REQUIRE_AUTH (include/eos/eos_config.h, default 1) is the
  * escape hatch for a trusted point-to-point link: set it to 0 only on a
  * development image over a link no one else can reach, never in a
@@ -66,7 +71,11 @@ typedef struct {
     uint32_t lr;       /* link register */
 } EosGdbRegs;
 
-/* A token check: return 1 to admit the peer, 0 to refuse it. The stub
+/* A token check: return 1 to admit the peer, 0 to refuse it. Only 1
+ * admits. Every other value -- including a negative errno-style result
+ * from a backend that could not reach its key store -- is a refusal, so
+ * a backend that fails fails closed rather than opening the session.
+ * The stub
  * passes exactly the bytes the peer sent in its QAuth packet -- no
  * decoding beyond the hex, no comparison of its own -- so the backend
  * decides the scheme and the stub cannot mistake one for the other.

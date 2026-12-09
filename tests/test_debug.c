@@ -139,6 +139,19 @@ static int auth_refuse_all(void *ctx, const uint8_t *token, int token_len) {
     (void)ctx; (void)token; (void)token_len; return 0;
 }
 
+/* A backend that cannot reach its key store. The contract is "1 admits,
+ * 0 refuses"; an errno-style negative is neither, and must not admit. */
+static int auth_backend_error(void *ctx, const uint8_t *token, int token_len) {
+    (void)ctx; (void)token; (void)token_len; return -1;
+}
+
+/* Counts how many times the stub asked, so a test can show a
+ * retransmitted QAuth is answered without a second question. */
+static int auth_calls;
+static int auth_accept_counting(void *ctx, const uint8_t *token, int token_len) {
+    (void)ctx; (void)token; (void)token_len; auth_calls++; return 1;
+}
+
 /* Accepts exactly the 4-byte token deadbeef, nothing else. */
 static int auth_expect_deadbeef(void *ctx, const uint8_t *token, int token_len) {
     (void)ctx;
@@ -256,30 +269,46 @@ static unsigned advertised_packet_size(void) {
     return size;
 }
 
-/* The first thing the stub writes is the stop reply "$S05#xx"; the byte
- * after it is the ack ('+' or '-') for the first scripted packet. */
-static char first_ack(void) {
-    const char *hash = strchr(gdb_tx, '#');
-    assert(hash != NULL && strlen(hash) >= 4);
-    return hash[3];
+/* Defined below, next to tx_has(); the recovery tests above it count
+ * replies rather than merely finding one. */
+static int tx_count(const char *needle);
+
+/* The ack ('+' or '-') the stub wrote for the n-th scripted packet
+ * (0-based).
+ *
+ * This walks the transcript as the protocol defines it rather than
+ * counting '#' bytes at fixed offsets: a reply packet is "$<body>#<2 hex>"
+ * and is skipped whole, and any other '+'/'-' byte is an ack. Counting
+ * '#' only worked while exactly one reply packet preceded every ack,
+ * which stopped being true once the stop reply moved behind the auth
+ * gate (it is now sent after QAuth's OK, so two packets precede the
+ * second ack). The parser does not care how many replies a packet draws.
+ *
+ * Sessions run by gdb_run_authed() prepend a QAuth packet, so the packet
+ * the test pushed first is packet 1. */
+static char nth_ack(int n) {
+    int seen = 0;
+    for (size_t i = 0; i < gdb_tx_len; i++) {
+        char c = gdb_tx[i];
+        if (c == '$') {
+            /* Skip the body, the '#', and the two checksum digits. */
+            while (i < gdb_tx_len && gdb_tx[i] != '#') i++;
+            i += 2;    /* the loop's i++ steps past the second digit */
+            continue;
+        }
+        if (c == '+' || c == '-') {
+            if (seen == n) return c;
+            seen++;
+        }
+    }
+    assert(0 && "no ack for that packet");
+    return 0;
 }
 
-/* The ack for the n-th scripted packet (0-based). The first '#' in the
- * transcript belongs to the stop reply, so the ack for packet n follows
- * the (n+1)-th '#', three bytes past it. Sessions run by gdb_run_authed()
- * prepend a QAuth packet, which is packet 0: the packet the test pushed
- * first is packet 1, and first_ack() would report the QAuth ack instead
- * of its own. */
-static char packet_ack(int n) {
-    const char *p = gdb_tx;
-    for (int i = 0; i <= n; i++) {
-        p = strchr(p, '#');
-        assert(p != NULL && strlen(p) >= 4);
-        if (i == n) return p[3];
-        p++;
-    }
-    return 0;  /* unreachable: the asserts above fire first */
-}
+static char packet_ack(int n) { return nth_ack(n); }
+
+/* The ack for the first scripted packet. */
+static char first_ack(void) { return nth_ack(0); }
 
 static void test_gdb_packet_of_the_advertised_size_is_accepted(void) {
     unsigned size = advertised_packet_size();
@@ -299,7 +328,11 @@ static void test_gdb_packet_of_the_advertised_size_is_accepted(void) {
      * is the QAuth gdb_run_authed() prepends. */
     assert(packet_ack(1) == '+');
     assert(tx_has("$#00"));
-    assert(tx_has("$OK#"));
+    /* Two OKs: QAuth's and D's. tx_has() alone would be satisfied by the
+     * QAuth OK that gdb_run_authed() provokes, so it would pass even if
+     * the session died after the long packet and never reached D --
+     * which is the whole point of the test. */
+    assert(tx_count("$OK#") == 2);
     printf("[PASS] gdb packet of the advertised size is accepted\n");
 }
 
@@ -319,7 +352,10 @@ static void test_gdb_packet_longer_than_advertised_does_not_desync(void) {
      * and the D that follows still gets its OK: the stream stayed in sync. */
     assert(packet_ack(1) == '-');   /* packet 1: the long one; packet 0 is QAuth */
     assert(!tx_has("$#00"));
-    assert(tx_has("$OK#"));
+    /* QAuth's OK and D's OK -- counted, because the QAuth OK alone would
+     * satisfy tx_has() even if the stream had desynced and D was never
+     * reached. */
+    assert(tx_count("$OK#") == 2);
     printf("[PASS] gdb packet longer than advertised does not desync\n");
 }
 
@@ -402,7 +438,10 @@ static void test_gdb_corrupt_checksum_is_nacked_and_the_session_continues(void) 
     gdb_run_authed();
     assert(packet_ack(1) == '-');   /* packet 1: the corrupt one; packet 0 is QAuth */
     assert(!tx_has("$1#"));                  /* the refused query got no reply */
-    assert(tx_has("$OK#"));                  /* D still handled */
+    /* QAuth's OK and D's OK. Counting matters: tx_has() would be
+     * satisfied by the QAuth OK alone, so the "session continues" claim
+     * in this test's name would go unchecked. */
+    assert(tx_count("$OK#") == 2);           /* D still handled */
     printf("[PASS] gdb corrupt checksum is NACKed and the session continues\n");
 }
 
@@ -425,8 +464,9 @@ static int mock_read_endless(void *ctx, uint8_t *buf, int len) {
     return n;
 }
 
-/* The stop reply ($S05#..) goes out before anything is read; the write to
- * time is the first ack byte, which is the stub's verdict on the body. */
+/* With the auth gate on, nothing goes out before the peer authenticates,
+ * so the write to time is the first ack byte: the stub's verdict on the
+ * body it was fed. */
 static int mock_write_first(void *ctx, const uint8_t *buf, int len) {
     if (reads_at_first_write == 0 && len == 1 && (buf[0] == '-' || buf[0] == '+'))
         reads_at_first_write = endless_reads;
@@ -445,7 +485,7 @@ static void test_gdb_body_that_never_ends_is_abandoned(void) {
     eos_gdb_handle_exception(&stub, 5);          /* returns: the cap ends the transport */
 
     assert(reads_at_first_write > 0);            /* an ack was written before the cap at all */
-    char verdict = first_ack();                  /* the ack after the stop reply */
+    char verdict = first_ack();                  /* the stub's verdict on the body */
     unsigned size = advertised_packet_size();    /* separate scripted session */
     assert(reads_at_first_write <= 2u * size + 8u);  /* ... after at most the buffer plus one more body's worth */
     assert(verdict == '-');                      /* and it was a refusal */
@@ -583,6 +623,14 @@ static void test_gdb_auth_default_refuses_every_packet(void) {
     assert(!tx_has("$OK#"));         /* nothing was served at all */
     assert(!tx_has("E0"));           /* ... and nothing was attempted */
     assert(gdb_stub.bp_count == 0);  /* the breakpoint was not stored */
+    /* Refused is not the same as ignored. Every one of the seven packets
+     * must draw the empty reply the protocol defines for "not supported":
+     * a gate that silently dropped them would satisfy every assertion
+     * above while leaving a caller waiting for an answer that never
+     * comes. */
+    assert(tx_count("$#00") == 7);
+    /* And the stop reply is not one of the things it learns. */
+    assert(!tx_has("$S05#"));
     assert(!eos_gdb_is_authenticated(&gdb_stub));
     printf("[PASS] gdb refuses every packet with no auth backend\n");
 }
@@ -594,8 +642,89 @@ static void test_gdb_auth_qauth_admits_with_a_backend(void) {
     gdb_run_backend(auth_expect_deadbeef);
     assert(tx_count("$OK#") == 1);   /* QAuth's OK, and only that */
     assert(tx_has("PacketSize"));     /* packets after it are served */
-    assert(eos_gdb_is_authenticated(&gdb_stub));
+    /* The stop reply is the stub's answer to a peer it has admitted, so
+     * it arrives with the OK rather than at session start. */
+    assert(tx_has("$S05#"));
     printf("[PASS] gdb QAuth admits a session with a backend\n");
+}
+
+/* The header's contract is "return 1 to admit the peer, 0 to refuse it".
+ * A backend that returns a negative error -- it could not reach its key
+ * store, its ctx was not ready -- is not saying yes, and the stub used to
+ * read every nonzero result as approval and serve the session. A debug
+ * backdoor that opens when its authenticator breaks fails open; this
+ * pins that it fails closed. */
+static void test_gdb_auth_backend_error_does_not_admit(void) {
+    gdb_reset();
+    gdb_push("QAuth:deadbeef");
+    gdb_push("qSupported");
+    gdb_push("g");
+    gdb_run_backend(auth_backend_error);
+    assert(!tx_has("$OK#"));          /* not admitted */
+    assert(!tx_has("PacketSize"));    /* and nothing served afterwards */
+    assert(!tx_has("$S05#"));         /* not even why the target stopped */
+    assert(!eos_gdb_is_authenticated(&gdb_stub));
+    printf("[PASS] gdb a backend error does not admit the peer\n");
+}
+
+/* strlen() stops at an embedded NUL, so "QAuth:<valid>\0<junk>" would be
+ * parsed as the valid prefix alone and could admit the peer while the
+ * trailing bytes went unexamined. The packet the peer sent must be
+ * exactly the string the stub parses. */
+static void test_gdb_auth_embedded_nul_is_rejected(void) {
+    gdb_reset();
+    /* gdb_push() takes a C string, so build this body by hand: the
+     * checksum covers the NUL and the junk after it. */
+    static const char body[] = "QAuth:deadbeef\0zzzz";
+    const size_t blen = sizeof(body) - 1;   /* includes the NUL and "zzzz" */
+    uint8_t sum = 0;
+    gdb_rx[gdb_rx_len++] = '$';
+    for (size_t i = 0; i < blen; i++) {
+        sum = (uint8_t)(sum + (uint8_t)body[i]);
+        gdb_rx[gdb_rx_len++] = (uint8_t)body[i];
+    }
+    gdb_rx[gdb_rx_len++] = '#';
+    gdb_rx[gdb_rx_len++] = "0123456789abcdef"[(sum >> 4) & 0x0F];
+    gdb_rx[gdb_rx_len++] = "0123456789abcdef"[sum & 0x0F];
+    gdb_push("qSupported");
+    gdb_run_backend(auth_expect_deadbeef);   /* would accept the prefix */
+    assert(tx_has("E01"));                   /* refused as malformed */
+    assert(!tx_has("$OK#"));
+    assert(!tx_has("PacketSize"));
+    assert(!eos_gdb_is_authenticated(&gdb_stub));
+    printf("[PASS] gdb QAuth with an embedded NUL is rejected\n");
+}
+
+/* A backend may spend a token when it accepts it (one-shot tokens,
+ * challenge/response). If the peer's acknowledgement is lost it
+ * retransmits the same QAuth; asking the backend a second time would
+ * draw a refusal for a session that is already admitted. The stub
+ * answers a retransmission from its own state. */
+static void test_gdb_auth_retransmitted_qauth_is_idempotent(void) {
+    gdb_reset();
+    auth_calls = 0;
+    gdb_push("QAuth:deadbeef");
+    gdb_push("QAuth:deadbeef");   /* the retransmission */
+    gdb_push("qSupported");
+    gdb_run_backend(auth_accept_counting);
+    assert(auth_calls == 1);          /* asked once, not twice */
+    assert(tx_count("$OK#") == 2);    /* both QAuths answered OK */
+    assert(tx_has("PacketSize"));     /* the session kept serving */
+    printf("[PASS] gdb a retransmitted QAuth is answered from session state\n");
+}
+
+/* eos_gdb_is_authenticated() answers about a session. Once the session
+ * ends the flag must go with it: a caller asking between sessions was
+ * being told a peer is admitted when the transport is gone and the next
+ * exception will demand a fresh QAuth. */
+static void test_gdb_auth_does_not_outlive_its_session(void) {
+    gdb_reset();
+    gdb_push("QAuth:deadbeef");
+    gdb_push("qSupported");
+    gdb_run_backend(auth_expect_deadbeef);
+    assert(tx_has("PacketSize"));     /* it really did authenticate ... */
+    assert(!eos_gdb_is_authenticated(&gdb_stub));  /* ... and is not still */
+    printf("[PASS] gdb authentication does not outlive its session\n");
 }
 
 static void test_gdb_auth_wrong_token_is_refused(void) {
@@ -667,8 +796,10 @@ static void test_gdb_auth_each_session_reauthenticates(void) {
     gdb_push("QAuth:00");
     gdb_push("qSupported");
     eos_gdb_handle_exception(&gdb_stub, 5);
-    assert(tx_has("PacketSize"));
-    assert(eos_gdb_is_authenticated(&gdb_stub));
+    assert(tx_has("PacketSize"));   /* the first session was admitted ... */
+    /* ... and the admission ended with it, so the flag is already clear
+     * here rather than being cleared by the next exception. */
+    assert(!eos_gdb_is_authenticated(&gdb_stub));
 
     gdb_reset();
     gdb_push("qSupported");
@@ -788,6 +919,10 @@ int main(void) {
     test_gdb_auth_refusing_backend_blocks();
     test_gdb_auth_malformed_token_is_rejected();
     test_gdb_auth_each_session_reauthenticates();
+    test_gdb_auth_backend_error_does_not_admit();
+    test_gdb_auth_embedded_nul_is_rejected();
+    test_gdb_auth_retransmitted_qauth_is_idempotent();
+    test_gdb_auth_does_not_outlive_its_session();
     test_coredump_init();
     test_coredump_capture();
     test_coredump_clear();
