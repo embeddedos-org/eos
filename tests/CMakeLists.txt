@@ -275,6 +275,14 @@ add_executable(test_firmware test_firmware.c)
 target_link_libraries(test_firmware PRIVATE eos_systems eos_core)
 add_test(NAME test_firmware COMMAND test_firmware)
 
+# --- test_systems_untrusted_config: docs/rootfs config values never reach a
+# shell. POSIX only: the probes check that an injected `touch` did not run. ---
+if(NOT WIN32)
+    add_executable(test_systems_untrusted_config test_systems_untrusted_config.c)
+    target_link_libraries(test_systems_untrusted_config PRIVATE eos_systems eos_core)
+    add_test(NAME test_systems_untrusted_config COMMAND test_systems_untrusted_config)
+endif()
+
 # --- test_backend_install: install backends must not report EOS_OK when the
 # copy moved nothing (issue #166). Negative tests fail against the old
 # "|| true" tails; positive tests pin the artifact contracts. ---

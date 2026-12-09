@@ -4,6 +4,7 @@
 
 #include "eos/system.h"
 #include "eos/log.h"
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,12 +22,62 @@
 
 static void mkdirs(const char *base, const char *sub) {
     char path[EOS_MAX_PATH];
-    snprintf(path, sizeof(path), "%s%s%s", base, PATH_SEP, sub);
+    int n = snprintf(path, sizeof(path), "%s%s%s", base, PATH_SEP, sub);
+    if (n < 0 || (size_t)n >= sizeof(path)) return;  /* never a truncated dir */
     MKDIR(path);
+}
+
+/*
+ * Whether `name` is a hostname per RFC 1123: dot-separated labels of
+ * letters, digits and '-', each 1..63 long and not starting or ending with
+ * '-', 253 characters at most.
+ *
+ * The hostname is written into /etc/init.d/rcS as `hostname <name>`, a
+ * shell script the target runs as root at every boot. Anything outside
+ * this set -- `eos; rm -rf /`, `$(...)`, a line break -- would run there.
+ * A positive definition rather than a denylist, so there is no character
+ * left to forget.
+ */
+int eos_rootfs_hostname_is_valid(const char *name) {
+    if (!name || !name[0]) return 0;
+    size_t total = 0, label = 0;
+    char prev = '.';
+    for (const char *p = name; *p; p++, total++) {
+        unsigned char c = (unsigned char)*p;
+        if (total >= 253) return 0;
+        if (c == '.') {
+            if (label == 0 || prev == '-') return 0;
+            label = 0;
+        } else if (isalnum(c) || c == '-') {
+            if (label == 0 && c == '-') return 0;
+            if (++label > 63) return 0;
+        } else {
+            return 0;
+        }
+        prev = (char)c;
+    }
+    return label > 0 && prev != '-';
+}
+
+/* Build rootfs_dir/<rel> into `out`, refusing a path that does not fit:
+ * a truncated "…/etc/passwd" names a different file. */
+static int rootfs_path(char *out, size_t sz, const char *root, const char *rel) {
+    int n = snprintf(out, sz, "%s%s%s", root, PATH_SEP, rel);
+    if (n < 0 || (size_t)n >= sz) {
+        EOS_ERROR("Rootfs path too long: %s%s%s", root, PATH_SEP, rel);
+        return -1;
+    }
+    return 0;
 }
 
 EosResult eos_system_build_rootfs(EosSystem *sys) {
     EOS_INFO("Building rootfs: %s", sys->rootfs_dir);
+
+    if (!eos_rootfs_hostname_is_valid(sys->hostname)) {
+        EOS_ERROR("Invalid hostname '%s': use letters, digits, '-' and '.' "
+                  "(RFC 1123)", sys->hostname);
+        return EOS_ERR_INVALID;
+    }
 
     MKDIR(sys->rootfs_dir);
 
@@ -46,7 +97,8 @@ EosResult eos_system_build_rootfs(EosSystem *sys) {
 
     /* Create /etc/hostname */
     char path[EOS_MAX_PATH];
-    snprintf(path, sizeof(path), "%s%setc%shostname", sys->rootfs_dir, PATH_SEP, PATH_SEP);
+    if (rootfs_path(path, sizeof(path), sys->rootfs_dir, "etc" PATH_SEP "hostname") != 0)
+        return EOS_ERR_INVALID;
     FILE *fp = fopen(path, "w");
     if (fp) {
         fprintf(fp, "%s\n", sys->hostname);
@@ -54,7 +106,8 @@ EosResult eos_system_build_rootfs(EosSystem *sys) {
     }
 
     /* Create /etc/fstab */
-    snprintf(path, sizeof(path), "%s%setc%sfstab", sys->rootfs_dir, PATH_SEP, PATH_SEP);
+    if (rootfs_path(path, sizeof(path), sys->rootfs_dir, "etc" PATH_SEP "fstab") != 0)
+        return EOS_ERR_INVALID;
     fp = fopen(path, "w");
     if (fp) {
         fprintf(fp, "# EoS auto-generated fstab\n");
@@ -68,7 +121,9 @@ EosResult eos_system_build_rootfs(EosSystem *sys) {
     /* Create init script based on init system */
     switch (sys->init_system) {
     case EOS_INIT_BUSYBOX:
-        snprintf(path, sizeof(path), "%s%setc%sinittab", sys->rootfs_dir, PATH_SEP, PATH_SEP);
+        if (rootfs_path(path, sizeof(path), sys->rootfs_dir,
+                        "etc" PATH_SEP "inittab") != 0)
+            return EOS_ERR_INVALID;
         fp = fopen(path, "w");
         if (fp) {
             fprintf(fp, "::sysinit:/etc/init.d/rcS\n");
@@ -77,8 +132,9 @@ EosResult eos_system_build_rootfs(EosSystem *sys) {
             fprintf(fp, "::shutdown:/bin/umount -a -r\n");
             fclose(fp);
         }
-        snprintf(path, sizeof(path), "%s%setc%sinit.d%srcS",
-                 sys->rootfs_dir, PATH_SEP, PATH_SEP, PATH_SEP);
+        if (rootfs_path(path, sizeof(path), sys->rootfs_dir,
+                        "etc" PATH_SEP "init.d" PATH_SEP "rcS") != 0)
+            return EOS_ERR_INVALID;
         fp = fopen(path, "w");
         if (fp) {
             fprintf(fp, "#!/bin/sh\n");
@@ -105,7 +161,8 @@ EosResult eos_system_build_rootfs(EosSystem *sys) {
     }
 
     /* Create /etc/passwd and /etc/group */
-    snprintf(path, sizeof(path), "%s%setc%spasswd", sys->rootfs_dir, PATH_SEP, PATH_SEP);
+    if (rootfs_path(path, sizeof(path), sys->rootfs_dir, "etc" PATH_SEP "passwd") != 0)
+        return EOS_ERR_INVALID;
     fp = fopen(path, "w");
     if (fp) {
         fprintf(fp, "root:x:0:0:root:/root:/bin/sh\n");
@@ -113,7 +170,8 @@ EosResult eos_system_build_rootfs(EosSystem *sys) {
         fclose(fp);
     }
 
-    snprintf(path, sizeof(path), "%s%setc%sgroup", sys->rootfs_dir, PATH_SEP, PATH_SEP);
+    if (rootfs_path(path, sizeof(path), sys->rootfs_dir, "etc" PATH_SEP "group") != 0)
+        return EOS_ERR_INVALID;
     fp = fopen(path, "w");
     if (fp) {
         fprintf(fp, "root:x:0:\n");

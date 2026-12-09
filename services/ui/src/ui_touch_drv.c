@@ -69,6 +69,7 @@ void eos_ui_gesture_feed(const eos_touch_point_t *points, uint8_t count);
 
 void eos_ui_touch_read_cb(lv_indev_t *indev, void *data)
 {
+    (void)indev;  /* LVGL callback signature; one touch device here */
     lv_indev_data_t *d = (lv_indev_data_t *)data;
     eos_touch_point_t points[5];
     uint8_t count = 0;

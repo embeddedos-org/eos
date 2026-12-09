@@ -26,6 +26,18 @@ elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 option(EOS_BUILD_TESTS "Build unit tests" OFF)
+
+# Fuzzing instruments the libraries, not just the harnesses. With only the
+# harness compiled under ASan, an out-of-bounds read inside eos_dt_parse()
+# or the MQTT decoders went unreported and coverage feedback never reached
+# the code under test. The option is declared here (rather than only in
+# tests/fuzz/) so it is known before the libraries are added.
+option(EOS_ENABLE_FUZZING "Build libFuzzer fuzz targets (Clang; needs EOS_BUILD_TESTS)" OFF)
+if(EOS_ENABLE_FUZZING AND CMAKE_C_COMPILER_ID MATCHES "Clang")
+    add_compile_options(-fsanitize=fuzzer-no-link,address,undefined
+                        -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
 set(EOS_PLATFORM "linux" CACHE STRING "Target platform (linux|rtos)")
 set(EOS_PRODUCT "" CACHE STRING "Target product profile (robot|vacuum|industrial|voice|aerospace|satellite|mobile|watch|adapter|gateway|medical|automotive|drone|iot|hmi|wearable|pos|printer|cockpit|banking|crypto_hw|telecom|diagnostic|telemedicine|ground_control|space_comm|plc|autonomous|infotainment|thermostat|security_cam|smart_home|xr_headset|computer|smart_tv|gaming|server|ai_edge|router|ev|fitness)")
 

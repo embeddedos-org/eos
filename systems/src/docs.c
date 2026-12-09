@@ -4,6 +4,7 @@
 
 #include "eos/system.h"
 #include "eos/log.h"
+#include "eos/shell_cmd.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,66 +31,123 @@ static void resolve_output_dir(char *out, size_t sz,
     }
 }
 
+/*
+ * A value written between double quotes in a Doxyfile. A quote would end
+ * the value early and a line break would start a new directive -- and a
+ * Doxyfile can name programs to run (INPUT_FILTER, FILTER_PATTERNS), so a
+ * configured title must not be able to add one.
+ */
+static int doxy_value_is_safe(const char *v) {
+    for (const unsigned char *p = (const unsigned char *)v; *p; p++) {
+        if (*p < 0x20 || *p == 0x7f || *p == '"' || *p == '\\') return 0;
+    }
+    return 1;
+}
+
+/*
+ * Run (or, in a dry run, describe) a command built with EosShellCmd.
+ * Paths here come from the project configuration, so they go through
+ * eos_shell_cmd_arg() rather than being interpolated into a system()
+ * string: a site_config such as  x"; touch /tmp/p; echo "  previously ran
+ * the touch. A refused command is an error even in a dry run, so the
+ * problem is reported before a real build is attempted. A tool that ran
+ * and failed stays a warning, as before -- the docs are optional output.
+ */
+static EosResult run_docs_cmd(EosShellCmd *cmd, const char *what, int dry_run) {
+    if (cmd->fault) {
+        EOS_ERROR("  %s: refused -- a configured path contains shell "
+                  "metacharacters or the command is too long", what);
+        return EOS_ERR_INVALID;
+    }
+    if (dry_run) {
+        EOS_INFO("  (dry-run) Would run: %s", cmd->buf);
+        return EOS_OK;
+    }
+    EOS_INFO("  Running: %s", cmd->buf);
+    EosResult rc = eos_shell_cmd_run(cmd, what);
+    if (rc == EOS_ERR_INVALID) return rc;
+    if (rc != EOS_OK) {
+        EOS_WARN("  %s failed (is the tool installed?)", what);
+        return EOS_ERR_BUILD;
+    }
+    return EOS_OK;
+}
+
 static EosResult build_api_docs(const EosDocsConfig *docs_cfg,
                                 const EosConfig *cfg,
                                 const char *output_dir, int dry_run) {
     char api_dir[EOS_MAX_PATH];
-    snprintf(api_dir, sizeof(api_dir), "%s%sapi", output_dir, PATH_SEP);
+    int n = snprintf(api_dir, sizeof(api_dir), "%s%sapi", output_dir, PATH_SEP);
+    if (n < 0 || (size_t)n >= sizeof(api_dir)) {
+        EOS_ERROR("  API docs: output path too long");
+        return EOS_ERR_INVALID;
+    }
 
     EOS_INFO("  API docs: tool=%s", docs_cfg->api_tool);
 
     if (strcmp(docs_cfg->api_tool, "doxygen") == 0) {
-        char cmd[2048];
+        EosShellCmd cmd;
+        eos_shell_cmd_init(&cmd);
+        eos_shell_cmd_text(&cmd, "doxygen ");
 
         if (docs_cfg->api_config[0]) {
-            snprintf(cmd, sizeof(cmd), "doxygen \"%s\"", docs_cfg->api_config);
+            eos_shell_cmd_arg(&cmd, docs_cfg->api_config);
         } else {
             /*
              * Generate a minimal Doxyfile on-the-fly, writing output to the
              * product build directory so docs ship with the image.
              */
             char doxyfile[EOS_MAX_PATH];
-            snprintf(doxyfile, sizeof(doxyfile), "%s%sDoxyfile.auto",
-                     cfg->workspace.build_dir, PATH_SEP);
+            n = snprintf(doxyfile, sizeof(doxyfile), "%s%sDoxyfile.auto",
+                         cfg->workspace.build_dir, PATH_SEP);
+            if (n < 0 || (size_t)n >= sizeof(doxyfile)) {
+                EOS_ERROR("  API docs: build_dir too long for Doxyfile path");
+                return EOS_ERR_INVALID;
+            }
+
+            const char *title = docs_cfg->title[0] ? docs_cfg->title
+                                                   : cfg->project.name;
+            if (!doxy_value_is_safe(title) ||
+                !doxy_value_is_safe(cfg->project.version) ||
+                !doxy_value_is_safe(api_dir)) {
+                EOS_ERROR("  API docs: refused -- title, version or output "
+                          "path contains a quote, backslash or control "
+                          "character");
+                return EOS_ERR_INVALID;
+            }
 
             if (!dry_run) {
                 MKDIR(cfg->workspace.build_dir);
                 FILE *fp = fopen(doxyfile, "w");
-                if (fp) {
-                    fprintf(fp, "PROJECT_NAME = \"%s\"\n",
-                            docs_cfg->title[0] ? docs_cfg->title : cfg->project.name);
-                    fprintf(fp, "PROJECT_NUMBER = \"%s\"\n", cfg->project.version);
-                    fprintf(fp, "OUTPUT_DIRECTORY = \"%s\"\n", api_dir);
-                    fprintf(fp, "INPUT = core/include backends/include "
-                                "pkg/include systems/include toolchains/include\n");
-                    fprintf(fp, "FILE_PATTERNS = *.h\n");
-                    fprintf(fp, "RECURSIVE = YES\n");
-                    fprintf(fp, "EXTRACT_ALL = YES\n");
-                    fprintf(fp, "GENERATE_HTML = YES\n");
-                    fprintf(fp, "GENERATE_LATEX = NO\n");
-                    fprintf(fp, "GENERATE_XML = YES\n");
-                    fprintf(fp, "OPTIMIZE_OUTPUT_FOR_C = YES\n");
-                    fprintf(fp, "QUIET = YES\n");
-                    fclose(fp);
-                    EOS_DEBUG("  Generated auto-Doxyfile: %s", doxyfile);
+                if (!fp) {
+                    EOS_WARN("  Could not write %s; skipping API docs", doxyfile);
+                    return EOS_OK;
                 }
+                fprintf(fp, "PROJECT_NAME = \"%s\"\n", title);
+                fprintf(fp, "PROJECT_NUMBER = \"%s\"\n", cfg->project.version);
+                fprintf(fp, "OUTPUT_DIRECTORY = \"%s\"\n", api_dir);
+                fprintf(fp, "INPUT = core/include backends/include "
+                            "pkg/include systems/include toolchains/include\n");
+                fprintf(fp, "FILE_PATTERNS = *.h\n");
+                fprintf(fp, "RECURSIVE = YES\n");
+                fprintf(fp, "EXTRACT_ALL = YES\n");
+                fprintf(fp, "GENERATE_HTML = YES\n");
+                fprintf(fp, "GENERATE_LATEX = NO\n");
+                fprintf(fp, "GENERATE_XML = YES\n");
+                fprintf(fp, "OPTIMIZE_OUTPUT_FOR_C = YES\n");
+                fprintf(fp, "QUIET = YES\n");
+                fclose(fp);
+                EOS_DEBUG("  Generated auto-Doxyfile: %s", doxyfile);
             }
 
-            snprintf(cmd, sizeof(cmd), "doxygen \"%s\"", doxyfile);
+            eos_shell_cmd_arg(&cmd, doxyfile);
         }
 
-        if (dry_run) {
-            EOS_INFO("  (dry-run) Would run: %s", cmd);
-        } else {
-            MKDIR(api_dir);
-            EOS_INFO("  Running: %s", cmd);
-            int rc = system(cmd);
-            if (rc != 0) {
-                EOS_WARN("  Doxygen returned %d (is doxygen installed?)", rc);
-            } else {
-                EOS_INFO("  API docs generated: %s", api_dir);
-            }
-        }
+        if (!dry_run && !cmd.fault) MKDIR(api_dir);
+        EosResult rc = run_docs_cmd(&cmd, "Doxygen", dry_run);
+        if (rc == EOS_ERR_INVALID) return rc;
+        if (rc == EOS_OK && !dry_run)
+            EOS_INFO("  API docs generated: %s", api_dir);
     } else {
         EOS_WARN("  Unknown API doc tool: %s (supported: doxygen)", docs_cfg->api_tool);
     }
@@ -105,50 +163,43 @@ static EosResult build_user_docs(const EosDocsConfig *docs_cfg,
     (void)cfg;
 
     char site_dir[EOS_MAX_PATH];
-    snprintf(site_dir, sizeof(site_dir), "%s%ssite", output_dir, PATH_SEP);
+    int n = snprintf(site_dir, sizeof(site_dir), "%s%ssite", output_dir, PATH_SEP);
+    if (n < 0 || (size_t)n >= sizeof(site_dir)) {
+        EOS_ERROR("  User docs: output path too long");
+        return EOS_ERR_INVALID;
+    }
 
     EOS_INFO("  User docs: tool=%s", docs_cfg->site_tool);
 
+    EosShellCmd cmd;
+    const char *what = NULL;
+    eos_shell_cmd_init(&cmd);
+
     if (strcmp(docs_cfg->site_tool, "mkdocs") == 0) {
-        char cmd[2048];
-
+        what = "MkDocs";
+        eos_shell_cmd_text(&cmd, "mkdocs build ");
         if (docs_cfg->site_config[0]) {
-            snprintf(cmd, sizeof(cmd),
-                     "mkdocs build -f \"%s\" -d \"%s\" --quiet",
-                     docs_cfg->site_config, site_dir);
-        } else {
-            snprintf(cmd, sizeof(cmd),
-                     "mkdocs build -d \"%s\" --quiet", site_dir);
+            eos_shell_cmd_text(&cmd, "-f ");
+            eos_shell_cmd_arg(&cmd, docs_cfg->site_config);
+            eos_shell_cmd_text(&cmd, " ");
         }
-
-        if (dry_run) {
-            EOS_INFO("  (dry-run) Would run: %s", cmd);
-        } else {
-            EOS_INFO("  Running: %s", cmd);
-            int rc = system(cmd);
-            if (rc != 0) {
-                EOS_WARN("  MkDocs returned %d (is mkdocs installed?)", rc);
-            } else {
-                EOS_INFO("  User docs generated: %s", site_dir);
-            }
-        }
+        eos_shell_cmd_text(&cmd, "-d ");
+        eos_shell_cmd_arg(&cmd, site_dir);
+        eos_shell_cmd_text(&cmd, " --quiet");
     } else if (strcmp(docs_cfg->site_tool, "docusaurus") == 0) {
-        char cmd[2048];
-        snprintf(cmd, sizeof(cmd), "npx docusaurus build --out-dir \"%s\"", site_dir);
-
-        if (dry_run) {
-            EOS_INFO("  (dry-run) Would run: %s", cmd);
-        } else {
-            EOS_INFO("  Running: %s", cmd);
-            int rc = system(cmd);
-            if (rc != 0) {
-                EOS_WARN("  Docusaurus returned %d", rc);
-            }
-        }
+        what = "Docusaurus";
+        eos_shell_cmd_text(&cmd, "npx docusaurus build --out-dir ");
+        eos_shell_cmd_arg(&cmd, site_dir);
     } else {
         EOS_WARN("  Unknown site tool: %s (supported: mkdocs, docusaurus)",
                  docs_cfg->site_tool);
+        return EOS_OK;
     }
+
+    EosResult rc = run_docs_cmd(&cmd, what, dry_run);
+    if (rc == EOS_ERR_INVALID) return rc;
+    if (rc == EOS_OK && !dry_run)
+        EOS_INFO("  User docs generated: %s", site_dir);
 
     return EOS_OK;
 }
