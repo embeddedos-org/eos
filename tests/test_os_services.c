@@ -467,6 +467,30 @@ TEST(test_ota_set_source_rejects_a_url_that_does_not_fit) {
     ASSERT(strcmp(ota.url, url) == 0);
 }
 
+TEST(test_ota_set_source_rejects_a_hash_that_does_not_fit) {
+    EosOtaUpdate ota;
+    const char *url = "https://example.invalid/fw.bin";
+    char hash[sizeof(ota.expected_hash) + 8];
+
+    memset(hash, 'd', sizeof(hash) - 1);
+    hash[sizeof(hash) - 1] = '\0';
+
+    /* A truncated digest is a different digest, so it must be refused
+     * rather than stored short -- and nothing at all may be written,
+     * including the URL, which on its own would have fitted. */
+    eos_ota_update_init(&ota);
+    ASSERT(eos_ota_set_source(&ota, url, hash) == -1);
+    ASSERT(ota.expected_hash[0] == '\0');
+    ASSERT(ota.url[0] == '\0');
+
+    /* The longest hash that fits is accepted whole. */
+    hash[sizeof(ota.expected_hash) - 1] = '\0';
+    eos_ota_update_init(&ota);
+    ASSERT(eos_ota_set_source(&ota, url, hash) == 0);
+    ASSERT(strcmp(ota.expected_hash, hash) == 0);
+    ASSERT(strcmp(ota.url, url) == 0);
+}
+
 TEST(test_ota_install_copies_the_file_and_runs_nothing) {
     EosOtaUpdate ota;
     const char payload[] = "firmware bytes\x00\x01\x02 end";
@@ -706,6 +730,7 @@ int main(void) {
     run_test_ota_download_refuses_a_url_that_is_not_an_http_url();
     run_test_ota_url_check_accepts_url_characters();
     run_test_ota_set_source_rejects_a_url_that_does_not_fit();
+    run_test_ota_set_source_rejects_a_hash_that_does_not_fit();
     run_test_ota_install_copies_the_file_and_runs_nothing();
     run_test_ota_install_refuses_a_missing_source_or_target();
     run_test_storage_load_rejects_a_negative_count();

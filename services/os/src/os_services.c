@@ -135,11 +135,26 @@ int eos_ota_set_source(EosOtaUpdate *ota, const char *url,
                        const char *expected_hash) {
     /* A URL that does not fit would be stored truncated, and the prefix is
      * still a fetchable URL: download would fetch a different resource.
-     * Refuse it instead. */
-    if (strlen(url) >= sizeof(ota->url)) return -1;
-    strncpy(ota->url, url, sizeof(ota->url) - 1);
-    if (expected_hash)
-        strncpy(ota->expected_hash, expected_hash, sizeof(ota->expected_hash) - 1);
+     * Refuse it instead. The same goes for the digest -- a truncated hash
+     * is simply a different hash, and it would be compared as one. */
+    size_t url_len = strlen(url);
+    size_t hash_len = (expected_hash != NULL) ? strlen(expected_hash) : 0;
+    if (url_len >= sizeof(ota->url)) return -1;
+    if (hash_len >= sizeof(ota->expected_hash)) return -1;
+
+    /* Both lengths are checked before anything is written, so a rejected
+     * call stores nothing -- an over-long hash must not leave the new URL
+     * behind next to the old digest.
+     *
+     * memcpy with an explicit NUL rather than strncpy: strncpy does not
+     * terminate when the source fills the field exactly, and pads the
+     * whole remainder with NULs when it does not. */
+    memcpy(ota->url, url, url_len);
+    ota->url[url_len] = '\0';
+    if (expected_hash != NULL) {
+        memcpy(ota->expected_hash, expected_hash, hash_len);
+        ota->expected_hash[hash_len] = '\0';
+    }
     return 0;
 }
 
