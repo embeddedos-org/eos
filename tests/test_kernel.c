@@ -248,6 +248,41 @@ static void test_queue(void) {
     printf("[PASS] queue\n");
 }
 
+/* eos_queue_send_len() reads only len bytes and zero-fills the slot: the
+ * bytes after the message (here a 0xAA "secret" next to it in memory) and the
+ * previous occupant of the slot must not reach the receiver. */
+static void test_queue_send_len_reads_only_len_bytes(void) {
+    eos_kernel_init();
+    eos_queue_handle_t q;
+    assert(eos_queue_create(&q, 16, 1) == EOS_KERN_OK);
+
+    uint8_t full[16];
+    memset(full, 0x55, sizeof(full));
+    assert(eos_queue_send(q, full, 0) == EOS_KERN_OK);
+    uint8_t out[16];
+    assert(eos_queue_receive(q, out, 0) == EOS_KERN_OK);
+    assert(memcmp(out, full, sizeof(out)) == 0);
+
+    uint8_t sender[16];
+    memset(sender, 0xAA, sizeof(sender));
+    memcpy(sender, "hi", 3);
+    assert(eos_queue_send_len(q, sender, 3, 0) == EOS_KERN_OK);
+    memset(out, 0xFF, sizeof(out));
+    assert(eos_queue_receive(q, out, 0) == EOS_KERN_OK);
+    assert(memcmp(out, "hi", 3) == 0);
+    for (size_t i = 3; i < sizeof(out); i++) assert(out[i] == 0);
+
+    assert(eos_queue_send_len(q, sender, 0, 0) == EOS_KERN_OK);
+    assert(eos_queue_receive(q, out, 0) == EOS_KERN_OK);
+    for (size_t i = 0; i < sizeof(out); i++) assert(out[i] == 0);
+
+    assert(eos_queue_send_len(q, sender, 17, 0) == EOS_KERN_INVALID);
+    assert(eos_queue_send_len(q, NULL, 1, 0) == EOS_KERN_INVALID);
+    assert(eos_queue_is_empty(q));
+    assert(eos_queue_delete(q) == EOS_KERN_OK);
+    printf("[PASS] queue send_len reads only len bytes\n");
+}
+
 static void test_queue_full(void) {
     eos_kernel_init();
     eos_queue_handle_t q;
@@ -835,6 +870,7 @@ int main(void) {
     RUN(test_mutex_pi_timeout_restores_priority);
     RUN(test_semaphore);
     RUN(test_queue);
+    RUN(test_queue_send_len_reads_only_len_bytes);
     RUN(test_queue_full);
     RUN(test_queue_send_waiter_overflow);
     RUN(test_queue_no_stale_send_waiter);

@@ -592,6 +592,18 @@ target_include_directories(test_posix_threads PRIVATE
     ${EoS_SOURCE_DIR}/hal/include)
 add_test(NAME test_posix_threads COMMAND test_posix_threads)
 
+# --- test_posix_ipc: a short mq_send() must not leak bytes past the message ---
+# #includes services/posix/src/posix_ipc.c with its POSIX names renamed, the
+# way test_posix_threads does, but links the real eos_kernel instead of
+# stubbing it: the check is on the bytes the kernel queue actually stored.
+add_executable(test_posix_ipc test_posix_ipc.c)
+target_include_directories(test_posix_ipc PRIVATE
+    ${EoS_SOURCE_DIR}/services/posix/include
+    ${EoS_SOURCE_DIR}/kernel/include
+    ${EoS_SOURCE_DIR}/hal/include)
+target_link_libraries(test_posix_ipc PRIVATE eos_kernel)
+add_test(NAME test_posix_ipc COMMAND test_posix_ipc)
+
 # --- example_secure_ota: examples/secure-ota must keep compiling ---
 # It includes eos/ota.h and eos/os_services.h together, which failed while
 # both declared eos_ota_init/verify/rollback with different signatures. It

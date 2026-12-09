@@ -129,7 +129,10 @@ int mq_send(mqd_t mqdes, const char *msg_ptr, size_t msg_len,
 
     uint32_t timeout = (e->flags & EOS_O_NONBLOCK) ? EOS_NO_WAIT
                                                     : EOS_WAIT_FOREVER;
-    int rc = eos_queue_send(e->handle, msg_ptr, timeout);
+    /* msg_len may be shorter than the queue's item size: send only those
+     * bytes. eos_queue_send() would read msg_size bytes from msg_ptr, past
+     * the caller's buffer, and deliver them to the receiving task. */
+    int rc = eos_queue_send_len(e->handle, msg_ptr, msg_len, timeout);
     if (rc == EOS_KERN_OK)   return 0;
     if (rc == EOS_KERN_FULL) return -1; /* EAGAIN */
     return -1;
