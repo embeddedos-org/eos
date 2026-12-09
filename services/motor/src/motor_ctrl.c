@@ -117,7 +117,12 @@ void eos_motor_ctrl_update(void) {
         float speed_err = (float)(m->status.target_speed - m->status.current_speed);
         float out = pid_compute(&m->cfg.pid_speed, speed_err, &m->pid_integral_s, &m->pid_prev_err_s, dt);
         m->status.pid_output = out;
-        m->status.current_speed += (int16_t)(out * 0.1f);
+        /* Saturate rather than wrap: an overshoot past INT16_MAX must not
+         * flip the motor to full reverse. */
+        int32_t next = (int32_t)m->status.current_speed + (int16_t)(out * 0.1f);
+        if (next > INT16_MAX) next = INT16_MAX;
+        if (next < INT16_MIN) next = INT16_MIN;
+        m->status.current_speed = (int16_t)next;
         /* One tick moves current_speed * dt steps, which is less than one
          * step for any speed under 1/dt. Carry the fraction to the next
          * tick instead of truncating it, or a slow motor never moves. */
