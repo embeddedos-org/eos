@@ -288,18 +288,20 @@ static int tx_count(const char *needle);
  * the test pushed first is packet 1. */
 static char nth_ack(int n) {
     int seen = 0;
-    for (size_t i = 0; i < gdb_tx_len; i++) {
+    size_t i = 0;
+    while (i < gdb_tx_len) {
         char c = gdb_tx[i];
         if (c == '$') {
-            /* Skip the body, the '#', and the two checksum digits. */
+            /* Step over the whole packet: body, '#', two checksum digits. */
             while (i < gdb_tx_len && gdb_tx[i] != '#') i++;
-            i += 2;    /* the loop's i++ steps past the second digit */
+            i += 3;    /* the '#' and both digits; past the end is fine */
             continue;
         }
         if (c == '+' || c == '-') {
             if (seen == n) return c;
             seen++;
         }
+        i++;
     }
     assert(0 && "no ack for that packet");
     return 0;
