@@ -96,6 +96,11 @@ static void dump_line(const char *fmt, ...) {
     int n = vsnprintf(buf, sizeof(buf), fmt, args);
     va_end(args);
     if (n < 0) return;
+    /* vsnprintf() returns the length the output would have had;
+     * for a line longer than the buffer that exceeds what was
+     * actually written, so clamp it before handing it to the
+     * UART callback. */
+    if (n >= (int)sizeof(buf)) n = (int)sizeof(buf) - 1;
     if (g_uart_fn) {
         g_uart_fn(buf, n);
         g_uart_fn("\n", 1);
@@ -123,7 +128,8 @@ void eos_coredump_print(const EosCoreDump *dump) {
     dump_line("Version:   %u", dump->version);
     dump_line("Uptime:    %u ms", dump->uptime_ms);
     if (dump->task_name[0])
-        dump_line("Task:      %s", dump->task_name);
+        dump_line("Task:      %.*s", (int)sizeof(dump->task_name),
+                  dump->task_name);
     dump_line("--- Registers ---");
     dump_line("PC:   0x%08X   LR:  0x%08X", dump->regs.pc, dump->regs.lr);
     dump_line("SP:   0x%08X   MSP: 0x%08X", dump->regs.r[13], dump->regs.msp);

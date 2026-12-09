@@ -132,6 +132,16 @@ jobs:
           cmake -B build/host -DCMAKE_BUILD_TYPE=$BUILD_TYPE
           cmake --build build/host --parallel $(nproc)
 
+      # GETTING_STARTED.md, "no hardware" path, as written. The example pulls
+      # eos in with add_subdirectory(), so CMAKE_SOURCE_DIR is the example
+      # directory: a path built from it instead of EoS_SOURCE_DIR compiles in
+      # every other job and fails only here (#184, #404).
+      - name: Build the GETTING_STARTED no-hardware example (eos as a subproject)
+        working-directory: examples/blink-gpio
+        run: |
+          cmake -B build -DEOS_BUILD_TESTS=ON
+          cmake --build build --parallel $(nproc)
+
       - name: Build product profiles that leave eNet off
         run: |
           for product in medical aerospace; do
