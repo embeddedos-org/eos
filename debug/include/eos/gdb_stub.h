@@ -123,7 +123,16 @@ void eos_gdb_set_io(EosGdbStub *stub, EosGdbIO *io);
  * NULL stub. Pass fn NULL to clear the backend and restore fail-closed:
  * with no backend no session can authenticate. Registering (or clearing)
  * a backend drops the current session's authentication, so a session
- * that is already running must authenticate again. */
+ * that is already running must authenticate again.
+ *
+ * THREADING: call this before eos_gdb_start(), from the same context
+ * that owns the stub. The stub is unsynchronized throughout -- it is
+ * designed to be entered from a fault handler with the target stopped --
+ * so registering a backend from another task while
+ * eos_gdb_handle_exception() is running races the dispatch loop's reads
+ * of the callback and its ctx. This is a requirement on the caller, not
+ * something the stub enforces; see issue #421 for the stub's threading
+ * contract, which is otherwise unwritten. */
 int  eos_gdb_set_auth(EosGdbStub *stub, eos_gdb_auth_fn fn, void *ctx);
 
 /* 1 if this session has authenticated (its QAuth was accepted), else 0.
