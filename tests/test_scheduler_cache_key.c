@@ -172,6 +172,34 @@ static int test_no_hash_still_keys_and_toolchain_separates(void)
     return 0;
 }
 
+/* Two packages identical but for one build option must not share a cache key.
+ * Four maximal options (4 x 640 bytes) overran the old 2048-byte buffer,
+ * so a fifth option -- here OPT=1 against OPT=2 -- was dropped from the key
+ * entirely: changing it reported a cache hit and reused the artifact built
+ * with the old value. */
+static int test_every_option_separates_packages(void)
+{
+    EosPackage a, b;
+    char key_a[EOS_MAX_NAME + EOS_HASH_LEN];
+    char key_b[EOS_MAX_NAME + EOS_HASH_LEN];
+    const char *hash = "6666666666666666666666666666666666666666666666666666666666666666";
+
+    make_pkg(&a, hash, 0, 0);
+    make_pkg(&b, hash, 0, 0);
+    for (int i = 0; i < 4; i++) {
+        set_option(&a, i, EOS_MAX_NAME - 1, EOS_MAX_PATH - 1);
+        set_option(&b, i, EOS_MAX_NAME - 1, EOS_MAX_PATH - 1);
+    }
+    ASSERT(eos_pkg_option_add(&a, "OPT", "1") == EOS_OK);
+    ASSERT(eos_pkg_option_add(&b, "OPT", "2") == EOS_OK);
+
+    compute_cache_key(&a, "host", key_a, sizeof(key_a));
+    compute_cache_key(&b, "host", key_b, sizeof(key_b));
+
+    ASSERT(strcmp(key_a, key_b) != 0);
+    return 0;
+}
+
 #define RUN(fn) do { \
     printf("  %-62s ", #fn); \
     tests_run++; \
@@ -188,6 +216,7 @@ int main(void)
     RUN(test_hash_still_separates_packages_at_the_reserve_boundary);
     RUN(test_key_is_produced_and_stable_for_every_option_count);
     RUN(test_no_hash_still_keys_and_toolchain_separates);
+    RUN(test_every_option_separates_packages);
 
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
