@@ -41,6 +41,23 @@ static void test_gprmc_active_fix_requires_coordinates(void) {
     printf("[PASS] gps gprmc active fix requires coordinates\n");
 }
 
+static void test_gprmc_active_fix_rejects_out_of_range_coordinates(void) {
+    /* 95 deg latitude, 181 deg longitude, and a value whose degree part
+     * does not fit in an int (converting it was undefined behaviour). */
+    const char *bad_latitude = "$GPRMC,092750.000,A,9500.0000,N,12225.1644,W,0.00";
+    const char *bad_longitude = "$GPRMC,092750.000,A,3746.4949,N,18100.0000,W,0.00";
+    const char *huge_latitude = "$GPRMC,092750.000,A,1e20,N,12225.1644,W,0.00";
+    eos_gps_data_t data = {0};
+
+    assert(eos_gps_parse_gprmc(bad_latitude, &data) == 0);
+    assert(!data.fix_valid);
+    assert(eos_gps_parse_gprmc(bad_longitude, &data) == 0);
+    assert(!data.fix_valid);
+    assert(eos_gps_parse_gprmc(huge_latitude, &data) == 0);
+    assert(!data.fix_valid);
+    printf("[PASS] gps gprmc active fix rejects out-of-range coordinates\n");
+}
+
 static void test_gprmc_rejects_wrong_sentence(void) {
     eos_gps_data_t data;
     assert(eos_gps_parse_gprmc("$GPGGA,092750.000,3746.4949,N", &data) == -1);
@@ -64,6 +81,7 @@ int main(void) {
     test_gprmc_valid_fix();
     test_gprmc_void_fix();
     test_gprmc_active_fix_requires_coordinates();
+    test_gprmc_active_fix_rejects_out_of_range_coordinates();
     test_gprmc_rejects_wrong_sentence();
     test_gprmc_rejects_null_args();
     test_gprmc_rejects_short_sentence();

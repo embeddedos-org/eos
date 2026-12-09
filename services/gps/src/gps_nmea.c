@@ -48,13 +48,22 @@ int eos_gps_parse_gprmc(const char *nmea, eos_gps_data_t *data) {
     
     /* Parse Latitude: DDMM.MMMM */
     double raw_lat = (tokens[3][0] != '\0') ? atof(tokens[3]) : 0.0;
+    double raw_lon = (tokens[5][0] != '\0') ? atof(tokens[5]) : 0.0;
+
+    /* Out-of-range (or NaN) fields are not a fix; also keeps the (int)
+     * degree conversions below defined. Written so NaN fails the test. */
+    if (!(raw_lat >= 0.0 && raw_lat <= 9000.0) ||
+        !(raw_lon >= 0.0 && raw_lon <= 18000.0)) {
+        data->fix_valid = false;
+        return 0;
+    }
+
     int lat_deg = (int)(raw_lat / 100);
     double lat_min = raw_lat - (lat_deg * 100);
     data->latitude = lat_deg + (lat_min / 60.0);
     if (strcmp(tokens[4], "S") == 0) data->latitude = -data->latitude;
     
     /* Parse Longitude: DDDMM.MMMM */
-    double raw_lon = (tokens[5][0] != '\0') ? atof(tokens[5]) : 0.0;
     int lon_deg = (int)(raw_lon / 100);
     double lon_min = raw_lon - (lon_deg * 100);
     data->longitude = lon_deg + (lon_min / 60.0);
