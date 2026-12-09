@@ -327,6 +327,14 @@ if(UNIX AND NOT APPLE)
 endif()
 add_test(NAME test_gps COMMAND test_gps)
 
+# --- test_gps_nmea_unified: both GPS headers + GGA/GPRMC on one struct ---
+add_executable(test_gps_nmea_unified test_gps_nmea_unified.c)
+target_link_libraries(test_gps_nmea_unified PRIVATE eos_gps)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(test_gps_nmea_unified PRIVATE m)
+endif()
+add_test(NAME test_gps_nmea_unified COMMAND test_gps_nmea_unified)
+
 # --- test_debug: GDB stub + core dump ---
 add_executable(test_debug test_debug.c)
 target_include_directories(test_debug PRIVATE
