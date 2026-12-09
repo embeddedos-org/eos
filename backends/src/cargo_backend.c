@@ -61,9 +61,13 @@ static EosResult cargo_install(EosBackend *self, const char *build_dir,
     eos_shell_cmd_arg(&cmd, install_dir);
     eos_shell_cmd_text(&cmd, "/bin && find ");
     eos_shell_cmd_arg(&cmd, build_dir);
-    eos_shell_cmd_text(&cmd, "/target/release -maxdepth 1 -type f \\( -perm -0100 -o -perm -0010 -o -perm -0001 \\) -exec cp {} ");
+    /* "-exec ... {} +", not "\;": find ignores the exit status of a "\;"
+     * command, so a failed cp was reported as a good install. With "+" a
+     * failed cp makes find exit non-zero, as a failed copy does on Windows.
+     * cp takes the destination last, so a POSIX sh passes it as $0. */
+    eos_shell_cmd_text(&cmd, "/target/release -maxdepth 1 -type f \\( -perm -0100 -o -perm -0010 -o -perm -0001 \\) -exec sh -c 'cp \"$@\" \"$0\"/' ");
     eos_shell_cmd_arg(&cmd, install_dir);
-    eos_shell_cmd_text(&cmd, "/bin/ \\;");
+    eos_shell_cmd_text(&cmd, "/bin {} +");
 #endif
     return eos_shell_cmd_run(&cmd, "Cargo install");
 }
