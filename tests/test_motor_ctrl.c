@@ -212,6 +212,32 @@ static void test_motor_update_moves_slow_motor(void) {
     eos_motor_ctrl_deinit();
     PASS("motor update moves a motor slower than one step per tick");
 }
+static void test_motor_update_full_speed_does_not_wrap(void) {
+    /* A PI loop overshoots its target slightly. At the INT16_MAX
+     * full-speed target that overshoot must saturate, not wrap the speed
+     * round to full reverse. */
+    eos_motor_ctrl_init();
+    eos_motor_ctrl_config_t cfg = {0};
+    cfg.motor_id = 0;
+    cfg.pid_speed.kp = 1.0f;
+    cfg.pid_speed.ki = 1.0f;
+    cfg.pid_speed.integral_max = 100.0f;
+    cfg.pid_speed.output_min = -1000.0f;
+    cfg.pid_speed.output_max = 1000.0f;
+    cfg.encoder_cpr = 1024;
+    cfg.control_rate_hz = 1000;
+    eos_motor_ctrl_configure(&cfg);
+    eos_motor_ctrl_set_speed(0, INT16_MAX);
+    eos_motor_ctrl_status_t st;
+    for (int i = 0; i < 2000; i++) {
+        eos_motor_ctrl_update();
+        assert(eos_motor_ctrl_get_status(0, &st) == 0);
+        assert(st.current_speed >= 0);
+    }
+    assert(st.current_speed > INT16_MAX - 100);
+    eos_motor_ctrl_deinit();
+    PASS("motor update saturates at full speed instead of wrapping");
+}
 static void test_motor_set_pid(void) {
     eos_motor_ctrl_init();
     eos_motor_ctrl_config_t cfg = {0};
@@ -262,6 +288,7 @@ int main(void) {
     test_motor_remove();
     test_motor_update();
     test_motor_update_moves_slow_motor();
+    test_motor_update_full_speed_does_not_wrap();
     test_motor_set_pid();
     test_motor_trajectory();
     printf("\n=== ALL %d MOTOR TESTS PASSED ===\n", passed);
