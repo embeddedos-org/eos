@@ -3,15 +3,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct {
-    double latitude;
-    double longitude;
-    float altitude;
-    int sat_count;
-    char timestamp[16];
-    int fix_valid;
-} eos_gps_data_t;
-
 // Parse standard GPGGA NMEA sentence
 int eos_gps_parse_gga(const char *nmea, eos_gps_data_t *out_data) {
     if (!nmea || !out_data) return -1;
@@ -40,9 +31,6 @@ int eos_gps_parse_gga(const char *nmea, eos_gps_data_t *out_data) {
 
     if (token_idx < 10) return -3; // Incomplete NMEA sentence
 
-    // Time (UTC)
-    strncpy(out_data->timestamp, tokens[1], sizeof(out_data->timestamp) - 1);
-
     // Latitude
     if (strlen(tokens[2]) > 0) {
         double raw_lat = atof(tokens[2]);
@@ -62,13 +50,16 @@ int eos_gps_parse_gga(const char *nmea, eos_gps_data_t *out_data) {
     }
 
     // Fix Quality (0 = invalid, 1 = GPS fix, 2 = DGPS fix)
-    out_data->fix_valid = atoi(tokens[6]);
+    out_data->fix_valid = (atoi(tokens[6]) != 0);
 
     // Number of satellites
-    out_data->sat_count = atoi(tokens[7]);
+    out_data->satellites = atoi(tokens[7]);
 
     // Altitude
     out_data->altitude = atof(tokens[9]);
+
+    // GPGGA carries no speed.
+    out_data->speed_knots = 0.0f;
 
     return 0;
 }
