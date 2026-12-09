@@ -104,10 +104,17 @@ int eos_queue_send(eos_queue_handle_t h, const void *item, uint32_t timeout_ms)
 int eos_queue_send_len(eos_queue_handle_t h, const void *item, size_t len,
                        uint32_t timeout_ms)
 {
-    if (h >= EOS_MAX_QUEUES || !g_q[h].in_use || !item) return EOS_KERN_INVALID;
-    if (len > g_q[h].item_size) return EOS_KERN_INVALID;
+    if (h >= EOS_MAX_QUEUES || !item) return EOS_KERN_INVALID;
 
+    /* in_use and item_size are read under the lock, and again after every
+     * wakeup: eos_queue_delete() wakes blocked senders, and the slot can be
+     * re-created with a smaller item_size before this task runs, which would
+     * make q_put() write past the slot. */
     uint32_t crit = eos_port_enter_critical();
+    if (!g_q[h].in_use || len > g_q[h].item_size) {
+        eos_port_exit_critical(crit);
+        return EOS_KERN_INVALID;
+    }
 
     /* Try to enqueue */
     if (g_q[h].count < g_q[h].capacity) {
@@ -152,6 +159,10 @@ int eos_queue_send_len(eos_queue_handle_t h, const void *item, size_t len,
         eos_port_yield();
 
         crit = eos_port_enter_critical();
+        if (!g_q[h].in_use || len > g_q[h].item_size) {
+            eos_port_exit_critical(crit);
+            return EOS_KERN_INVALID;
+        }
         int still_queued = q_remove_waiter(g_q[h].send_waiters,
                                            &g_q[h].send_waiter_count, caller);
         if (g_q[h].count < g_q[h].capacity) {

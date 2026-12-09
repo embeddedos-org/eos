@@ -349,6 +349,46 @@ static void test_queue_send_waiter_overflow(void) {
     printf("[PASS] queue send waiter overflow\n");
 }
 
+/* ---- Blocked sender whose queue is deleted and re-created smaller ---- */
+
+static eos_queue_handle_t qr_q;
+static int qr_recreated;
+
+static void qr_hook(void)
+{
+    if (qr_recreated) return;
+    qr_recreated = 1;
+    eos_queue_handle_t again;
+    assert(eos_queue_delete(qr_q) == EOS_KERN_OK);   /* wakes the sender */
+    assert(eos_queue_create(&again, 8, 1) == EOS_KERN_OK);
+    assert(again == qr_q);                           /* same slot, 8-byte items */
+}
+
+/* The woken sender must re-validate the queue: copying its 16-byte message
+ * into the re-created queue's 8-byte slot wrote past the slot (the zero-fill
+ * length underflowed). It now fails with EOS_KERN_INVALID and stores nothing. */
+static void test_queue_send_after_delete_and_recreate(void) {
+    eos_kernel_init();
+    assert(eos_queue_create(&qr_q, 16, 1) == EOS_KERN_OK);
+    uint8_t msg[16];
+    memset(msg, 0x5A, sizeof(msg));
+    assert(eos_queue_send(qr_q, msg, EOS_NO_WAIT) == EOS_KERN_OK);   /* full */
+
+    int sender = eos_task_create("qr", test_entry, NULL, 10, 512);
+    assert(sender >= 0);
+    eos_task_set_current_internal((eos_task_handle_t)sender);
+    qr_recreated = 0;
+    q7_yield_hook = qr_hook;
+    int rc = eos_queue_send_len(qr_q, msg, sizeof(msg), EOS_WAIT_FOREVER);
+    q7_yield_hook = NULL;
+
+    assert(qr_recreated);
+    assert(rc == EOS_KERN_INVALID);
+    assert(eos_queue_is_empty(qr_q));
+    assert(eos_queue_delete(qr_q) == EOS_KERN_OK);
+    printf("[PASS] blocked sender re-validates a re-created queue\n");
+}
+
 /* ---- Stale send-waiter after a timeout/wakeup race ---- */
 
 static eos_queue_handle_t q8_q;
@@ -873,6 +913,7 @@ int main(void) {
     RUN(test_queue_send_len_reads_only_len_bytes);
     RUN(test_queue_full);
     RUN(test_queue_send_waiter_overflow);
+    RUN(test_queue_send_after_delete_and_recreate);
     RUN(test_queue_no_stale_send_waiter);
     RUN(test_wait_forever_survives_a_stolen_wakeup);
     RUN(test_task_stats);

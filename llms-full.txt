@@ -1260,6 +1260,7 @@ blocked tasks, so priority inversion is bounded. See
 |----------|-------------|
 | `eos_queue_create(out, item_size, capacity)` | Create queue. Returns `EOS_KERN_NO_MEMORY` if `item_size * capacity` exceeds the 1024-byte backing store (checked without overflowing `size_t`). |
 | `eos_queue_send(handle, item, timeout_ms)` | Send item to queue. |
+| `eos_queue_send_len(handle, item, len, timeout_ms)` | Send a message of `len` bytes (at most the item size); the rest of the slot is zero-filled, so nothing past the sender's buffer is read. |
 | `eos_queue_receive(handle, item, timeout_ms)` | Receive item from queue. |
 | `eos_queue_count(handle)` | Get current queue depth. |
 

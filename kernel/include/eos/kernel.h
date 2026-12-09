@@ -255,7 +255,8 @@ int eos_queue_send(eos_queue_handle_t handle, const void *item, uint32_t timeout
  * @param len        Bytes to read from @p item; at most the item size.
  * @param timeout_ms As for eos_queue_send().
  * @return EOS_KERN_OK, or EOS_KERN_INVALID (bad handle, NULL item,
- *         len > item size), EOS_KERN_FULL, EOS_KERN_TIMEOUT,
+ *         len > item size, or the queue was deleted while this task was
+ *         blocked on it), EOS_KERN_FULL, EOS_KERN_TIMEOUT,
  *         EOS_KERN_NO_MEMORY as for eos_queue_send().
  *
  * Example:
