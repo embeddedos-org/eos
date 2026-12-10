@@ -471,7 +471,92 @@ TEST(test_pinch_out)
     ASSERT(capture_count == 1);
 }
 
+/* ---- the first finger of a pinch lifting first ---------------------- */
+
+/* The pinch branch needs pts[0].pressed, so a sample in which the FIRST
+ * point has lifted while the second is still down falls through to the
+ * single-finger machine with pressed=false. That released GS_LONG_HELD
+ * while a finger was still on the glass, and the finger still down was
+ * then taken as a new touch whose release emitted a spurious TAP. */
+TEST(test_pinch_first_finger_lifting_first_is_not_a_tap)
+{
+    reset();
+    eos_ui_on_gesture(0xFFFFFFFF, capture_cb, NULL);
+
+    s_mock_tick = 0;
+    eos_touch_point_t pts[2];
+    pts[0] = pt(100, 100, true);
+    pts[1] = pt(200, 100, true);
+    eos_ui_gesture_feed(pts, 2);
+
+    s_mock_tick = 50;
+    pts[0] = pt(75, 100, true);
+    pts[1] = pt(325, 100, true);
+    eos_ui_gesture_feed(pts, 2);
+
+    ASSERT(capture_count == 1);
+    ASSERT(captured[0].type == EOS_GESTURE_PINCH_OUT);
+
+    /* First point lifts, second is still pressed. */
+    s_mock_tick = 80;
+    pts[0] = pt(75, 100, false);
+    pts[1] = pt(325, 100, true);
+    eos_ui_gesture_feed(pts, 2);
+
+    /* The controller now reports only the remaining finger. */
+    s_mock_tick = 100;
+    eos_touch_point_t rem = pt(325, 100, true);
+    eos_ui_gesture_feed(&rem, 1);
+    s_mock_tick = 120;
+    rem = pt(325, 100, false);
+    eos_ui_gesture_feed(&rem, 1);
+
+    ASSERT(capture_count == 1);
+}
+
+/* ---- a zero-point sample is the end of the gesture ------------------ */
+
+/* A controller that reports the final lift as "no points" left the
+ * machine parked in GS_LONG_HELD, because feed() returned on count == 0
+ * before the state machine ran. The next whole touch was then swallowed:
+ * it emitted no gesture at all. */
+TEST(test_zero_point_sample_ends_a_pinch)
+{
+    reset();
+    eos_ui_on_gesture(0xFFFFFFFF, capture_cb, NULL);
+
+    s_mock_tick = 0;
+    eos_touch_point_t pts[2];
+    pts[0] = pt(100, 100, true);
+    pts[1] = pt(200, 100, true);
+    eos_ui_gesture_feed(pts, 2);
+
+    s_mock_tick = 50;
+    pts[0] = pt(75, 100, true);
+    pts[1] = pt(325, 100, true);
+    eos_ui_gesture_feed(pts, 2);
+
+    ASSERT(capture_count == 1);
+    ASSERT(captured[0].type == EOS_GESTURE_PINCH_OUT);
+
+    /* Both fingers gone, reported as an empty sample. */
+    s_mock_tick = 80;
+    eos_ui_gesture_feed(pts, 0);
+
+    /* A perfectly ordinary tap afterwards must still be a tap. */
+    s_mock_tick = 400;
+    eos_touch_point_t p = pt(10, 10, true);
+    eos_ui_gesture_feed(&p, 1);
+    s_mock_tick = 430;
+    p = pt(10, 10, false);
+    eos_ui_gesture_feed(&p, 1);
+
+    ASSERT(capture_count == 2);
+    ASSERT(captured[1].type == EOS_GESTURE_TAP);
+}
+
 /* ---- pinch in ------------------------------------------------------- */
+
 
 TEST(test_pinch_in)
 {
@@ -756,6 +841,8 @@ int main(void)
     run_test_swipe_down();
     run_test_small_movement_is_tap_not_swipe();
     run_test_pinch_out();
+    run_test_pinch_first_finger_lifting_first_is_not_a_tap();
+    run_test_zero_point_sample_ends_a_pinch();
     run_test_pinch_in();
     run_test_pinch_below_threshold_no_event();
     run_test_zero_count_noop();
@@ -766,7 +853,7 @@ int main(void)
     run_test_multiple_callbacks_selective_delivery();
     run_test_diagonal_dominant_axis();
 
-    tests_run = 26;
+    tests_run = 28;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
