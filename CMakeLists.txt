@@ -143,10 +143,15 @@ target_link_libraries(eos_kernel PUBLIC eos_hal)
 # ====================================================================
 add_library(eos_drivers STATIC
     drivers/src/driver_framework.c
+    # GPGGA parser: driver-tier TU, built here (it was compiled by no
+    # target before PR-EOS-9); the GPRMC parser stays in eos_gps and
+    # both share eos_gps_data_t from include/eos/gps_data.h.
+    drivers/src/gps_nmea.c
 )
 
 target_include_directories(eos_drivers PUBLIC
     ${EoS_SOURCE_DIR}/drivers/include
+    ${EoS_SOURCE_DIR}/include
 )
 
 target_link_libraries(eos_drivers PUBLIC eos_hal)

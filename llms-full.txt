@@ -809,19 +809,25 @@ part of the present architecture until a PR removes them:
   `include/eos/` for every target; `pkg/include/eos/package.h`
   is on no target's include path and has diverged (69 lines
   against 114). `eos/gps_nmea.h` is G-2.
-- **G-2 Duplicate GPS API.** `drivers/include/eos/gps_nmea.h`
-  (15 lines, `eos_gps_parse_gga`, `int fix_valid`,
-  `sat_count`) vs `services/gps/include/eos/gps_nmea.h`
-  (48 lines, `eos_gps_parse_gprmc`, `bool fix_valid`,
-  `satellites`, `speed_knots`) — same type name
-  `eos_gps_data_t`, different layouts; implementations exist
-  in both `drivers/src/gps_nmea.c` and
-  `services/gps/src/gps_nmea.c`. Only the services one is
-  built: `drivers/src/gps_nmea.c` is compiled by no target and
-  `eos_gps_parse_gga` has no caller. Its header still sits on
-  `eos_drivers`' public include path, so a target that links
-  both `eos_drivers` and `eos_gps` gets whichever directory
-  comes first.
+- **G-2 Duplicate GPS API — closed (#429).** The two headers
+  used to define incompatible `eos_gps_data_t` layouts
+  (`int fix_valid` / `sat_count` / `timestamp[16]` in
+  `drivers/include/eos/gps_nmea.h` vs `bool fix_valid` /
+  `satellites` / `speed_knots` in
+  `services/gps/include/eos/gps_nmea.h`), and the GPGGA parser
+  in `drivers/src/gps_nmea.c` was compiled by no target. The
+  single shared struct now lives in `include/eos/gps_data.h`,
+  which both headers include downward; each declares only its
+  own parser (`eos_gps_parse_gga`, built into `eos_drivers`;
+  `eos_gps_parse_gprmc`, built into `eos_gps`), and both
+  parsers range-check coordinates through the one
+  `eos_gps_coord_from_nmea()` helper in that header. Residual:
+  the two headers still share the basename `eos/gps_nmea.h`,
+  so a target linking both `eos_drivers` and `eos_gps` sees
+  whichever directory comes first on its include path — the
+  type is identical either way, but only that tier's parser
+  declaration is visible unless the other header is included
+  by path.
 - **G-3 Orphaned HAL implementation.** `hal/src/hal_extended.c`
   is compiled by no target in the root build.
 - **G-4 Two driver frameworks.** `drivers/include/eos/driver.h`
@@ -1100,7 +1106,7 @@ concurrent sweep — see the coherency review for the record).
 | HAL dispatch, backends, stubs | `hal/include/eos/hal.h`, `hal_extended.h`; `hal/src/hal_common.c`, `hal_linux.c`, `hal_extended_stubs.c`; tree listing for `hal_extended.c` non-inclusion + root `CMakeLists.txt` target sources |
 | Net / MQTT / HTTP / mDNS truth table | `net/include/eos/net.h`; `net/src/net.c` (incl. `TODO(#199 slice 3)`); `net/src/net_posix.c`; `docs/eos-mqtt-client-design.md`; `docs/adr/ADR-014-tcpip-via-lwip.md` |
 | Config collision, product reachability | `include/eos/eos_config.h` (42 profile branches) vs `products/` tree count (48) vs root `CMakeLists.txt` cache string (41 names) |
-| Guard collisions, duplicate headers | `core/include/eos/config.h`; `include/eos/package.h` vs `pkg/include/eos/package.h` (`diff` — diverged); `drivers/include/eos/gps_nmea.h` vs `services/gps/include/eos/gps_nmea.h` (`diff` — incompatible) |
+| Guard collisions, duplicate headers | `core/include/eos/config.h`; `include/eos/package.h` vs `pkg/include/eos/package.h` (`diff` — diverged); `drivers/include/eos/gps_nmea.h` vs `services/gps/include/eos/gps_nmea.h` (shared `eos_gps_data_t` in `include/eos/gps_data.h` since #429) |
 | Guard uniqueness; which duplicate header is in use (re-read 2026-11-15, #260) | `tests/check_include_guards.cmake` over the tree with #260 applied (124 tracked headers, 120 guards, each used once; at `dc4a40ed` it reported the three collisions); compiler dependency lists of the 130 translation units of the default host build with tests at `dc4a40ed` (0 included both config headers — `tests/test_config_headers.c`, added by #260, is now the one that does; 0 reach `pkg/include/eos/package.h` or `drivers/include/eos/gps_nmea.h`); `pkg/CMakeLists.txt`; root `CMakeLists.txt` `eos_drivers` |
 | Driver frameworks | `drivers/include/eos/driver.h` vs `drivers.h`; root `CMakeLists.txt` `eos_drivers` sources |
 | Crypto stub posture | `services/crypto/include/eos/crypto.h`; `services/crypto/src/rsa_ecc_sha512.c` (fail-closed guard) |

@@ -329,7 +329,7 @@ add_test(NAME test_gps COMMAND test_gps)
 
 # --- test_gps_nmea_unified: both GPS headers + GGA/GPRMC on one struct ---
 add_executable(test_gps_nmea_unified test_gps_nmea_unified.c)
-target_link_libraries(test_gps_nmea_unified PRIVATE eos_gps)
+target_link_libraries(test_gps_nmea_unified PRIVATE eos_gps eos_drivers)
 if(UNIX AND NOT APPLE)
     target_link_libraries(test_gps_nmea_unified PRIVATE m)
 endif()
