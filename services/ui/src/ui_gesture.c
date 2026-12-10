@@ -69,7 +69,11 @@ typedef enum {
     GS_TOUCH_DOWN,
     GS_MOVING,
     GS_WAIT_DOUBLE,
-    GS_LONG_HELD,       /* long press reported; finger still down */
+    /* Wait-for-release. Two causes, one meaning: a long press has been
+     * reported, or two fingers are down. In both cases the gesture is
+     * already decided and nothing more is emitted until every finger
+     * is off the glass. (Named for the first cause it had.) */
+    GS_LONG_HELD,
 } gesture_state_t;
 
 static struct {

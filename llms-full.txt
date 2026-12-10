@@ -467,7 +467,7 @@ toolchain:
 > every item there carries a `[PLANNED — source: …]` marker naming
 > the eos document it comes from. Nothing planned is stated as fact.
 > Maturity words (`Planned`, `Experimental`, `Implemented`,
-> `Validated`) are used in the §25 sense defined in `STATUS.md`.
+> `Validated`) are used in the §25 sense defined in `docs/process/STATUS.md`.
 >
 > Snapshot this document was written against: eos `master` at the
 > 2026-11-01 foundation-review snapshot (see appendix). The document
@@ -513,13 +513,13 @@ shared seam:
    i.e. half B models half A as one of its output kinds
    (`linux` / `rtos` / `hybrid`, `core/include/eos/types.h`).
 
-**Repository maturity (from `STATUS.md`, §25): Experimental
+**Repository maturity (from `docs/process/STATUS.md`, §25): Experimental
 overall.** Nothing in eos has been observed to boot on hardware;
 no latency, throughput, or power figure is published. Host
-evidence recorded in `STATUS.md` (measured 2026-08-29): `ctest`
+evidence recorded in `docs/process/STATUS.md` (measured 2026-08-29): `ctest`
 28/28 pass; Cortex-M4 cross-build produces 23 static libraries,
 15.8 KB flash / 26.0 KB RAM by `arm-none-eabi-size -t`. Those are
-`STATUS.md`'s recorded measurements, not re-measurements by this
+`docs/process/STATUS.md`'s recorded measurements, not re-measurements by this
 draft.
 
 ## 2. System map (present state)
@@ -610,7 +610,7 @@ Two structural facts a consumer must know:
 - **`systems/` straddles the halves.** It builds
   `libeos_systems.a` (rootfs/image/firmware assembly — Half B
   output machinery) and is listed with the RTOS libraries in
-  `STATUS.md`'s packaging row. Treat it as Half B machinery that
+  `docs/process/STATUS.md`'s packaging row. Treat it as Half B machinery that
   ships as a library.
 
 ### 3.2 The second kernel-adjacent surface: compat layers
@@ -660,7 +660,7 @@ document.
   whose functions return `-1`. A partial real implementation
   file, `hal/src/hal_extended.c`, exists in the tree but is not
   compiled by the root build (gap G-3). Maturity: **Planned**
-  (`STATUS.md`).
+  (`docs/process/STATUS.md`).
 
 ## 5. Half B — build & system tool: components (present state)
 
@@ -672,7 +672,7 @@ document.
 | Backends | `backends/src/` | One adapter TU per external build system: `cmake`, `ninja`, `make`, `kbuild`, `autotools`, `buildroot`, `cargo`, `meson`, `freertos`, `nuttx`, `zephyr`; registry in `backends/src/backend.c` — registry API declared in `include/eos/backend.h` (`EosBackend` vtable: configure → build → install → clean) |
 | Packages | `pkg/` (+ `services/pkg/` for the on-device `.eapp` manager) | Metadata, dependency resolution, source fetching (git/tarball, checksum) — declared in the `eos/package.h` header pair (gap G-1). Root entry point for a project: `build.yaml` (name `eos`, version `0.5.0`, backend `cmake`) |
 | Systems | `systems/src/` (`system.c`, `rootfs.c`, `image.c`, `firmware.c`, `docs.c`) | Assembly pipelines per system kind — **scaffold/partial, not working end to end**: Linux (kernel → rootfs → image) is a scaffold: `eos_system_build_kernel()` warns "Kernel build requires kernel source tree — skipping in scaffold" / "Buildroot integration not yet implemented" and still returns `EOS_OK`; the RAW image case creates only an empty zero-filled file plus a partition table (no kernel or rootfs is written into it); `rootfs.c` builds only an FHS skeleton + hostname/fstab, no packages. RTOS (configure → build → firmware bin/elf/hex/uf2) is the real phase. Hybrid runs the Linux phase + one firmware phase per RTOS target and returns — there is no combine step. A working Linux/hybrid image pipeline is planned state (§10). |
-| Toolchains | `toolchains/` | Cross-compile definitions: six CMake toolchain files (`arm-cortex-m4`, `arm-none-eabi-stm32f4`, `arm-none-eabi-r5` exercised per `README.md`; RISC-V and AArch64 files present, unverified per `STATUS.md`) plus YAML toolchain descriptors |
+| Toolchains | `toolchains/` | Cross-compile definitions: six CMake toolchain files (`arm-cortex-m4`, `arm-none-eabi-stm32f4`, `arm-none-eabi-r5` exercised per `README.md`; RISC-V and AArch64 files present, unverified per `docs/process/STATUS.md`) plus YAML toolchain descriptors |
 | Layers | `layers/` | Configuration layering — see §6.2 |
 | Debug | `debug/` → `eos_debug` | GDB stub + core dump (`debug/include/eos/gdb_stub.h`, `coredump.h`) |
 
@@ -705,7 +705,7 @@ and where the counts in the docs have drifted from the tree
 - A descriptor selects memory/peripheral/toolchain facts at
   configure time. **It is not a port and not hardware
   validation**: no board has been observed to boot
-  (`README.md`, `STATUS.md`). Maturity: **Planned**.
+  (`README.md`, `docs/process/STATUS.md`). Maturity: **Planned**.
 
 ### 6.2 Products — feature selection
 
@@ -764,21 +764,21 @@ half. Doxygen comments in headers feed the `Doxyfile` build
 (`INPUT = hal kernel core services drivers power net systems
 include`).
 
-### 7.2 Contract truth table (per `STATUS.md`, cross-read against code)
+### 7.2 Contract truth table (per `docs/process/STATUS.md`, cross-read against code)
 
 | Surface (header) | State | What is actually behind it |
 |---|---|---|
-| Kernel (`kernel.h`) | Experimental | Implemented; `test_kernel` passes per `STATUS.md`. Limits in-header (`EOS_MAX_TASKS` 16, …); `EOS_WAIT_FOREVER 0xFFFFFFFFU`, `EOS_NO_WAIT 0U` |
+| Kernel (`kernel.h`) | Experimental | Implemented; `test_kernel` passes per `docs/process/STATUS.md`. Limits in-header (`EOS_MAX_TASKS` 16, …); `EOS_WAIT_FOREVER 0xFFFFFFFFU`, `EOS_NO_WAIT 0U` |
 | HAL core (`hal.h`) | Experimental | Dispatch + host/RTOS/Win32 backends implemented (§4) |
 | HAL extended (`hal_extended.h`) | **Planned** | Stub TU only in the root build; functions `return -1` (§4) |
 | Sockets (`net.h`, socket section) | Experimental on host / **Planned** on bare metal | Real POSIX mapping in `net_posix.c` (host, non-cross UNIX); freestanding fallback validates args and returns `-1` for connect/send/recv/resolve |
 | MQTT (`net.h`, MQTT section) | Experimental (partial) | Codec (`net/src/mqtt_codec.c`) + connect/disconnect implemented in `net.c` over the `eos_net` socket API; **publish / subscribe / unsubscribe / loop still `return -1`** (in-code `TODO(#199 slice 3)`) |
 | HTTP (`net.h`) | **Planned** | `eos_http_get/post` `return -1` in *all* builds |
 | mDNS (`net.h`) | **Planned** | All entry points `return -1` / no-op in all builds |
-| Crypto (`services/crypto/include/eos/crypto.h`) | Mixed | AES, SHA-256, SHA-512, CRC, Ed25519 implemented (NIST vectors pass per `STATUS.md`); **RSA/ECC sign/verify are stubs that refuse to run** unless built with `EOS_ALLOW_STUB_CRYPTO` — fail-closed by design (`services/crypto/src/rsa_ecc_sha512.c`) |
-| Security (`services/security/include/eos/security.h`) | Experimental | Keystore/ACL implemented per `STATUS.md`; secure-boot verify path exists in `services/security/src/security.c` and is only as strong as the crypto row above |
-| OTA (`services/ota/include/eos/ota.h`) | Experimental | Implemented; `eos_ota_apply()` refuses without a registered authenticator. **Not validated end-to-end against eBoot** (`STATUS.md`) |
-| Filesystem, power, sensor, motor, GPS, UI, init, compat/posix/linux/vxworks surfaces | Experimental (per `STATUS.md` where listed) | Implemented with unit tests named in `STATUS.md`; per-driver/per-service depth varies and is not uniform — see `STATUS.md` for the per-row evidence, which this document does not restate as stronger than it is |
+| Crypto (`services/crypto/include/eos/crypto.h`) | Mixed | AES, SHA-256, SHA-512, CRC, Ed25519 implemented (NIST vectors pass per `docs/process/STATUS.md`); **RSA/ECC sign/verify are stubs that refuse to run** unless built with `EOS_ALLOW_STUB_CRYPTO` — fail-closed by design (`services/crypto/src/rsa_ecc_sha512.c`) |
+| Security (`services/security/include/eos/security.h`) | Experimental | Keystore/ACL implemented per `docs/process/STATUS.md`; secure-boot verify path exists in `services/security/src/security.c` and is only as strong as the crypto row above |
+| OTA (`services/ota/include/eos/ota.h`) | Experimental | Implemented; `eos_ota_apply()` refuses without a registered authenticator. **Not validated end-to-end against eBoot** (`docs/process/STATUS.md`) |
+| Filesystem, power, sensor, motor, GPS, UI, init, compat/posix/linux/vxworks surfaces | Experimental (per `docs/process/STATUS.md` where listed) | Implemented with unit tests named in `docs/process/STATUS.md`; per-driver/per-service depth varies and is not uniform — see `docs/process/STATUS.md` for the per-row evidence, which this document does not restate as stronger than it is |
 | Build-tool API (`core/include/eos/*.h`, `include/eos/backend.h`, `package.h`) | Experimental | The `Eos*`/`EosResult` C API of Half B (§5). Version macro drift exists: `include/eos/quality.h` carries `EOS_API_VERSION` **0.1.0** against project version 0.5.0 (gap G-8) |
 
 **Versioning, honestly:** the project version is 0.5.0
@@ -864,7 +864,7 @@ marked `(eos doc)`.
   `services/ota` (authenticator-gated apply, §7.2) and the
   secure-boot verify path in `services/security`. End-to-end
   validation of that seam against eBoot **has not happened**
-  (`STATUS.md`: OTA "Not validated end-to-end against eBoot").
+  (`docs/process/STATUS.md`: OTA "Not validated end-to-end against eBoot").
 - `DEPLOYMENT.md` (eos doc) pins the trio eos `a9e1b11` /
   eBoot `772f4e2` / ebuild `59a9435` — those SHAs predate the
   current tree and are a record of a past joint state, not a
@@ -950,7 +950,7 @@ marked `(eos doc)`.
 ### 8.6 eNet, EoStudio, and the rest
 
 - **eNet** is, from eos's evidence, a *name for eos's own
-  networking subsystem* (`STATUS.md` lists "Networking (eNet)"
+  networking subsystem* (`docs/process/STATUS.md` lists "Networking (eNet)"
   = `libeos_net.a`) **and** the name of a sibling repo in the
   org (per the org plan, not eos files). Inside eos, eNet ==
   §7.2's net rows. No code in eos imports an external eNet.
@@ -960,7 +960,7 @@ marked `(eos doc)`.
   than described.
 - Other org repos (eSec, eDB, eApps, eBrowser, eOffice, …):
   eos's security/filesystem/etc. *services* carry the
-  corresponding subsystem names (`STATUS.md` rows are labelled
+  corresponding subsystem names (`docs/process/STATUS.md` rows are labelled
   e.g. "Security (eSec)"), but no eos file read for this draft
   establishes a code-level contract with those repos. They are
   recorded here as naming correspondence only.
@@ -978,7 +978,7 @@ marked `(eos doc)`.
 - **Examples.** 13 directories; 10 contain `main.c` +
   `CMakeLists.txt` + `README.md` + `eos.yaml`; 3
   (`demo-linux`, `industrial-gateway`, `motor-controller`)
-  contain only `eos.yaml`. `STATUS.md` records one example
+  contain only `eos.yaml`. `docs/process/STATUS.md` records one example
   verified building/running on host; the other twelve
   unverified.
 - **Docs.** `docs/` is the documentation tree (MkDocs,
@@ -986,9 +986,8 @@ marked `(eos doc)`.
   entry points: root `llms.txt` + `llms-full.txt` (the latter a
   *hand-maintained* concatenation — its header says to update
   it in the same commit as any source change). `docs/book/`
-  holds a book-length manuscript tree and `docs/coverage/`
-  holds committed generated coverage HTML — both are part of
-  the present docs architecture, for better or worse.
+  holds a book-length manuscript tree; generated coverage HTML
+  lives under `docs/coverage/` locally and is no longer committed.
   `mkdocs.yml` itself is stale in places (`repo_url` points
   at `github.com/example/eos`; its nav covers only the
   build-tool docs) — recorded in the coherency review.
@@ -1031,7 +1030,7 @@ means "the repo records this intent", never "this works".
 - **[PLANNED — source: `docs/adr/` index, all status
   Proposed]** The ADR programme itself: ADR-012 cryptographic
   provider selection (the recorded direction for replacing the
-  hand-written crypto and the RSA/ECC stubs — `STATUS.md`
+  hand-written crypto and the RSA/ECC stubs — `docs/process/STATUS.md`
   names Mbed TLS under ADR-012), ADR-013 devicetree via
   libfdt, ADR-015 vendor HAL adapter policy, ADR-016 board/
   feature description via devicetree + Kconfig, ADR-017
@@ -1075,7 +1074,7 @@ means "the repo records this intent", never "this works".
   with its tools listed against the §7 API contracts it wraps
   (the standing rule: the API layer is the contract, MCP
   wraps it).
-- **[PLANNED — source: `README.md` / `STATUS.md` evidence
+- **[PLANNED — source: `README.md` / `docs/process/STATUS.md` evidence
   gaps]** Hardware validation of any board, reproducible
   benchmarks (latency/throughput/power), RISC-V and AArch64
   toolchain verification, and end-to-end OTA validation
@@ -1095,8 +1094,8 @@ concurrent sweep — see the coherency review for the record).
 | Claim area | Files read |
 |---|---|
 | Two halves, build wiring, targets, links, counts | root `CMakeLists.txt`; recursive tree listing (1,058 entries — all counts computed from it); `build.yaml`; `sbom.json`; code search for `EOS_PRODUCT` / `boards` (§1 — 0 hits in half-B dirs / `core/`) |
-| RTOS overview, board/product/example counts as *documented* | `README.md`; `AGENTS.md` |
-| Maturity states, evidence, stub admissions | `STATUS.md` (measured 2026-08-29 per its header — its HAL-backend row is stale vs current `hal.h`/`hal_common.c`, §4 follows the code) |
+| RTOS overview, board/product/example counts as *documented* | `README.md`; `docs/process/AGENTS.md` |
+| Maturity states, evidence, stub admissions | `docs/process/STATUS.md` (measured 2026-08-29 per its header — its HAL-backend row is stale vs current `hal.h`/`hal_common.c`, §4 follows the code) |
 | Kernel surface, wait constants | `kernel/include/eos/kernel.h`; `docs/safety/robot-control-contract.md` §1–§2 (for tick/priority facts read there from `kernel/src/task.c`) |
 | HAL dispatch, backends, stubs | `hal/include/eos/hal.h`, `hal_extended.h`; `hal/src/hal_common.c`, `hal_linux.c`, `hal_extended_stubs.c`; tree listing for `hal_extended.c` non-inclusion + root `CMakeLists.txt` target sources |
 | Net / MQTT / HTTP / mDNS truth table | `net/include/eos/net.h`; `net/src/net.c` (incl. `TODO(#199 slice 3)`); `net/src/net_posix.c`; `docs/eos-mqtt-client-design.md`; `docs/adr/ADR-014-tcpip-via-lwip.md` |

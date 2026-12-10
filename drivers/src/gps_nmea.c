@@ -21,12 +21,21 @@ int eos_gps_parse_gga(const char *nmea, eos_gps_data_t *out_data) {
     strncpy(buf, nmea, sizeof(buf) - 1);
     buf[sizeof(buf) - 1] = '\0';
 
+    /* Split on commas preserving empty fields.  strtok() collapses
+     * consecutive delimiters, which shifts field indices when any NMEA
+     * field is empty — a normal condition during a no-fix state. */
     char *tokens[20];
     int token_idx = 0;
-    char *token = strtok(buf, ",");
-    while (token && token_idx < 20) {
-        tokens[token_idx++] = token;
-        token = strtok(NULL, ",");
+    char *p = buf;
+    while (p && token_idx < 20) {
+        tokens[token_idx++] = p;
+        char *comma = strchr(p, ',');
+        if (comma) {
+            *comma = '\0';
+            p = comma + 1;
+        } else {
+            break;
+        }
     }
 
     if (token_idx < 10) return -3; // Incomplete NMEA sentence
