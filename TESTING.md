@@ -65,4 +65,4 @@ Report results with actual command output, not a summary. State the number
 passed, failed and skipped. A skipped test is not a passing test.
 
 Any test that could not be run in this environment is named, with the reason,
-and marked `NOT RUN` or `UNKNOWN` per [VERIFY.md](./VERIFY.md).
+and marked `NOT RUN` or `UNKNOWN` per [VERIFY.md](docs/process/VERIFY.md).

@@ -152,6 +152,50 @@ static void test_zephyr_install_copies_elf_fallback(void) {
     assert(file_exists(expected));
 }
 
+#ifndef _WIN32
+/* zephyr_build must hand the job count to the build tool. Arguments after
+ * "--" are CMake options to west, so "west build -d <dir> -- -j4" re-ran
+ * CMake with "-j4", which CMake rejects ("Unknown argument -j4"). A fake
+ * west on PATH records the arguments it was given. */
+static void test_zephyr_build_passes_jobs_to_build_tool(void) {
+    EosBackend b;
+    char cwd[1024], bindir[2100], west[2200], log[2100], build[1024];
+    char script[2400], line[1024], path_env[8192];
+    int saw_separator = 0, saw_build_opt = 0;
+
+    assert(getcwd(cwd, sizeof(cwd)) != NULL);
+    snprintf(bindir, sizeof(bindir), "%s/%s/zephyr-west-bin", cwd, g_root);
+    snprintf(west, sizeof(west), "%s/west", bindir);
+    snprintf(log, sizeof(log), "%s/%s/zephyr-west.log", cwd, g_root);
+    join(build, sizeof(build), g_root, "zephyr-build-b");
+    snprintf(script, sizeof(script),
+             "#!/bin/sh\nprintf '%%s\\n' \"$@\" > '%s'\n", log);
+    write_file(west, script);
+
+    const char *old_path = getenv("PATH");
+    char saved_path[4096];
+    snprintf(saved_path, sizeof(saved_path), "%s", old_path ? old_path : "");
+    snprintf(path_env, sizeof(path_env), "%s:%s", bindir, saved_path);
+    setenv("PATH", path_env, 1);
+
+    eos_backend_zephyr_init(&b);
+    EosResult res = b.build(&b, build, 3);
+    setenv("PATH", saved_path, 1);
+    assert(res == EOS_OK);
+
+    FILE *f = fopen(log, "r");
+    assert(f != NULL);
+    while (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\n")] = '\0';
+        if (strcmp(line, "--") == 0) saw_separator = 1;
+        if (strcmp(line, "--build-opt=-j3") == 0) saw_build_opt = 1;
+    }
+    fclose(f);
+    assert(!saw_separator);
+    assert(saw_build_opt);
+}
+#endif
+
 /* --- buildroot --- */
 static void test_buildroot_install_missing_images(void) {
     EosBackend b;
@@ -242,6 +286,9 @@ int main(void) {
     TEST(test_cargo_install_copies_executables);
     TEST(test_zephyr_install_missing_artifacts);
     TEST(test_zephyr_install_copies_elf_fallback);
+#ifndef _WIN32
+    TEST(test_zephyr_build_passes_jobs_to_build_tool);
+#endif
     TEST(test_buildroot_install_missing_images);
     TEST(test_buildroot_install_copies_images);
     TEST(test_nuttx_install_missing_artifacts);

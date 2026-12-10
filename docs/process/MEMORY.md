@@ -20,8 +20,8 @@ already settled, or repeat a mistake that was already made.
 - Anything derivable by reading the code.
 - Anything in the git log.
 - Task status — that is [TASKS.md](./TASKS.md).
-- Standards — those are [QUALITY.md](./QUALITY.md),
-  [TESTING.md](./TESTING.md) and [SECURITY-STANDARDS.md](./SECURITY-STANDARDS.md).
+- Standards — those are [QUALITY.md](../QUALITY.md),
+  [TESTING.md](../TESTING.md) and [SECURITY-STANDARDS.md](../SECURITY-STANDARDS.md).
 
 ## Decisions
 

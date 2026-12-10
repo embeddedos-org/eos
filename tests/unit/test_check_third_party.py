@@ -60,7 +60,27 @@ def test_name_inside_an_ordinary_word_is_not_a_mention(tmp_path):
 
 def test_name_followed_by_punctuation_or_a_path_is_a_mention(tmp_path):
     directory = make_dependency(tmp_path, "mbedtls")
-    for notice in ("mbedtls, 3.6.0, Apache-2.0\n",
-                   "see third_party/mbedtls/LICENSE\n",
-                   "(mbedtls)\n"):
+    for notice in ("  mbedtls, 3.6.0, Apache-2.0\n",
+                   "  see third_party/mbedtls/LICENSE\n",
+                   "  (mbedtls)\n"):
         assert notice_problems(check_dependency(directory, notice)) == [], notice
+
+
+def test_prose_mention_is_not_an_inventory_entry(tmp_path):
+    """The real NOTICE says "machine-learning model weights" in its prose.
+
+    A dependency named 'model' was satisfied by that sentence: the name
+    appears as a whole word, just not as an entry. Inventory entries are
+    indented and the prose is not, so the entry has to be on an indented
+    line.
+    """
+    directory = make_dependency(tmp_path, "model")
+    notice = REPO_ROOT.joinpath("NOTICE").read_text(encoding="utf-8")
+    assert "machine-learning model weights" in notice, "NOTICE prose changed"
+    assert len(notice_problems(check_dependency(directory, notice))) == 1
+
+
+def test_an_indented_entry_is_a_mention(tmp_path):
+    directory = make_dependency(tmp_path, "model")
+    notice = "Third-party components\n\n  model  1.0  Bespoke\n"
+    assert notice_problems(check_dependency(directory, notice)) == []
