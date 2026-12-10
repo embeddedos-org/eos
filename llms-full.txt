@@ -743,9 +743,9 @@ today, stated plainly:
 
 ### 7.1 What the contract surface is
 
-There is **no single contract directory and no published
-stability policy in the repo**. The de-facto contract surface
-is the union of:
+There is **no single contract directory**; the published
+stability policy is `docs/api-versioning-policy.md`. The
+de-facto contract surface is the union of:
 
 - `include/eos/*.h` — `eos_config.h` (feature/product config),
   `backend.h`, `package.h`, `quality.h`, `eos_windows.h`;
