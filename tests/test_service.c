@@ -174,8 +174,24 @@ static void test_svc_rejects_names_that_do_not_fit(void) {
     assert(eos_svc_find(&mgr, longest) != NULL);
 
     assert(eos_svc_register(&mgr, "app", &ops) == 0);
+    EosService *app = eos_svc_find(&mgr, "app");
+    assert(app != NULL);
+
+    /* The rejected dependency must not be RECORDED, not merely reported.
+     * Truncated to EOS_SVC_NAME_MAX - 1 bytes it is exactly `longest`, so
+     * a stored copy would quietly resolve to a real service and satisfy
+     * the dependency rather than block it. */
     assert(eos_svc_add_dependency(&mgr, "app", too_long) == -1);
+    assert(app->dep_count == 0);
+
     assert(eos_svc_add_dependency(&mgr, "app", longest) == 0);
+    assert(app->dep_count == 1);
+
+    /* And the accepted one must really gate the start: without this the
+     * test would pass even if the dependency had never been stored,
+     * because `longest` is started first and an empty dependency list is
+     * trivially satisfied. */
+    assert(eos_svc_start(&mgr, "app") == -1);
     assert(eos_svc_start(&mgr, longest) == 0);
     assert(eos_svc_start(&mgr, "app") == 0);
 
