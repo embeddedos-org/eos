@@ -69,7 +69,11 @@ typedef enum {
     GS_TOUCH_DOWN,
     GS_MOVING,
     GS_WAIT_DOUBLE,
-    GS_LONG_HELD,       /* long press reported; finger still down */
+    /* Wait-for-release. Two causes, one meaning: a long press has been
+     * reported, or two fingers are down. In both cases the gesture is
+     * already decided and nothing more is emitted until every finger
+     * is off the glass. (Named for the first cause it had.) */
+    GS_LONG_HELD,
 } gesture_state_t;
 
 static struct {
@@ -112,9 +116,28 @@ static int32_t dist2(int16_t x1, int16_t y1, int16_t x2, int16_t y2)
 /* Called from ui_touch_drv.c every time touch data arrives. */
 void eos_ui_gesture_feed(const eos_touch_point_t *pts, uint8_t count)
 {
-    if (count == 0) return;
+    /* An empty sample is the end of the gesture, not a sample to ignore.
+     * A controller that reports the final lift as "no points" would
+     * otherwise leave the machine parked in GS_LONG_HELD, and the whole
+     * of the next touch would be swallowed. */
+    if (count == 0) {
+        s_gs.initial_dist2 = 0;
+        if (s_gs.state == GS_LONG_HELD)
+            s_gs.state = GS_IDLE;
+        s_gs.was_pressed = false;
+        return;
+    }
 
     bool pressed = pts[0].pressed;
+    /* The pinch branch below needs pts[0] down, so a sample in which the
+     * first finger has lifted while another is still on the glass reaches
+     * the single-finger machine with pressed == false. Ending the
+     * wait-for-lift on that would take the finger still down as a new
+     * touch, and its release would emit a spurious TAP. */
+    bool any_pressed = false;
+    for (uint8_t i = 0; i < count; i++) {
+        if (pts[i].pressed) { any_pressed = true; break; }
+    }
     int16_t x = (int16_t)pts[0].x;
     int16_t y = (int16_t)pts[0].y;
     uint32_t now = lv_tick_get();
@@ -135,6 +158,12 @@ void eos_ui_gesture_feed(const eos_touch_point_t *pts, uint8_t count)
                 s_gs.initial_dist2 = d;
             }
         }
+        /* A two-finger touch is not a tap or a swipe: wait for the fingers
+         * to lift, as after a long press. Without this the one finger left
+         * down when the other lifted started a new touch, and its release
+         * emitted a TAP. */
+        s_gs.state = GS_LONG_HELD;
+        s_gs.last_tap_tick = 0;
         return;
     }
     s_gs.initial_dist2 = 0;
@@ -217,7 +246,7 @@ void eos_ui_gesture_feed(const eos_touch_point_t *pts, uint8_t count)
         case GS_LONG_HELD:
             s_gs.cur_x = x;
             s_gs.cur_y = y;
-            if (!pressed)
+            if (!any_pressed)
                 s_gs.state = GS_IDLE;
             break;
 

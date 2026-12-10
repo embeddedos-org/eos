@@ -81,6 +81,10 @@ static uint32_t s_kdepth[EOS_SMP_CORES];
 
 /* Compare-and-swap with S32C1I: stores @p desired if *addr == @p expected;
  * returns the value *addr held. */
+/* cppcheck-suppress constParameterPointer
+ * S32C1I stores through addr. cppcheck sees it only as an "a" input operand
+ * of the asm and concludes the target is never written, but a const target
+ * cannot be compare-and-swapped. Only EOS_SMP_CORES=2 compiles this. */
 static inline uint32_t cas32(volatile uint32_t *addr, uint32_t expected, uint32_t desired)
 {
     __asm volatile ("wsr.scompare1 %2\n\t"
@@ -149,6 +153,7 @@ extern void eos_xtensa_task_returned(void);
  * window increment (1, for CALL4); RETW keeps the PC's own top bits, which
  * are the same 0b01 for every IRAM address.
  */
+// cppcheck-suppress constParameterPointer ; signature fixed by kernel/include/eos/arch.h
 uint32_t *eos_port_init_stack(uint32_t *stack_top, void (*entry)(void *), void *arg)
 {
     uintptr_t top = (uintptr_t)stack_top & ~(uintptr_t)15U;
