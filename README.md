@@ -22,7 +22,7 @@ bootloader), [eAI](https://github.com/embeddedos-org/eAI) (on-device AI), and
 
 ## Status
 
-Every subsystem carries a §25 maturity state in [`STATUS.md`](STATUS.md), with
+Every subsystem carries a §25 maturity state in [`STATUS.md`](docs/process/STATUS.md), with
 the evidence behind it. The repository as a whole is **Experimental**.
 
 Two things worth knowing before building on it:
@@ -90,7 +90,7 @@ cmake --build build/arm --parallel
 `toolchains/` carries six toolchain files. Three are exercised on every
 release: `arm-cortex-m4`, `arm-none-eabi-stm32f4` and `arm-none-eabi-r5`, which
 produce `armv7e-m` and `armv7` objects. The RISC-V and AArch64 files exist but
-are unverified — see [`STATUS.md`](STATUS.md).
+are unverified — see [`STATUS.md`](docs/process/STATUS.md).
 
 Footprint of the full library set on Cortex-M4, via `arm-none-eabi-size -t`:
 **15.8 KB flash, 26.0 KB RAM**.
@@ -126,7 +126,7 @@ resolver assertions are unchanged.
 
 - [`GETTING_STARTED.md`](GETTING_STARTED.md) — from host build to flashing an nRF52 or STM32
 - [`examples/`](examples/) — runnable example applications
-- [`AGENTS.md`](AGENTS.md) — repo orientation map (targets, options, file map, gotchas)
+- [`AGENTS.md`](docs/process/AGENTS.md) — repo orientation map (targets, options, file map, gotchas)
 - [`DEPLOYMENT.md`](DEPLOYMENT.md) — deployment notes
 - [`docs/`](docs/) — full documentation set (`mkdocs.yml`); API docs via `Doxyfile`
 - [`docs/architecture.md`](docs/architecture.md) — canonical living architecture document: present state verified from code, planned state marked, updated by PR when architecture-level changes land

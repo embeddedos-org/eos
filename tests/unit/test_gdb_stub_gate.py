@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 EoS Project
 
-"""The GDB stub is compiled out by default and has no authentication.
+"""The GDB stub is compiled out by default and authenticates where enabled.
 
 The stub (debug/src/gdb_stub.c) used to be compiled into libeos_debug.a in
 every build with no flag anywhere: no product profile enabled it and no
@@ -18,8 +18,12 @@ The gate, pinned here in the source:
   so test_debug can still exercise the stub. A production build must
   never define it.
 - Where the stub is enabled, memory access is range-checked against
-  explicitly registered ranges (default: none, deny all), and the header
-  states plainly that there is no authentication.
+  explicitly registered ranges (default: none, deny all), and every
+  session must authenticate first: the first packet is QAuth:<hex-token>,
+  decided by the backend registered with eos_gdb_set_auth(), and with no
+  backend registered -- the default -- no session can authenticate. The
+  stub is fail-closed; EOS_GDB_REQUIRE_AUTH (default 1) is the escape
+  hatch for a trusted point-to-point link only.
 """
 
 import re
@@ -81,12 +85,35 @@ def test_stub_is_enabled_only_for_test_builds():
             "a production build must never define it"
 
 
-def test_header_states_there_is_no_authentication():
+def test_header_documents_the_auth_gate():
     text = STUB_H.read_text(encoding="utf-8")
     assert "EOS_ENABLE_GDB_STUB" in text, \
         "gdb_stub.h does not document the gate"
-    assert re.search(r"[Nn]o authentication", text), \
-        "gdb_stub.h does not state that the stub has no authentication"
+    assert "QAuth" in text, \
+        "gdb_stub.h does not document the QAuth packet"
+    assert "eos_gdb_set_auth" in text, \
+        "gdb_stub.h does not document the auth backend"
+    assert re.search(r"[Ff]ail-closed", text), \
+        "gdb_stub.h does not state that the stub is fail-closed with no backend"
+    assert "no authentication" not in text.lower(), \
+        "gdb_stub.h still claims there is no authentication -- the gate landed, the doc did not"
+
+
+def test_require_auth_defaults_on_in_eos_config():
+    text = CONFIG_H.read_text(encoding="utf-8")
+    m = re.search(r"#ifndef EOS_GDB_REQUIRE_AUTH\s*\n#define EOS_GDB_REQUIRE_AUTH\s+(\d)", text)
+    assert m, "EOS_GDB_REQUIRE_AUTH has no default in include/eos/eos_config.h"
+    assert m.group(1) == "1", "EOS_GDB_REQUIRE_AUTH must default to 1"
+
+
+def test_auth_gate_is_in_the_dispatch_loop():
+    text = _text(STUB_C)
+    assert "handle_auth" in text, "no QAuth handler in gdb_stub.c"
+    assert "eos_gdb_set_auth" in text, "no auth registration in gdb_stub.c"
+    assert "eos_gdb_is_authenticated" in text, "no authenticated query in gdb_stub.c"
+    assert re.search(r"EOS_GDB_REQUIRE_AUTH\s*&&\s*!stub->authenticated", text), \
+        "the dispatch loop does not gate packets on authentication"
+    assert "QAuth:" in text, "the dispatch loop does not recognise QAuth"
 
 
 def test_memory_hooks_are_range_checked():

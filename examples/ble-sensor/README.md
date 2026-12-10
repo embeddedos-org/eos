@@ -35,13 +35,17 @@ cmake -B build \
   -DEOS_PRODUCT=iot
 cmake --build build
 
-# Host build (simulated peripherals)
-cmake -B build -DEOS_PRODUCT=iot
+# Host build: compile check only. There is no host port for eos_kernel,
+# so no kernel example links on the host and this build produces no binary
+# -- it keeps main.c compiling (see CMakeLists.txt). Run it on target
+# hardware (nRF52840 or any BLE-capable MCU).
+cmake -B build
 cmake --build build
-./build/ble-sensor
 ```
 
 ## Expected output
+
+On target hardware:
 
 ```
 [ble-sensor] BLE advertising as 'EoS-Sensor'
