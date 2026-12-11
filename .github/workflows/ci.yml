@@ -254,11 +254,19 @@ jobs:
       - name: Install tools
         run: sudo apt-get install -y cppcheck clang-tidy
       - name: cppcheck
+        # There is no top-level src/: cppcheck stopped with "could not find
+        # or open any of the paths given" and analysed nothing. Scan the
+        # directories cmake/cppcheck.cmake scans, with its include paths.
         run: |
           cppcheck --enable=all --error-exitcode=1 \
             --suppress=missingIncludeSystem \
             --suppress=unusedFunction \
-            -I include/ src/ 2>&1 | tee cppcheck.log
+            -I include/ -I hal/include/ -I kernel/include/ -I drivers/include/ \
+            -I services/crypto/include/ -I services/security/include/ \
+            -I services/sensor/include/ -I services/motor/include/ \
+            -I services/ota/include/ -I services/filesystem/include/ \
+            -I net/include/ -I power/include/ -I core/include/ -I debug/include/ \
+            kernel/ hal/ services/ drivers/ net/ power/ core/ 2>&1 | tee cppcheck.log
         continue-on-error: true
       - name: Upload analysis report
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
