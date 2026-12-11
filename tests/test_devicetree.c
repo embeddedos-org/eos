@@ -371,6 +371,30 @@ static void test_rejects_second_root(void)
     free(dt); free(dtb);
 }
 
+/*
+ * The mirror of the case above: a blob with NO root node at all. The struct
+ * block is nothing but FDT_END, so the "every opened node was closed" check
+ * (depth == 0) is satisfied vacuously. That used to return success with
+ * dt->root left NULL, and every later lookup then returned NULL on a tree the
+ * caller had been told was good.
+ */
+static void test_rejects_rootless_blob(void)
+{
+    printf("test_rejects_rootless_blob:\n");
+    static Blob st, str;
+    b_reset(&st); b_reset(&str);
+    (void)b_str(&str, "model");   /* keep the strings block non-empty */
+
+    b_u32(&st, EOS_DT_END);
+
+    uint32_t size = 0;
+    uint8_t *dtb = compose(&st, &str, &size);
+    EosDeviceTree *dt = malloc(sizeof(*dt));
+    ASSERT(eos_dt_parse(dt, dtb, size) == -1, "a blob with no root node is rejected");
+    ASSERT(dt->root == NULL, "a rejected rootless blob leaves no root behind");
+    free(dt); free(dtb);
+}
+
 /* ------------------------------------------------------------------
  * Malformed input — each of these was an out-of-bounds read
  * ------------------------------------------------------------------ */
@@ -573,6 +597,7 @@ int main(void)
     test_lookup_matches_whole_entries();
     test_find_long_component();
     test_rejects_second_root();
+    test_rejects_rootless_blob();
     test_rejects_malformed_blobs();
     test_truncations_never_overrun();
     test_single_byte_corruption_is_safe();
