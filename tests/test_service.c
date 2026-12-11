@@ -57,6 +57,37 @@ static void test_svc_dependencies(void) {
     printf("[PASS] service dependencies\n");
 }
 
+/* A service that depends on itself, directly or round a cycle, can never
+ * start: each waits for the other to be RUNNING. add_dependency() returned
+ * 0 for it, and start_all() then returned 0 with the services silently
+ * left STOPPED. */
+static void test_svc_rejects_dependency_cycles(void) {
+    EosSvcManager mgr; eos_svc_init(&mgr);
+    EosSvcOps ops = { .start = svc_start, .stop = svc_stop };
+    assert(eos_svc_register(&mgr, "a", &ops) == 0);
+    assert(eos_svc_register(&mgr, "b", &ops) == 0);
+    assert(eos_svc_register(&mgr, "c", &ops) == 0);
+
+    assert(eos_svc_add_dependency(&mgr, "a", "a") == -1);      /* self */
+    assert(eos_svc_add_dependency(&mgr, "a", "b") == 0);
+    assert(eos_svc_add_dependency(&mgr, "b", "a") == -1);      /* a->b->a */
+    assert(eos_svc_add_dependency(&mgr, "b", "c") == 0);
+    assert(eos_svc_add_dependency(&mgr, "c", "a") == -1);      /* a->b->c->a */
+    /* A dependency on a service not registered yet still closes a cycle
+     * once that service names this one. */
+    assert(eos_svc_add_dependency(&mgr, "c", "later") == 0);
+    assert(eos_svc_register(&mgr, "later", &ops) == 0);
+    assert(eos_svc_add_dependency(&mgr, "later", "a") == -1);
+
+    /* What was accepted is a chain, so everything starts. */
+    g_svc_started = 0;
+    assert(eos_svc_start_all(&mgr) == 0);
+    assert(g_svc_started == 4);
+    assert(eos_svc_get_state(&mgr, "a") == EOS_SVC_RUNNING);
+    eos_svc_stop_all(&mgr);
+    printf("[PASS] service rejects dependency cycles\n");
+}
+
 static void test_svc_start_all(void) {
     EosSvcManager mgr; eos_svc_init(&mgr);
     EosSvcOps ops = { .start = svc_start, .stop = svc_stop };
@@ -206,6 +237,7 @@ int main(void) {
     test_svc_start_stop();
     test_svc_start_failure();
     test_svc_dependencies();
+    test_svc_rejects_dependency_cycles();
     test_svc_start_all();
     test_svc_restart();
     test_svc_restart_waits_for_dependency();
