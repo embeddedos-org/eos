@@ -248,6 +248,10 @@ jobs:
     name: "Python unit tests (eAI, eNI, eosllm, eDB, eBrowser, eIPC)"
     runs-on: ubuntu-22.04
     strategy:
+      # Each leg tests a different repository, so one leg failing says
+      # nothing about the others. The default fail-fast cancelled them all
+      # and reported every leg as failed.
+      fail-fast: false
       matrix:
         # eVera removed: embeddedos-org/eVera does not exist, so its checkout
         # 404s. Add it back when the repository is published.
