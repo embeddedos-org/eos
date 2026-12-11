@@ -6,6 +6,20 @@
  * @brief Extended HAL implementations — Flash, DMA, WDT, RTC, ADC
  *
  * STM32F4 register-level implementations behind EOS_MCU_STM32F4 guards.
+ *
+ * Decision (PR-EOS-10, 2026-12-03): this file IS the STM32F4
+ * implementation of the extended HAL, not dead code. The CMake build
+ * compiles it into libeos_hal on STM32F4 builds, and
+ * hal_extended_stubs.c yields these five peripherals to it
+ * (EOS_HAL_EXTENDED_REAL), so the declared API is real hardware access
+ * on STM32F4 and honest -1 stubs elsewhere. It was NOT wired in as-is:
+ * eos_flash_erase_sector() mapped every address >= 0x08060000 to sector
+ * 7 (sectors 8-11 unreachable, wrong sector erased), FLASH_CR was
+ * assigned instead of updated (clobbering PSIZE and other bits),
+ * flash_wait() could hang forever, and eos_rtc_set_alarm() /
+ * eos_dma_set_callback() returned 0 while doing nothing. Those are fixed
+ * here; see the follow-up issue for the remaining hardening (unbounded
+ * ADC/RTC/WDT waits, DMA length units, ADC mV scaling).
  */
 
 #include <eos/hal_extended.h>
@@ -13,7 +27,7 @@
 
 #if defined(EOS_MCU_STM32F4)
 
-#define REG32(addr) (*(volatile uint32_t *)(addr))
+#define REG32(addr) (*(volatile uint32_t *)(uintptr_t)(addr))
 
 /* ================================================================
  * Flash — STM32F4 Internal Flash (FLASH_CR/SR at 0x40023C00)
@@ -42,7 +56,30 @@ static void flash_unlock(void) {
 }
 
 static void flash_lock(void) { FLASH_CR |= FLASH_CR_LOCK; }
-static void flash_wait(void) { while (FLASH_SR & FLASH_SR_BSY) {} }
+
+/* Bound the busy-wait: a flash that never clears BSY (e.g. a failed
+ * erase) used to hang the device forever. */
+#define FLASH_WAIT_MAX 1000000U
+static int flash_wait(void)
+{
+    uint32_t n = 0;
+    while (FLASH_SR & FLASH_SR_BSY) {
+        if (++n > FLASH_WAIT_MAX) return -1;
+    }
+    return 0;
+}
+
+/* STM32F407 1 MB flash layout: sectors 0-3 are 16 KiB, sector 4 is
+ * 64 KiB, sectors 5-11 are 128 KiB. The old map stopped at sector 7,
+ * so any address >= 0x08080000 erased sector 7 instead of its own
+ * sector. Returns -1 for addresses outside the 1 MB flash. */
+static int flash_sector_for_addr(uint32_t addr)
+{
+    if (addr < 0x08000000U || addr >= 0x08100000U) return -1;
+    if (addr < 0x08010000U) return (int)((addr - 0x08000000U) / 0x4000U);
+    if (addr < 0x08020000U) return 4;
+    return 5 + (int)((addr - 0x08020000U) / 0x20000U);
+}
 
 int eos_flash_init(const eos_flash_config_t *cfg) { (void)cfg; return 0; }
 void eos_flash_deinit(uint8_t id) { (void)id; }
@@ -59,7 +96,14 @@ int eos_flash_write(uint8_t id, uint32_t addr, const void *data, size_t len) {
     FLASH_CR |= FLASH_CR_PG;
     const uint8_t *src = (const uint8_t *)data;
     volatile uint8_t *dst = (volatile uint8_t *)(uintptr_t)addr;
-    for (size_t i = 0; i < len; i++) { dst[i] = src[i]; flash_wait(); }
+    for (size_t i = 0; i < len; i++) {
+        dst[i] = src[i];
+        if (flash_wait() != 0) {
+            FLASH_CR &= ~FLASH_CR_PG;
+            flash_lock();
+            return -1;
+        }
+    }
     FLASH_CR &= ~FLASH_CR_PG;
     flash_lock();
     return 0;
@@ -67,17 +111,19 @@ int eos_flash_write(uint8_t id, uint32_t addr, const void *data, size_t len) {
 
 int eos_flash_erase_sector(uint8_t id, uint32_t sector_addr) {
     (void)id;
-    uint8_t sector = 0;
-    if (sector_addr >= 0x08060000U) sector = 7;
-    else if (sector_addr >= 0x08040000U) sector = 6;
-    else if (sector_addr >= 0x08020000U) sector = 5;
-    else if (sector_addr >= 0x08010000U) sector = 4;
-    else sector = (uint8_t)((sector_addr - 0x08000000U) / 0x4000U);
+    int sector = flash_sector_for_addr(sector_addr);
+    if (sector < 0) return -1;
 
     flash_unlock();
-    FLASH_CR = FLASH_CR_SER | ((uint32_t)sector << 3);
+    /* Update, don't assign: assigning FLASH_CR would clobber PSIZE and
+     * the other control bits. */
+    FLASH_CR |= FLASH_CR_SER | ((uint32_t)sector << 3);
     FLASH_CR |= FLASH_CR_STRT;
-    flash_wait();
+    if (flash_wait() != 0) {
+        FLASH_CR &= ~FLASH_CR_SER;
+        flash_lock();
+        return -1;
+    }
     FLASH_CR &= ~FLASH_CR_SER;
     flash_lock();
     return 0;
@@ -158,7 +204,9 @@ size_t eos_dma_remaining(uint8_t channel) {
 
 int eos_dma_set_callback(uint8_t channel, eos_dma_callback_t cb, void *ctx) {
     (void)channel; (void)cb; (void)ctx;
-    return 0;
+    /* No DMA ISR dispatch exists yet, so there is nowhere to call the
+     * callback from. Report that honestly instead of returning 0. */
+    return -1;
 }
 #endif /* EOS_ENABLE_DMA */
 
@@ -254,7 +302,10 @@ int eos_rtc_set_time(const eos_rtc_time_t *time) {
 }
 
 int eos_rtc_set_alarm(const eos_rtc_time_t *a, eos_rtc_alarm_callback_t cb, void *ctx) {
-    (void)a; (void)cb; (void)ctx; return 0;
+    (void)a; (void)cb; (void)ctx;
+    /* No RTC alarm / EXTI / NVIC wiring exists yet, so no alarm can ever
+     * fire. Report that honestly instead of returning 0. */
+    return -1;
 }
 int eos_rtc_cancel_alarm(void) { return 0; }
 uint64_t eos_rtc_get_unix_timestamp(void) {
