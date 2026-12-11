@@ -105,6 +105,12 @@ int eos_svc_stop(EosSvcManager *mgr, const char *name) {
     EosService *svc = eos_svc_find(mgr, name);
     if (!svc) return -1;
     if (svc->state == EOS_SVC_STOPPED) return 0;
+    /* FAILED means not running: a start that failed left nothing to stop,
+     * and fail_running() already stopped a service that failed later. */
+    if (svc->state == EOS_SVC_FAILED) {
+        svc->state = EOS_SVC_STOPPED;
+        return 0;
+    }
 
     svc->state = EOS_SVC_STOPPING;
     if (svc->ops.stop)
@@ -145,6 +151,18 @@ void eos_svc_stop_all(EosSvcManager *mgr) {
     mgr->running = 0;
 }
 
+/* A running service that fails its health check or watchdog is still
+ * started: stop it before marking it FAILED, so FAILED always means "not
+ * running" and the auto-restart starts it once rather than a second time
+ * on top of the first. */
+static void fail_running(EosService *svc) {
+    svc->state = EOS_SVC_STOPPING;
+    if (svc->ops.stop)
+        svc->ops.stop(svc->ops.ctx);
+    svc->state = EOS_SVC_FAILED;
+    svc->fail_count++;
+}
+
 void eos_svc_tick(EosSvcManager *mgr, uint32_t now_ms) {
     if (!mgr || !mgr->running) return;
 
@@ -156,19 +174,16 @@ void eos_svc_tick(EosSvcManager *mgr, uint32_t now_ms) {
             /* Health check */
             if (svc->ops.health && (now_ms - svc->last_health_ms) >= mgr->health_interval_ms) {
                 svc->last_health_ms = now_ms;
-                if (svc->ops.health(svc->ops.ctx) != 0) {
-                    svc->state = EOS_SVC_FAILED;
-                    svc->fail_count++;
-                }
+                if (svc->ops.health(svc->ops.ctx) != 0)
+                    fail_running(svc);
             }
 
             /* Watchdog — if health check hasn't run in timeout period */
-            if (svc->watchdog_timeout_ms > 0 &&
+            if (svc->state == EOS_SVC_RUNNING &&
+                svc->watchdog_timeout_ms > 0 &&
                 svc->last_health_ms > 0 &&
-                (now_ms - svc->last_health_ms) > svc->watchdog_timeout_ms) {
-                svc->state = EOS_SVC_FAILED;
-                svc->fail_count++;
-            }
+                (now_ms - svc->last_health_ms) > svc->watchdog_timeout_ms)
+                fail_running(svc);
         }
 
         /* Auto-restart failed services */
