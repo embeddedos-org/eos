@@ -88,6 +88,10 @@ static struct {
 
     /* pinch tracking (two-finger) */
     int32_t         initial_dist2;
+    /* touch-point id of the finger the current pinch started on, so the
+     * endpoint follows that finger rather than whichever one the
+     * controller happens to report first. */
+    uint8_t         pinch_id;
 } s_gs;
 
 static void emit(eos_gesture_type_t type)
@@ -122,8 +126,13 @@ void eos_ui_gesture_feed(const eos_touch_point_t *pts, uint8_t count)
      * of the next touch would be swallowed. */
     if (count == 0) {
         s_gs.initial_dist2 = 0;
-        if (s_gs.state == GS_LONG_HELD)
-            s_gs.state = GS_IDLE;
+        /* No points means no finger is on the glass, whatever state we
+         * were in -- not just GS_LONG_HELD. Leaving GS_TOUCH_DOWN or
+         * GS_MOVING standing kept the finished touch's start_x/start_y
+         * and down_tick, and the next gesture (a pinch especially, which
+         * only initialises them when it finds GS_IDLE) then reported the
+         * PREVIOUS touch's origin and a duration measured from it. */
+        s_gs.state = GS_IDLE;
         s_gs.was_pressed = false;
         return;
     }
@@ -144,18 +153,58 @@ void eos_ui_gesture_feed(const eos_touch_point_t *pts, uint8_t count)
 
     /* ---- two-finger pinch detection ---------------------------------- */
     if (count >= 2 && pressed && pts[1].pressed) {
+        /* emit() reports start, end and duration from these. A pinch that
+         * begins a touch starts here; one that joins a finger already down
+         * keeps that finger's touch-down. */
+        if (s_gs.state == GS_IDLE) {
+            s_gs.start_x   = x;
+            s_gs.start_y   = y;
+            s_gs.down_tick = now;
+            s_gs.pinch_id  = pts[0].id;
+        }
+        /* Follow the finger the pinch STARTED on, by its touch-point id.
+         * A controller may report the same two fingers in either order
+         * from one sample to the next, and tracking pts[0] positionally
+         * then moved start_x/start_y and cur_x/cur_y onto different
+         * fingers, so the emitted event combined one finger's origin with
+         * the other's endpoint. If that id is absent from this sample
+         * (the anchor finger lifted), keep the endpoint we already have
+         * rather than silently adopting the other finger's. */
+        for (uint8_t i = 0; i < count; i++) {
+            if (pts[i].pressed && pts[i].id == s_gs.pinch_id) {
+                s_gs.cur_x = (int16_t)pts[i].x;
+                s_gs.cur_y = (int16_t)pts[i].y;
+                break;
+            }
+        }
         int32_t d = dist2(x, y, (int16_t)pts[1].x, (int16_t)pts[1].y);
         if (s_gs.initial_dist2 == 0) {
             s_gs.initial_dist2 = d;
         } else {
-            int32_t threshold = s_gs.initial_dist2 *
-                                (int32_t)s_gesture_cfg.pinch_ratio_pct / 100;
-            if (d > s_gs.initial_dist2 + threshold) {
-                emit(EOS_GESTURE_PINCH_OUT);
-                s_gs.initial_dist2 = d;
-            } else if (d < s_gs.initial_dist2 - threshold) {
-                emit(EOS_GESTURE_PINCH_IN);
-                s_gs.initial_dist2 = d;
+            /* pinch_ratio_pct is a change in distance, and d is a squared
+             * distance: compare d * 100^2 with initial * (100 +/- pct)^2.
+             *
+             * Unsigned 64-bit, not signed. eos_ui_configure_gestures()
+             * validates nothing, so pinch_ratio_pct can be any uint16_t,
+             * and at its maximum with initial_dist2 just under INT32_MAX
+             * the signed form overflowed: 2147352578 * 65635 * 65635 is
+             * 9.25e18, past INT64_MAX (9.22e18) but far inside UINT64_MAX
+             * (1.84e19). Both operands are squared distances and so are
+             * non-negative; the guard keeps a negative value -- which only
+             * a dist2() overflow could produce -- from being reinterpreted
+             * as an enormous unsigned one. */
+            if (d >= 0 && s_gs.initial_dist2 >= 0) {
+                uint64_t pct  = (uint64_t)s_gesture_cfg.pinch_ratio_pct;
+                uint64_t d_sc = (uint64_t)(uint32_t)d * 100u * 100u;
+                uint64_t init = (uint64_t)(uint32_t)s_gs.initial_dist2;
+                if (d_sc > init * (100u + pct) * (100u + pct)) {
+                    emit(EOS_GESTURE_PINCH_OUT);
+                    s_gs.initial_dist2 = d;
+                } else if (pct < 100u &&
+                           d_sc < init * (100u - pct) * (100u - pct)) {
+                    emit(EOS_GESTURE_PINCH_IN);
+                    s_gs.initial_dist2 = d;
+                }
             }
         }
         /* A two-finger touch is not a tap or a swipe: wait for the fingers

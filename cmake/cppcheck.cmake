@@ -37,6 +37,9 @@ if(EOS_ENABLE_CPPCHECK)
             -I ${CMAKE_SOURCE_DIR}/power/include
             -I ${CMAKE_SOURCE_DIR}/core/include
             -I ${CMAKE_SOURCE_DIR}/debug/include
+            -I ${CMAKE_SOURCE_DIR}/pkg/include
+            -I ${CMAKE_SOURCE_DIR}/systems/include
+            -I ${CMAKE_SOURCE_DIR}/toolchains/include
             ${CMAKE_SOURCE_DIR}/kernel/
             ${CMAKE_SOURCE_DIR}/hal/
             ${CMAKE_SOURCE_DIR}/services/
@@ -44,6 +47,11 @@ if(EOS_ENABLE_CPPCHECK)
             ${CMAKE_SOURCE_DIR}/net/
             ${CMAKE_SOURCE_DIR}/power/
             ${CMAKE_SOURCE_DIR}/core/
+            ${CMAKE_SOURCE_DIR}/debug/
+            ${CMAKE_SOURCE_DIR}/backends/
+            ${CMAKE_SOURCE_DIR}/pkg/
+            ${CMAKE_SOURCE_DIR}/systems/
+            ${CMAKE_SOURCE_DIR}/toolchains/
         )
 
         add_custom_target(cppcheck

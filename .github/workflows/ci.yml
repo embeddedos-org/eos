@@ -266,7 +266,9 @@ jobs:
             -I services/sensor/include/ -I services/motor/include/ \
             -I services/ota/include/ -I services/filesystem/include/ \
             -I net/include/ -I power/include/ -I core/include/ -I debug/include/ \
-            kernel/ hal/ services/ drivers/ net/ power/ core/ 2>&1 | tee cppcheck.log
+            -I pkg/include/ -I systems/include/ -I toolchains/include/ \
+            kernel/ hal/ services/ drivers/ net/ power/ core/ debug/ \
+            backends/ pkg/ systems/ toolchains/ 2>&1 | tee cppcheck.log
         continue-on-error: true
       - name: Upload analysis report
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

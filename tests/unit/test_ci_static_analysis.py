@@ -14,6 +14,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 CI = ROOT / ".github" / "workflows" / "ci.yml"
+CPPCHECK_CMAKE = ROOT / "cmake" / "cppcheck.cmake"
 
 
 def _cppcheck_command():
@@ -42,4 +43,83 @@ def test_cppcheck_is_given_paths_that_exist():
     assert not missing, (
         f"ci.yml runs cppcheck on paths that do not exist: {missing}. "
         f"cppcheck then analyses nothing."
+    )
+
+def _cmake_paths():
+    """The include and source paths cmake/cppcheck.cmake gives cppcheck.
+
+    Both lists are hand-maintained, in two files, for the same tool. That is
+    exactly the shape that drifts: a module added to one is silently missing
+    from the other, and the report goes quiet about it rather than failing.
+    """
+    text = CPPCHECK_CMAKE.read_text(encoding="utf-8")
+    body = text.split("set(CPPCHECK_ARGS", 1)[1].split("\n        )", 1)[0]
+    includes, sources = [], []
+    tokens = body.split()
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if token == "-I" and i + 1 < len(tokens):
+            includes.append(tokens[i + 1])
+            i += 2
+            continue
+        if token.startswith("${CMAKE_SOURCE_DIR}/"):
+            sources.append(token)
+        i += 1
+    strip = lambda ps: sorted(
+        p.replace("${CMAKE_SOURCE_DIR}/", "").strip("/") for p in ps
+    )
+    return strip(includes), strip(sources)
+
+
+def _workflow_paths():
+    args = iter(_cppcheck_command()[1:])
+    includes, sources = [], []
+    for arg in args:
+        if arg == "-I":
+            includes.append(next(args))
+        elif arg.startswith("-I"):
+            includes.append(arg[2:])
+        elif not arg.startswith("-"):
+            sources.append(arg)
+    return sorted(p.strip("/") for p in includes), sorted(
+        p.strip("/") for p in sources
+    )
+
+
+def test_every_built_module_is_analysed():
+    """A module with sources in the tree must be in the scan list.
+
+    debug/ was the live case: the workflow passed -I debug/include/ but no
+    debug/ source path, so gdb_stub.c and coredump.c were never analysed even
+    though the build compiles both.
+    """
+    _, sources = _workflow_paths()
+    missing = []
+    for module in sorted(d.name for d in ROOT.iterdir() if d.is_dir()):
+        src = ROOT / module / "src"
+        if not src.is_dir() or not any(src.rglob("*.c")):
+            continue
+        if not any(module == s or s.startswith(module + "/") for s in sources):
+            missing.append(module)
+    assert not missing, (
+        f"these modules have C sources but cppcheck is never pointed at them: "
+        f"{missing}. Their findings are absent from the report on every run."
+    )
+
+
+def test_workflow_and_cmake_scan_the_same_tree():
+    """ci.yml and cmake/cppcheck.cmake must not drift apart."""
+    cmake_includes, cmake_sources = _cmake_paths()
+    wf_includes, wf_sources = _workflow_paths()
+    assert cmake_sources, "parsed no source paths out of cmake/cppcheck.cmake"
+    assert wf_sources == cmake_sources, (
+        f"cppcheck source paths differ.\n"
+        f"  ci.yml:               {wf_sources}\n"
+        f"  cmake/cppcheck.cmake: {cmake_sources}"
+    )
+    assert wf_includes == cmake_includes, (
+        f"cppcheck include paths differ.\n"
+        f"  ci.yml:               {wf_includes}\n"
+        f"  cmake/cppcheck.cmake: {cmake_includes}"
     )

@@ -857,6 +857,29 @@ static void test_coredump_crc(void) {
     printf("[PASS] coredump CRC validation\n");
 }
 
+/* eos_coredump_exists() is documented as "a valid dump exists", but it
+ * checked only the magic: a stored dump whose CRC does not match -- one
+ * corrupted in retained RAM, say -- was reported as present, and then
+ * eos_coredump_load() refused it. */
+static void test_coredump_exists_agrees_with_load(void) {
+    EosCoreDump dump;
+    eos_coredump_init(EOS_DUMP_TARGET_RAM);
+    memset(&dump, 0, sizeof(dump));
+    dump.magic = EOS_COREDUMP_MAGIC;
+    dump.version = 1;
+    dump.crc32 = eos_coredump_crc32(&dump) ^ 1u;   /* does not match */
+    assert(eos_coredump_save(&dump) == 0);
+    assert(eos_coredump_load(&dump) == -1);
+    assert(!eos_coredump_exists());
+
+    dump.crc32 ^= 1u;                               /* now it does */
+    assert(eos_coredump_save(&dump) == 0);
+    assert(eos_coredump_exists());
+    assert(eos_coredump_load(&dump) == 0);
+    eos_coredump_clear();
+    printf("[PASS] coredump exists agrees with load\n");
+}
+
 /* Captures eos_coredump_print() output through the UART hook. */
 static char g_dump_out[4096];
 static size_t g_dump_out_len;
@@ -929,6 +952,7 @@ int main(void) {
     test_coredump_capture();
     test_coredump_clear();
     test_coredump_crc();
+    test_coredump_exists_agrees_with_load();
     test_coredump_print_full_task_name_stays_in_bounds();
     printf("=== ALL DEBUG TESTS PASSED ===\n");
     return 0;
