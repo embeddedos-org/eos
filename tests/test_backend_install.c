@@ -10,6 +10,7 @@
 #include "eos/backend.h"
 #include "eos/error.h"
 #include "eos/package.h"
+#include "eos/shell_cmd.h"
 
 #ifdef _WIN32
 #include <direct.h>
@@ -51,6 +52,32 @@ static void make_dirs(const char *path) {
         }
     }
     MKDIR(tmp);
+}
+
+/* Render `s` as a POSIX shell single-quoted word, apostrophes included.
+ * These suites build little /bin/sh scripts that redirect into a path
+ * derived from getcwd(), and a checkout directory is allowed to contain an
+ * apostrophe: embedding one raw closes the quote early and the script dies
+ * with "Unterminated quoted string" before it records anything. The idiom
+ * is to end the quote, emit an escaped apostrophe, and reopen: ' -> '\''.
+ * Returns 0 if the result would not fit. */
+static int shquote(char *out, size_t out_sz, const char *s) {
+    size_t o = 0;
+    if (out_sz < 3) return 0;
+    out[o++] = '\'';
+    for (; *s; s++) {
+        if (*s == '\'') {
+            /* close, escaped quote, reopen */
+            if (o + 4 >= out_sz - 2) return 0;
+            out[o++] = '\''; out[o++] = '\\'; out[o++] = '\''; out[o++] = '\'';
+        } else {
+            if (o + 1 >= out_sz - 2) return 0;
+            out[o++] = *s;
+        }
+    }
+    out[o++] = '\'';
+    out[o] = '\0';
+    return 1;
 }
 
 static void write_file(const char *path, const char *content) {
@@ -169,8 +196,10 @@ static void test_zephyr_build_passes_jobs_to_build_tool(void) {
     snprintf(west, sizeof(west), "%s/west", bindir);
     snprintf(log, sizeof(log), "%s/%s/zephyr-west.log", cwd, g_root);
     join(build, sizeof(build), g_root, "zephyr-build-b");
+    char qlog[4300];
+    assert(shquote(qlog, sizeof(qlog), log));
     snprintf(script, sizeof(script),
-             "#!/bin/sh\nprintf '%%s\\n' \"$@\" > '%s'\n", log);
+             "#!/bin/sh\nprintf '%%s\\n' \"$@\" > %s\n", qlog);
     write_file(west, script);
 
     const char *old_path = getenv("PATH");
@@ -268,11 +297,19 @@ static void test_nuttx_configure_uses_board_option(void) {
     char script[2400], line[256];
 
     assert(getcwd(cwd, sizeof(cwd)) != NULL);
+    /* See the note in test_zephyr_build_passes_jobs_to_build_tool: the
+     * backend refuses an unsafe path on purpose. */
+    if (!eos_shell_arg_is_safe(cwd)) {
+        printf("SKIP (checkout path is not shell-safe)\n");
+        return;
+    }
     snprintf(src, sizeof(src), "%s/%s/nuttx-src", cwd, g_root);
     snprintf(script_path, sizeof(script_path), "%s/tools/configure.sh", src);
     snprintf(log, sizeof(log), "%s/%s/nuttx-configure.log", cwd, g_root);
+    char qlog[4300];
+    assert(shquote(qlog, sizeof(qlog), log));
     snprintf(script, sizeof(script),
-             "#!/bin/sh\nprintf '%%s\\n' \"$1\" > '%s'\n", log);
+             "#!/bin/sh\nprintf '%%s\\n' \"$1\" > %s\n", qlog);
     write_file(script_path, script);
 
     memset(&pkg, 0, sizeof(pkg));
