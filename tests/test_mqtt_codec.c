@@ -184,6 +184,14 @@ static void test_connack(void)
     CHECK(eos_mqtt_decode_connack(bad_flags, sizeof(bad_flags), &ack)
               == EOS_MQTT_MALFORMED,
           "CONNACK acknowledge flags with reserved bits is malformed");
+
+    /* A refused connection has no session: a server that sends a non-zero
+     * return code MUST set Session Present to 0 (MQTT-3.2.2-4). */
+    static const uint8_t refused_with_session[] = {0x20, 0x02, 0x01, 0x05};
+    CHECK(eos_mqtt_decode_connack(refused_with_session,
+                                  sizeof(refused_with_session), &ack)
+              == EOS_MQTT_MALFORMED,
+          "CONNACK refusal with session-present set is malformed");
 }
 
 /* ----------------------------------------------------------------

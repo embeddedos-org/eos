@@ -341,6 +341,9 @@ eos_mqtt_status_t eos_mqtt_decode_connack(const uint8_t *buf, size_t len,
     /* Acknowledge flags: only bit 0 (session present) may be set. */
     if ((body[0] & 0xFEu) != 0) return EOS_MQTT_MALFORMED;
     if (body[1] > 5) return EOS_MQTT_MALFORMED;
+    /* A refusal carries no session: Session Present MUST be 0 with a
+     * non-zero return code (MQTT-3.2.2-4). */
+    if (body[1] != 0 && (body[0] & 0x01u) != 0) return EOS_MQTT_MALFORMED;
     out->session_present = (body[0] & 0x01u) != 0;
     out->return_code = body[1];
     return EOS_MQTT_OK;
