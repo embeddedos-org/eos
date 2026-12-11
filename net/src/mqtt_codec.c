@@ -188,6 +188,7 @@ int eos_mqtt_encode_publish(uint8_t *buf, size_t cap, const char *topic,
     if (buf == NULL || !topic_name_valid(topic)) return -1;
     if (qos > 1) return -1;
     if (qos == 1 && packet_id == 0) return -1;
+    if (qos == 0 && dup) return -1; /* DUP MUST be 0 for QoS 0 (MQTT-3.3.1-2) */
     if (payload_len > 0 && payload == NULL) return -1;
     if (payload_len > EOS_MQTT_MAX_REMAINING_LENGTH) return -1;
 
@@ -360,6 +361,9 @@ eos_mqtt_status_t eos_mqtt_decode_publish(const uint8_t *buf, size_t len,
     if (st != EOS_MQTT_OK) return st;
     uint8_t qos = (uint8_t)((flags >> 1) & 0x03u);
     if (qos == 3) return EOS_MQTT_MALFORMED; /* reserved (MQTT-3.3.1-4) */
+    /* DUP MUST be 0 for QoS 0 (MQTT-3.3.1-2); invalid flags make the
+     * packet malformed (MQTT-2.2.2-2). */
+    if (qos == 0 && (flags & 0x08u)) return EOS_MQTT_MALFORMED;
     if (body_len < 2) return EOS_MQTT_MALFORMED;
     uint16_t topic_len = (uint16_t)((body[0] << 8) | body[1]);
     if (topic_len == 0) return EOS_MQTT_MALFORMED;

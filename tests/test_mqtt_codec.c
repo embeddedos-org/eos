@@ -265,6 +265,18 @@ static void test_publish(void)
                                   (const uint8_t *)"23.5", 4,
                                   0, false, false, 0) == -1,
           "PUBLISH into a too-small buffer is rejected");
+
+    /* DUP means "this is a redelivery", which only a QoS > 0 message can
+     * be: it MUST be 0 for QoS 0 (MQTT-3.3.1-2), and a packet with invalid
+     * flags is malformed (MQTT-2.2.2-2). */
+    CHECK(eos_mqtt_encode_publish(buf, sizeof(buf), "eos/temp",
+                                  (const uint8_t *)"x", 1,
+                                  0, false, true, 0) == -1,
+          "PUBLISH QoS 0 with DUP set is rejected");
+    static const uint8_t dup_qos0[] = {0x38, 0x03, 0x00, 0x01, 'a'};
+    CHECK(eos_mqtt_decode_publish(dup_qos0, sizeof(dup_qos0), &pub)
+              == EOS_MQTT_MALFORMED,
+          "PUBLISH QoS 0 with DUP set is malformed");
 }
 
 /* ----------------------------------------------------------------
