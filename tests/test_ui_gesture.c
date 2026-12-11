@@ -730,6 +730,39 @@ TEST(test_pinch_ratio_is_a_distance_ratio)
     ASSERT(captured[0].type == EOS_GESTURE_PINCH_IN);
 }
 
+/* An extreme-but-legal configuration must not make stationary fingers
+ * emit a pinch. eos_ui_configure_gestures() validates nothing, so
+ * pinch_ratio_pct may be any uint16_t; at 65535, with the fingers far
+ * enough apart that initial_dist2 approaches INT32_MAX, the threshold
+ * comparison used to overflow int64_t (UBSan: "140941486457030 * 65635
+ * cannot be represented in type 'long int'"), and an overflowed compare
+ * can report any answer at all -- including a pinch nobody performed. */
+TEST(test_extreme_ratio_does_not_overflow_the_threshold)
+{
+    eos_touch_point_t pts[2];
+    eos_gesture_config_t cfg = {
+        .swipe_min_distance = 50,
+        .long_press_time_ms = 400,
+        .double_tap_time_ms = 300,
+        .pinch_ratio_pct    = 65535,   /* uint16_t max */
+    };
+
+    reset();
+    eos_ui_configure_gestures(&cfg);
+    eos_ui_on_gesture(0xFFFFFFFF, capture_cb, NULL);
+
+    /* dx = dy = 32767 -> dist2 = 2 * 32767^2 = 2147352578, just under
+     * INT32_MAX and reached without dist2() itself overflowing. */
+    pts[0] = pt(0, 0, true);
+    pts[1] = pt(32767, 32767, true);
+    eos_ui_gesture_feed(pts, 2);       /* seeds initial_dist2 */
+    ASSERT(s_gs.initial_dist2 == 2147352578);
+
+    /* The identical sample again: the fingers have not moved at all. */
+    eos_ui_gesture_feed(pts, 2);
+    ASSERT(capture_count == 0);
+}
+
 /* ---- zero-count feed is no-op --------------------------------------- */
 
 TEST(test_zero_count_noop)
@@ -975,6 +1008,7 @@ int main(void)
     run_test_pinch_in();
     run_test_pinch_below_threshold_no_event();
     run_test_pinch_ratio_is_a_distance_ratio();
+    run_test_extreme_ratio_does_not_overflow_the_threshold();
     run_test_zero_count_noop();
     run_test_custom_swipe_threshold();
     run_test_custom_long_press_threshold();
@@ -983,7 +1017,7 @@ int main(void)
     run_test_multiple_callbacks_selective_delivery();
     run_test_diagonal_dominant_axis();
 
-    tests_run = 31;
+    tests_run = 32;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
