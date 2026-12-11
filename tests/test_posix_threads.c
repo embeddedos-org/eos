@@ -269,6 +269,51 @@ static void test_thread_that_runs_before_create_returns_knows_itself(void) {
     PASS("a thread that runs before pthread_create returns knows its handle");
 }
 
+/* A task handle is an index, so 0 is a real task. An active slot whose
+ * thread has not started yet must therefore match no one: if it still held
+ * 0 (first use of the table) or the previous occupant's handle, whichever
+ * task owns that handle would be identified as this thread by
+ * pthread_self() and would have its retval written by pthread_exit(). */
+static void test_an_unstarted_slot_identifies_no_task(void) {
+    reset();
+    /* Occupy slot 0 so the new thread lands in slot 1: pthread_self()
+     * returns 0 both for "slot 0" and for "not found", so the thread under
+     * test must not be slot 0 or the assertion proves nothing. */
+    posix_thread_table[0].active = true;
+    posix_thread_table[0].eos_handle = 7;
+    stub_task_create_rc = 5;
+    stub_current = 0;              /* a real, valid task handle */
+    stub_preempt_on_create = false; /* the new thread does not run yet */
+
+    pthread_t th = 0;
+    assert(pthread_create(&th, NULL, dummy_routine, &routine_arg) == 0);
+    assert(th == 1);
+    assert(posix_thread_table[1].active);
+
+    /* Task 0 is NOT the thread that was just created. */
+    assert(pthread_self() != 1);
+    assert(posix_thread_table[1].eos_handle != 0);
+    PASS("an active but unstarted slot is not mistaken for task 0");
+}
+
+/* The slot's previous occupant must not be matched either. */
+static void test_an_unstarted_slot_drops_the_previous_handle(void) {
+    reset();
+    posix_thread_table[0].active = true;    /* push the new thread to slot 1 */
+    posix_thread_table[0].eos_handle = 7;
+    posix_thread_table[1].eos_handle = 3;   /* slot 1's previous occupant */
+    stub_task_create_rc = 5;
+    stub_current = 3;                       /* that previous occupant, alive */
+    stub_preempt_on_create = false;
+
+    pthread_t th = 0;
+    assert(pthread_create(&th, NULL, dummy_routine, &routine_arg) == 0);
+    assert(th == 1);
+    assert(posix_thread_table[1].eos_handle != 3);
+    assert(pthread_self() != 1);
+    PASS("an unstarted slot does not answer for its previous occupant");
+}
+
 static void test_create_reports_eagain_when_the_kernel_refuses(void) {
     reset();
     pthread_t th = 0;
@@ -341,6 +386,8 @@ int main(void) {
     test_wrapper_records_retval_and_signals_the_joiner();
     test_wrapper_frees_a_detached_slot();
     test_thread_that_runs_before_create_returns_knows_itself();
+    test_an_unstarted_slot_identifies_no_task();
+    test_an_unstarted_slot_drops_the_previous_handle();
     test_create_reports_eagain_when_the_kernel_refuses();
     test_join_unknown_thread_is_esrch();
     test_join_detached_thread_is_einval();

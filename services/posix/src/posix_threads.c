@@ -17,6 +17,12 @@
  * Thread table — maps pthread_t to EoS task handles
  * ============================================================ */
 
+/* The handle value that can belong to no task: eos_task_get_current()
+ * returns it when there is no current task, and it is outside the task
+ * index range (EOS_MAX_TASKS is 16). A task handle is an index, so 0 is a
+ * real task and cannot be used to mean "not set". */
+#define EOS_POSIX_NO_HANDLE ((eos_task_handle_t)0xFF)
+
 typedef struct {
     bool              active;
     eos_task_handle_t eos_handle;
@@ -144,6 +150,14 @@ int pthread_create(pthread_t *thread, const pthread_attr_t *attr,
     entry->arg           = arg;
     entry->retval        = NULL;
     entry->detached      = detached;
+    /* Publish "no handle yet" BEFORE the slot goes active. pthread_self()
+     * and pthread_exit() match an active slot on eos_handle, and a task
+     * handle is an index, so 0 is a real task: without this an active but
+     * not-yet-started slot holds either 0 (first use of the table) or the
+     * previous occupant's handle, and the task that owns that handle is
+     * then identified as this thread. EOS_POSIX_NO_HANDLE is the value the
+     * kernel itself returns for "no current task", so it can match none. */
+    entry->eos_handle    = EOS_POSIX_NO_HANDLE;
     entry->active        = true;
 
     int handle = eos_task_create("pthread", posix_thread_wrapper,
@@ -154,7 +168,14 @@ int pthread_create(pthread_t *thread, const pthread_attr_t *attr,
         return EAGAIN;
     }
 
-    entry->eos_handle = (eos_task_handle_t)handle;
+    /* The wrapper is the sole publisher of eos_handle. Storing it here too
+     * raced the wrapper: a thread that outranks its creator has already
+     * published (and, if detached, may have finished and freed the slot to
+     * a new thread that published its own handle) by the time this line
+     * runs, so this store could only ever overwrite a newer, correct value
+     * with a stale one -- after which the new thread's pthread_self() and
+     * pthread_exit() no longer find it. */
+    (void)handle;
     *thread = (pthread_t)slot;
     return 0;
 }
