@@ -156,7 +156,8 @@ void eos_coredump_print(const EosCoreDump *dump) {
 }
 
 int eos_coredump_exists(void) {
-    return g_dump_valid && g_ram_dump.magic == EOS_COREDUMP_MAGIC;
+    /* "Valid" as eos_coredump_load() means it: magic and CRC both. */
+    return g_dump_valid && eos_coredump_validate(&g_ram_dump);
 }
 
 void eos_coredump_clear(void) {
