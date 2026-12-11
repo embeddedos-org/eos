@@ -630,6 +630,68 @@ TEST(test_storage_save_load_round_trips) {
     remove(STORE_FIXTURE);
 }
 
+/* eos #351: secure storage reported encryption success but stored
+ * cleartext. set_encryption() must fail closed, save() must refuse to
+ * write once encryption has been requested, and no stored item may ever
+ * carry the "encrypted" flag. */
+TEST(test_storage_set_encryption_fails_closed) {
+    EosSecureStorage ss;
+    uint8_t key[32];
+    memset(key, 0x5a, sizeof(key));
+    eos_storage_init(&ss, NULL);
+    ASSERT(eos_storage_set_encryption(&ss, key) == -1);
+    ASSERT(ss.encryption_enabled == 0);
+}
+
+TEST(test_storage_save_refuses_when_encryption_was_requested) {
+    EosSecureStorage ss;
+    int v = 7;
+    remove(STORE_FIXTURE);
+    eos_storage_init(&ss, STORE_FIXTURE);
+    /* encryption_enabled can only be set by direct struct access now
+     * that set_encryption() fails; save() must still refuse. */
+    ss.encryption_enabled = 1;
+    ASSERT(eos_storage_set(&ss, "k", &v, sizeof(v)) == 0);
+    ASSERT(eos_storage_save(&ss) == -1);
+    ASSERT(!file_exists(STORE_FIXTURE));
+    /* With encryption off, the same store saves normally. */
+    ss.encryption_enabled = 0;
+    ASSERT(eos_storage_save(&ss) == 0);
+    remove(STORE_FIXTURE);
+}
+
+TEST(test_storage_never_stamps_items_encrypted) {
+    EosSecureStorage ss;
+    EosStorageItem item;
+    int one = 1;
+    int v = 1, out = 0;
+    size_t len = sizeof(out);
+    FILE *f;
+
+    eos_storage_init(&ss, STORE_FIXTURE);
+    ss.encryption_enabled = 1;
+    ASSERT(eos_storage_set(&ss, "k", &v, sizeof(v)) == 0);
+    ASSERT(ss.items[0].encrypted == 0);
+
+    /* An old store file carrying the false flag loads with it cleared. */
+    memset(&item, 0, sizeof(item));
+    strcpy(item.key, "k");
+    memcpy(item.value, &v, sizeof(v));
+    item.value_len = sizeof(v);
+    item.encrypted = 1;
+    f = create_fixture(STORE_FIXTURE);
+    ASSERT(f != NULL);
+    ASSERT(fwrite(&one, sizeof(one), 1, f) == 1);
+    ASSERT(fwrite(&item, sizeof(item), 1, f) == 1);
+    fclose(f);
+    eos_storage_init(&ss, STORE_FIXTURE);
+    ASSERT(eos_storage_load(&ss) == 0);
+    ASSERT(ss.items[0].encrypted == 0);
+    ASSERT(eos_storage_get(&ss, "k", &out, &len) == 0);
+    ASSERT(out == 1);
+    remove(STORE_FIXTURE);
+}
+
 /* With no expected digest, verify used to return 0 for any download. */
 TEST(test_ota_verify_refuses_without_an_expected_hash) {
     EosOtaUpdate ota;
@@ -736,6 +798,9 @@ int main(void) {
     run_test_storage_load_rejects_a_negative_count();
     run_test_storage_load_rejects_bad_items();
     run_test_storage_save_load_round_trips();
+    run_test_storage_set_encryption_fails_closed();
+    run_test_storage_save_refuses_when_encryption_was_requested();
+    run_test_storage_never_stamps_items_encrypted();
     run_test_ota_verify_refuses_without_an_expected_hash();
     run_test_win_arg_quoting_round_trips();
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);

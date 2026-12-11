@@ -473,6 +473,9 @@ int eos_storage_set(EosSecureStorage *ss, const char *key,
         if (strcmp(ss->items[i].key, key) == 0) {
             memcpy(ss->items[i].value, value, len);
             ss->items[i].value_len = len;
+            /* Nothing is ever encrypted (see eos_storage_set_encryption):
+             * never stamp a stored value as encrypted. */
+            ss->items[i].encrypted = 0;
             return 0;
         }
     }
@@ -483,7 +486,8 @@ int eos_storage_set(EosSecureStorage *ss, const char *key,
     item->key[sizeof(item->key) - 1] = '\0';
     memcpy(item->value, value, len);
     item->value_len = len;
-    item->encrypted = ss->encryption_enabled;
+    /* No encryption is performed: always 0, never the (false) enabled flag. */
+    item->encrypted = 0;
     ss->count++;
     return 0;
 }
@@ -515,6 +519,11 @@ int eos_storage_delete(EosSecureStorage *ss, const char *key) {
 
 int eos_storage_save(const EosSecureStorage *ss) {
     if (!ss->store_path[0]) return -1;
+    /* Fail closed: if encryption was ever requested, refuse to write
+     * cleartext to disk rather than persist values under a false
+     * guarantee. eos_storage_set_encryption() can no longer set this
+     * flag; the check guards direct struct writes and old callers. */
+    if (ss->encryption_enabled) return -1;
     FILE *fp = fopen(ss->store_path, "wb");
     if (!fp) return -1;
     fwrite(&ss->count, sizeof(int), 1, fp);
@@ -541,23 +550,34 @@ int eos_storage_load(EosSecureStorage *ss) {
         ok = fread(item, sizeof(*item), 1, fp) == 1 &&
              item->value_len <= EOS_STORAGE_MAX_VALUE &&
              memchr(item->key, '\0', sizeof(item->key)) != NULL;
+        /* Stores written before the fix may carry the false "encrypted"
+         * flag on cleartext values; drop it on load so in-memory state
+         * never claims encryption that did not happen. */
+        if (ok) item->encrypted = 0;
     }
     fclose(fp);
     ss->count = ok ? count : 0;
     return ok ? 0 : -1;
 }
 
-void eos_storage_set_encryption(EosSecureStorage *ss, const uint8_t key[32]) {
-    memcpy(ss->encryption_key, key, 32);
-    ss->encryption_enabled = 1;
+/* Encryption is NOT implemented: there is no cipher behind this API and
+ * the key was never read anywhere, so enabling it used to report success
+ * while values were stored -- and dumped as "(encrypted)" -- in cleartext.
+ * Fail closed instead: return -1 and enable nothing. The key is not
+ * copied: keeping a key that protects nothing would only preserve the
+ * illusion. (eos #351) */
+int eos_storage_set_encryption(EosSecureStorage *ss, const uint8_t key[32]) {
+    (void)ss;
+    (void)key;
+    return -1;
 }
 
 void eos_storage_dump(const EosSecureStorage *ss) {
     printf("Secure Storage: %s (%d items)\n", ss->store_path, ss->count);
     for (int i = 0; i < ss->count; i++) {
-        printf("  [%s] %zu bytes %s\n",
-               ss->items[i].key, ss->items[i].value_len,
-               ss->items[i].encrypted ? "(encrypted)" : "");
+        /* Values are stored unencrypted: never print "(encrypted)". */
+        printf("  [%s] %zu bytes\n",
+               ss->items[i].key, ss->items[i].value_len);
     }
 }
 
