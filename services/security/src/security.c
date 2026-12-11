@@ -111,7 +111,11 @@ void eos_secureboot_dump(const EosSecureBoot *sb) {
     printf("Secure Boot:\n");
     printf("  Image:  %s\n", sb->image_path);
     printf("  Hash:   %s (%s)\n", sb->hash[0] ? sb->hash : "(none)", sb->hash_algo);
-    printf("  Status: %s\n", status_str[sb->status]);
+    /* Cast: the enum's signedness is implementation-defined. */
+    unsigned st = (unsigned)sb->status;
+    printf("  Status: %s\n",
+           st < sizeof(status_str) / sizeof(status_str[0]) ? status_str[st]
+                                                           : "UNKNOWN");
 }
 
 /* ---- Signed Firmware ---- */
@@ -183,6 +187,8 @@ int eos_keystore_add(EosKeyStore *ks, const char *id, EosKeyType type,
     if (ks->count >= EOS_KEY_MAX_KEYS) return -1;
     if (strlen(id) >= EOS_KEY_MAX_ID) return -1;
     if (len > sizeof(ks->keys[0].data)) return -1;
+    /* eos_keystore_dump() indexes a name table by type. */
+    if ((unsigned)type > (unsigned)EOS_KEY_ECC_P384) return -1;
 
     EosKeyEntry *e = &ks->keys[ks->count];
     strncpy(e->id, id, EOS_KEY_MAX_ID - 1);
@@ -230,8 +236,13 @@ void eos_keystore_dump(const EosKeyStore *ks) {
     printf("KeyStore: %s (%d keys)\n", ks->store_path, ks->count);
     for (int i = 0; i < ks->count; i++) {
         const EosKeyEntry *e = &ks->keys[i];
+        /* keys[] is public: an entry need not have come through add(). */
+        unsigned t = (unsigned)e->type;
         printf("  [%s] type=%s len=%zu %s\n",
-               e->id, type_names[e->type], e->data_len,
+               e->id,
+               t < sizeof(type_names) / sizeof(type_names[0]) ? type_names[t]
+                                                               : "UNKNOWN",
+               e->data_len,
                e->active ? "active" : "inactive");
     }
 }
