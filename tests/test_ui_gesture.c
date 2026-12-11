@@ -692,6 +692,44 @@ TEST(test_pinch_below_threshold_no_event)
     ASSERT(capture_count == 0);
 }
 
+/* ---- pinch_ratio_pct is a change in distance ------------------------ */
+
+/* ui.h documents pinch_ratio_pct as "% distance change". It was applied
+ * to the squared distance, so the default 20% fired at about +9.5% and
+ * -10.6% in distance. A 10% change must stay quiet; 25% must fire. */
+TEST(test_pinch_ratio_is_a_distance_ratio)
+{
+    eos_touch_point_t pts[2];
+
+    /* 100px -> 110px (+10%): no event. 100px -> 125px (+25%): out. */
+    reset();
+    eos_ui_on_gesture(0xFFFFFFFF, capture_cb, NULL);
+    pts[0] = pt(100, 100, true);
+    pts[1] = pt(200, 100, true);
+    eos_ui_gesture_feed(pts, 2);
+    pts[1] = pt(210, 100, true);
+    eos_ui_gesture_feed(pts, 2);
+    ASSERT(capture_count == 0);
+    pts[1] = pt(225, 100, true);
+    eos_ui_gesture_feed(pts, 2);
+    ASSERT(capture_count == 1);
+    ASSERT(captured[0].type == EOS_GESTURE_PINCH_OUT);
+
+    /* 200px -> 178px (-11%): no event. 200px -> 150px (-25%): in. */
+    reset();
+    eos_ui_on_gesture(0xFFFFFFFF, capture_cb, NULL);
+    pts[0] = pt(100, 100, true);
+    pts[1] = pt(300, 100, true);
+    eos_ui_gesture_feed(pts, 2);
+    pts[1] = pt(278, 100, true);
+    eos_ui_gesture_feed(pts, 2);
+    ASSERT(capture_count == 0);
+    pts[1] = pt(250, 100, true);
+    eos_ui_gesture_feed(pts, 2);
+    ASSERT(capture_count == 1);
+    ASSERT(captured[0].type == EOS_GESTURE_PINCH_IN);
+}
+
 /* ---- zero-count feed is no-op --------------------------------------- */
 
 TEST(test_zero_count_noop)
@@ -936,6 +974,7 @@ int main(void)
     run_test_zero_point_sample_ends_a_pinch();
     run_test_pinch_in();
     run_test_pinch_below_threshold_no_event();
+    run_test_pinch_ratio_is_a_distance_ratio();
     run_test_zero_count_noop();
     run_test_custom_swipe_threshold();
     run_test_custom_long_press_threshold();
@@ -944,7 +983,7 @@ int main(void)
     run_test_multiple_callbacks_selective_delivery();
     run_test_diagonal_dominant_axis();
 
-    tests_run = 30;
+    tests_run = 31;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }

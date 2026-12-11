@@ -148,12 +148,16 @@ void eos_ui_gesture_feed(const eos_touch_point_t *pts, uint8_t count)
         if (s_gs.initial_dist2 == 0) {
             s_gs.initial_dist2 = d;
         } else {
-            int32_t threshold = s_gs.initial_dist2 *
-                                (int32_t)s_gesture_cfg.pinch_ratio_pct / 100;
-            if (d > s_gs.initial_dist2 + threshold) {
+            /* pinch_ratio_pct is a change in distance, and d is a squared
+             * distance: compare d * 100^2 with initial * (100 +/- pct)^2. */
+            int64_t pct  = (int64_t)s_gesture_cfg.pinch_ratio_pct;
+            int64_t d_sc = (int64_t)d * 100 * 100;
+            int64_t init = (int64_t)s_gs.initial_dist2;
+            if (d_sc > init * (100 + pct) * (100 + pct)) {
                 emit(EOS_GESTURE_PINCH_OUT);
                 s_gs.initial_dist2 = d;
-            } else if (d < s_gs.initial_dist2 - threshold) {
+            } else if (pct < 100 &&
+                       d_sc < init * (100 - pct) * (100 - pct)) {
                 emit(EOS_GESTURE_PINCH_IN);
                 s_gs.initial_dist2 = d;
             }
