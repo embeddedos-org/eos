@@ -133,6 +133,24 @@ static void test_rotate_270_all_points(void)
     CHECK(s_fed[1].x == 189 && s_fed[1].y == 100);
 }
 
+static void test_empty_read_reaches_the_recognizer(void)
+{
+    lv_indev_data_t d;
+    printf("  test_empty_read_reaches_the_recognizer\n");
+    eos_ui_touch_set_params(0, EOS_UI_ROTATE_0, 320, 240);
+
+    /* A successful read reporting no points at all: the end of the
+     * gesture. The bridge used to return here without telling the
+     * recogniser, which then stayed in its wait-for-release state and
+     * swallowed the next whole touch. */
+    s_panel_count = 0;
+    s_fed_count = 42;                 /* sentinel: feed() not called yet */
+    eos_ui_touch_read_cb(NULL, &d);
+
+    CHECK(s_fed_count == 0);          /* feed() WAS called, with 0 points */
+    CHECK(d.state == LV_INDEV_STATE_RELEASED);
+}
+
 int main(void)
 {
     printf("test_ui_touch_drv\n");
@@ -140,6 +158,7 @@ int main(void)
     test_rotate_180_all_points();
     test_rotate_90_all_points();
     test_rotate_270_all_points();
+    test_empty_read_reaches_the_recognizer();
     if (failures) {
         printf("%d check(s) failed\n", failures);
         return 1;

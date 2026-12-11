@@ -216,7 +216,15 @@ def check_dependency(directory: Path, notice_text: str) -> list[str]:
     elif not licence_file.read_text(encoding="utf-8", errors="replace").strip():
         problems.append(f"{name}: LICENSE is empty")
 
-    if name not in notice_text:
+    # The whole name, on an inventory line -- not a substring of a longer
+    # name, and not a word in the surrounding prose. "lwip" is not mentioned
+    # by "lwip-contrib"; a dependency named "model" is not mentioned by
+    # NOTICE's own sentence about "machine-learning model weights". Inventory
+    # entries are indented, the prose is not, so the name has to appear on an
+    # indented line. Punctuation and paths around it are still fine:
+    # "mbedtls,", "(mbedtls)" and "third_party/mbedtls/" all count.
+    mention = rf"^[ \t]+.*(?<![\w.-]){re.escape(name)}(?![\w.-])"
+    if not re.search(mention, notice_text, re.MULTILINE):
         problems.append(
             f"{name}: not mentioned in NOTICE. ADR-017 item 3 — the inventory is updated "
             "in the same commit as the import, not afterwards."

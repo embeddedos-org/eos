@@ -30,7 +30,7 @@ Decide whether the work is actually finished, and say plainly when it is not.
 ## Done when
 
 - Every acceptance criterion has an explicit verdict.
-- The definition of done in `ORCHESTRATION.md` was checked item by item.
+- The definition of done in `docs/process/ORCHESTRATION.md` was checked item by item.
 - Nothing is reported as passing that was not run.
 - Anything unverifiable is named `UNKNOWN` rather than assumed.
 
@@ -38,7 +38,7 @@ Decide whether the work is actually finished, and say plainly when it is not.
 
 Work outside this role gets recorded, not quietly adopted and not dropped. A
 security issue is reported the moment it is found, regardless of role. See
-[../AGENTS.md](../AGENTS.md).
+[../AGENTS.md](../docs/process/AGENTS.md).
 
 ## Never
 
@@ -49,8 +49,8 @@ security issue is reported the moment it is found, regardless of role. See
 
 ---
 
-Behaviour that applies to every role: [../CLAUDE.md](../CLAUDE.md).
-Workflow states: [../MODES.md](../MODES.md). Handoff protocol:
-[../HANDOFF.md](../HANDOFF.md). Evidence rules: [../VERIFY.md](../VERIFY.md).
-Record work in [../TASKS.md](../TASKS.md) and durable decisions in
-[../MEMORY.md](../MEMORY.md).
+Behaviour that applies to every role: [../CLAUDE.md](../docs/process/CLAUDE.md).
+Workflow states: [../MODES.md](../docs/process/MODES.md). Handoff protocol:
+[../HANDOFF.md](../docs/process/HANDOFF.md). Evidence rules: [../VERIFY.md](../docs/process/VERIFY.md).
+Record work in [../TASKS.md](../docs/process/TASKS.md) and durable decisions in
+[../MEMORY.md](../docs/process/MEMORY.md).

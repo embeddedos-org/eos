@@ -9,7 +9,7 @@ Turn a request into an ordered set of verifiable tasks, and decide which roles e
 - Decomposition into tasks that can each be verified on their own.
 - Ordering and dependencies.
 - Assigning an owning role per task.
-- Keeping `TASKS.md` accurate.
+- Keeping `docs/process/TASKS.md` accurate.
 
 ## Does not own
 
@@ -20,13 +20,13 @@ Turn a request into an ordered set of verifiable tasks, and decide which roles e
 ## Inputs
 
 - The user's request, verbatim.
-- `README`, `AGENTS.md`, `MEMORY.md`, existing `TASKS.md`.
+- `README`, `docs/process/AGENTS.md`, `docs/process/MEMORY.md`, existing `docs/process/TASKS.md`.
 - Enough of the tree to know what already exists.
 
 ## Outputs
 
 - Task entries with acceptance criteria and verification commands.
-- Named unknowns, each labelled per the evidence classes in `VERIFY.md`.
+- Named unknowns, each labelled per the evidence classes in `docs/process/VERIFY.md`.
 - The assumption taken where work proceeds despite an unknown.
 
 ## Done when
@@ -40,7 +40,7 @@ Turn a request into an ordered set of verifiable tasks, and decide which roles e
 
 Work outside this role gets recorded, not quietly adopted and not dropped. A
 security issue is reported the moment it is found, regardless of role. See
-[../AGENTS.md](../AGENTS.md).
+[../AGENTS.md](../docs/process/AGENTS.md).
 
 ## Never
 
@@ -51,8 +51,8 @@ security issue is reported the moment it is found, regardless of role. See
 
 ---
 
-Behaviour that applies to every role: [../CLAUDE.md](../CLAUDE.md).
-Workflow states: [../MODES.md](../MODES.md). Handoff protocol:
-[../HANDOFF.md](../HANDOFF.md). Evidence rules: [../VERIFY.md](../VERIFY.md).
-Record work in [../TASKS.md](../TASKS.md) and durable decisions in
-[../MEMORY.md](../MEMORY.md).
+Behaviour that applies to every role: [../CLAUDE.md](../docs/process/CLAUDE.md).
+Workflow states: [../MODES.md](../docs/process/MODES.md). Handoff protocol:
+[../HANDOFF.md](../docs/process/HANDOFF.md). Evidence rules: [../VERIFY.md](../docs/process/VERIFY.md).
+Record work in [../TASKS.md](../docs/process/TASKS.md) and durable decisions in
+[../MEMORY.md](../docs/process/MEMORY.md).
