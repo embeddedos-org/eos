@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 #include "eos/backend.h"
 #include "eos/error.h"
+#include "eos/package.h"
 
 #ifdef _WIN32
 #include <direct.h>
@@ -254,6 +255,42 @@ static void test_nuttx_install_copies_image(void) {
     assert(file_exists(expected));
 }
 
+#ifndef _WIN32
+/* nuttx_configure must hand configure.sh the board it was given. The
+ * firmware pipeline passes the board as the "board" option, as it does
+ * for zephyr, but configure read only "board_config" -- a key nothing
+ * sets -- so every NuttX firmware was configured as sim:nsh. A fake
+ * tools/configure.sh records the argument it was run with. */
+static void test_nuttx_configure_uses_board_option(void) {
+    static EosPackage pkg;
+    EosBackend b;
+    char cwd[1024], src[2100], script_path[2200], log[2100];
+    char script[2400], line[256];
+
+    assert(getcwd(cwd, sizeof(cwd)) != NULL);
+    snprintf(src, sizeof(src), "%s/%s/nuttx-src", cwd, g_root);
+    snprintf(script_path, sizeof(script_path), "%s/tools/configure.sh", src);
+    snprintf(log, sizeof(log), "%s/%s/nuttx-configure.log", cwd, g_root);
+    snprintf(script, sizeof(script),
+             "#!/bin/sh\nprintf '%%s\\n' \"$1\" > '%s'\n", log);
+    write_file(script_path, script);
+
+    memset(&pkg, 0, sizeof(pkg));
+    assert(eos_pkg_option_add(&pkg, "board", "stm32f4discovery:nsh") == EOS_OK);
+    eos_backend_nuttx_init(&b);
+    EosResult res = b.configure(&b, src, src, NULL, &pkg);
+    eos_pkg_options_dispose(&pkg);
+    assert(res == EOS_OK);
+
+    FILE *f = fopen(log, "r");
+    assert(f != NULL);
+    assert(fgets(line, sizeof(line), f) != NULL);
+    fclose(f);
+    line[strcspn(line, "\n")] = '\0';
+    assert(strcmp(line, "stm32f4discovery:nsh") == 0);
+}
+#endif
+
 /* --- freertos --- */
 static void test_freertos_install_missing_artifacts(void) {
     EosBackend b;
@@ -293,6 +330,9 @@ int main(void) {
     TEST(test_buildroot_install_copies_images);
     TEST(test_nuttx_install_missing_artifacts);
     TEST(test_nuttx_install_copies_image);
+#ifndef _WIN32
+    TEST(test_nuttx_configure_uses_board_option);
+#endif
     TEST(test_freertos_install_missing_artifacts);
     TEST(test_freertos_install_copies_images);
 
