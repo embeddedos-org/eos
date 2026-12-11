@@ -248,6 +248,10 @@ jobs:
     name: "Python unit tests (eAI, eNI, eosllm, eDB, eBrowser, eIPC)"
     runs-on: ubuntu-22.04
     strategy:
+      # Each leg tests a different repository, so one leg failing says
+      # nothing about the others. The default fail-fast cancelled them all
+      # and reported every leg as failed.
+      fail-fast: false
       matrix:
         # eVera removed: embeddedos-org/eVera does not exist, so its checkout
         # 404s. Add it back when the repository is published.
@@ -276,10 +280,14 @@ jobs:
           if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi
 
       - name: Run tests
+        # An explicit `shell: bash` runs the step with -o pipefail. The
+        # default (bash -e, no pipefail) took tee's status for the pipeline,
+        # so a leg with failing tests -- or no importable tests at all --
+        # was green, and the "Exit code" it printed was tee's, always 0.
+        shell: bash
         run: |
           python3 -m pytest tests/ -v --tb=short \
             --junitxml=test-results-${{ matrix.repo }}.xml 2>&1 | tee test_output.txt
-          echo "Exit code: $?"
 
       - name: Upload test results
         if: always()
