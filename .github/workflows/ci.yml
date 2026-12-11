@@ -132,6 +132,24 @@ jobs:
           cmake -B build/host -DCMAKE_BUILD_TYPE=$BUILD_TYPE
           cmake --build build/host --parallel $(nproc)
 
+      # GETTING_STARTED.md, "no hardware" path, as written. The example pulls
+      # eos in with add_subdirectory(), so CMAKE_SOURCE_DIR is the example
+      # directory: a path built from it instead of EoS_SOURCE_DIR compiles in
+      # every other job and fails only here (#184, #404).
+      #
+      # #406: ble-sensor joins blink-gpio here once it builds on the host.
+      # ble-sensor is a compile-only check: there is no host port for
+      # eos_kernel, so no kernel example links on the host -- its own
+      # CMakeLists builds main.c as an object library (same shape as the
+      # secure-ota example in tests/CMakeLists.txt). The other five #406
+      # examples stay out of this loop until their own slices land.
+      - name: Build the subproject examples (eos as a subproject)
+        run: |
+          for example in blink-gpio ble-sensor; do
+            cmake -S "examples/$example" -B "build/examples/$example" -DEOS_BUILD_TESTS=ON
+            cmake --build "build/examples/$example" --parallel $(nproc)
+          done
+
       - name: Build product profiles that leave eNet off
         run: |
           for product in medical aerospace; do

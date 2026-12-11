@@ -188,6 +188,7 @@ int eos_mqtt_encode_publish(uint8_t *buf, size_t cap, const char *topic,
     if (buf == NULL || !topic_name_valid(topic)) return -1;
     if (qos > 1) return -1;
     if (qos == 1 && packet_id == 0) return -1;
+    if (qos == 0 && dup) return -1; /* DUP MUST be 0 for QoS 0 (MQTT-3.3.1-2) */
     if (payload_len > 0 && payload == NULL) return -1;
     if (payload_len > EOS_MQTT_MAX_REMAINING_LENGTH) return -1;
 
@@ -278,6 +279,37 @@ int eos_mqtt_encode_disconnect(uint8_t *buf, size_t cap)
  * Decoders
  * ================================================================ */
 
+/*
+ * MQTT 3.1.1 Table 2.2 fixes the fixed-header low nibble per packet type.
+ * PUBLISH is the only type whose nibble carries information (dup/qos/
+ * retain), validated by eos_mqtt_decode_publish. SUBSCRIBE, UNSUBSCRIBE
+ * and PUBREL MUST carry 0010. Everything else reserves it as 0000.
+ * Invalid flags make the packet malformed (MQTT-2.2.2-2).
+ *
+ * A blanket "non-PUBLISH must be 0000" rule is wrong: it mis-rejects the
+ * 0010 types the moment one of them is decoded.
+ *
+ * PUBREL is type 6. It has no EOS_MQTT_PKT_* constant because QoS 2 is
+ * outside this codec's encode scope (see mqtt_codec.h), but expected_type
+ * is a plain uint8_t, so a caller can still hand one in; Table 2.2 applies
+ * to it either way.
+ */
+#define MQTT_FIXED_FLAGS_PUBREL 6u
+
+static bool fixed_header_flags_ok(uint8_t type, uint8_t flags)
+{
+    switch (type) {
+    case EOS_MQTT_PKT_PUBLISH:
+        return true;
+    case EOS_MQTT_PKT_SUBSCRIBE:
+    case EOS_MQTT_PKT_UNSUBSCRIBE:
+    case MQTT_FIXED_FLAGS_PUBREL:
+        return flags == 0x02u;
+    default:
+        return flags == 0;
+    }
+}
+
 /* Parse the fixed header and hand back the body span. */
 static eos_mqtt_status_t body_span(const uint8_t *buf, size_t len,
                                    uint8_t expected_type,
@@ -288,6 +320,8 @@ static eos_mqtt_status_t body_span(const uint8_t *buf, size_t len,
     eos_mqtt_status_t st = eos_mqtt_parse_header(buf, len, &hdr);
     if (st != EOS_MQTT_OK) return st;
     if (hdr.type != expected_type) return EOS_MQTT_MALFORMED;
+    if (!fixed_header_flags_ok(expected_type, hdr.flags))
+        return EOS_MQTT_MALFORMED;
     if (len != hdr.header_len + hdr.remaining_length)
         return EOS_MQTT_MALFORMED;
     *body = buf + hdr.header_len;
@@ -308,6 +342,9 @@ eos_mqtt_status_t eos_mqtt_decode_connack(const uint8_t *buf, size_t len,
     /* Acknowledge flags: only bit 0 (session present) may be set. */
     if ((body[0] & 0xFEu) != 0) return EOS_MQTT_MALFORMED;
     if (body[1] > 5) return EOS_MQTT_MALFORMED;
+    /* A refusal carries no session: Session Present MUST be 0 with a
+     * non-zero return code (MQTT-3.2.2-4). */
+    if (body[1] != 0 && (body[0] & 0x01u) != 0) return EOS_MQTT_MALFORMED;
     out->session_present = (body[0] & 0x01u) != 0;
     out->return_code = body[1];
     return EOS_MQTT_OK;
@@ -324,6 +361,9 @@ eos_mqtt_status_t eos_mqtt_decode_publish(const uint8_t *buf, size_t len,
     if (st != EOS_MQTT_OK) return st;
     uint8_t qos = (uint8_t)((flags >> 1) & 0x03u);
     if (qos == 3) return EOS_MQTT_MALFORMED; /* reserved (MQTT-3.3.1-4) */
+    /* DUP MUST be 0 for QoS 0 (MQTT-3.3.1-2); invalid flags make the
+     * packet malformed (MQTT-2.2.2-2). */
+    if (qos == 0 && (flags & 0x08u)) return EOS_MQTT_MALFORMED;
     if (body_len < 2) return EOS_MQTT_MALFORMED;
     uint16_t topic_len = (uint16_t)((body[0] << 8) | body[1]);
     if (topic_len == 0) return EOS_MQTT_MALFORMED;
