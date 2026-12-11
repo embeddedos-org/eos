@@ -38,3 +38,30 @@ def test_na_test_case_appears_in_skipped(tmp_path):
     )]
     result = validate_references(rows, str(tmp_path))
     assert any("REQ-099" in entry[0] for entry in result.skipped_entries)
+
+
+def test_report_survives_a_console_that_cannot_encode_its_symbols(tmp_path):
+    """The report's status symbols (U+2705 and friends) are not in cp1252,
+    which is what a Windows console or pipe uses: printing them raised
+    UnicodeEncodeError, and the script exited 1 -- the code for broken
+    references -- on a matrix whose references were all valid."""
+    import os
+    import subprocess
+
+    (tmp_path / "scheduler.c").write_text("", encoding="utf-8")
+    (tmp_path / "test_sched.py").write_text("", encoding="utf-8")
+    matrix = tmp_path / "matrix.md"
+    matrix.write_text(textwrap.dedent("""\
+        | Req ID | Requirement | Design Doc | Source File | Test Case | Release |
+        |--------|-------------|------------|-------------|-----------|---------|
+        | REQ-001 | Do the thing | | scheduler.c | test_sched.py | v1.0 |
+    """), encoding="utf-8")
+
+    proc = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts" / "check_traceability.py"),
+         "--matrix", str(matrix), "--root", str(tmp_path)],
+        env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+        capture_output=True,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("cp1252", "replace")
+    assert b"RESULT: PASS" in proc.stdout

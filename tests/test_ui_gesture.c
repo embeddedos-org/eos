@@ -764,6 +764,77 @@ TEST(test_pinch_endpoint_follows_its_own_finger)
     ASSERT(captured[0].end_x == 100);
 }
 
+/* ---- pinch_ratio_pct is a change in distance ------------------------ */
+
+/* ui.h documents pinch_ratio_pct as "% distance change". It was applied
+ * to the squared distance, so the default 20% fired at about +9.5% and
+ * -10.6% in distance. A 10% change must stay quiet; 25% must fire. */
+TEST(test_pinch_ratio_is_a_distance_ratio)
+{
+    eos_touch_point_t pts[2];
+
+    /* 100px -> 110px (+10%): no event. 100px -> 125px (+25%): out. */
+    reset();
+    eos_ui_on_gesture(0xFFFFFFFF, capture_cb, NULL);
+    pts[0] = pt(100, 100, true);
+    pts[1] = pt(200, 100, true);
+    eos_ui_gesture_feed(pts, 2);
+    pts[1] = pt(210, 100, true);
+    eos_ui_gesture_feed(pts, 2);
+    ASSERT(capture_count == 0);
+    pts[1] = pt(225, 100, true);
+    eos_ui_gesture_feed(pts, 2);
+    ASSERT(capture_count == 1);
+    ASSERT(captured[0].type == EOS_GESTURE_PINCH_OUT);
+
+    /* 200px -> 178px (-11%): no event. 200px -> 150px (-25%): in. */
+    reset();
+    eos_ui_on_gesture(0xFFFFFFFF, capture_cb, NULL);
+    pts[0] = pt(100, 100, true);
+    pts[1] = pt(300, 100, true);
+    eos_ui_gesture_feed(pts, 2);
+    pts[1] = pt(278, 100, true);
+    eos_ui_gesture_feed(pts, 2);
+    ASSERT(capture_count == 0);
+    pts[1] = pt(250, 100, true);
+    eos_ui_gesture_feed(pts, 2);
+    ASSERT(capture_count == 1);
+    ASSERT(captured[0].type == EOS_GESTURE_PINCH_IN);
+}
+
+/* An extreme-but-legal configuration must not make stationary fingers
+ * emit a pinch. eos_ui_configure_gestures() validates nothing, so
+ * pinch_ratio_pct may be any uint16_t; at 65535, with the fingers far
+ * enough apart that initial_dist2 approaches INT32_MAX, the threshold
+ * comparison used to overflow int64_t (UBSan: "140941486457030 * 65635
+ * cannot be represented in type 'long int'"), and an overflowed compare
+ * can report any answer at all -- including a pinch nobody performed. */
+TEST(test_extreme_ratio_does_not_overflow_the_threshold)
+{
+    eos_touch_point_t pts[2];
+    eos_gesture_config_t cfg = {
+        .swipe_min_distance = 50,
+        .long_press_time_ms = 400,
+        .double_tap_time_ms = 300,
+        .pinch_ratio_pct    = 65535,   /* uint16_t max */
+    };
+
+    reset();
+    eos_ui_configure_gestures(&cfg);
+    eos_ui_on_gesture(0xFFFFFFFF, capture_cb, NULL);
+
+    /* dx = dy = 32767 -> dist2 = 2 * 32767^2 = 2147352578, just under
+     * INT32_MAX and reached without dist2() itself overflowing. */
+    pts[0] = pt(0, 0, true);
+    pts[1] = pt(32767, 32767, true);
+    eos_ui_gesture_feed(pts, 2);       /* seeds initial_dist2 */
+    ASSERT(s_gs.initial_dist2 == 2147352578);
+
+    /* The identical sample again: the fingers have not moved at all. */
+    eos_ui_gesture_feed(pts, 2);
+    ASSERT(capture_count == 0);
+}
+
 /* ---- zero-count feed is no-op --------------------------------------- */
 
 TEST(test_zero_count_noop)
@@ -1047,6 +1118,8 @@ int main(void)
     run_test_pinch_below_threshold_no_event();
     run_test_empty_sample_ends_a_touch_from_any_state();
     run_test_pinch_endpoint_follows_its_own_finger();
+    run_test_pinch_ratio_is_a_distance_ratio();
+    run_test_extreme_ratio_does_not_overflow_the_threshold();
     run_test_zero_count_noop();
     run_test_custom_swipe_threshold();
     run_test_custom_long_press_threshold();
@@ -1056,7 +1129,7 @@ int main(void)
     run_test_multiple_callbacks_selective_delivery();
     run_test_diagonal_dominant_axis();
 
-    tests_run = 33;
+    tests_run = 35;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
