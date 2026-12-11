@@ -194,6 +194,44 @@ static void test_zephyr_build_passes_jobs_to_build_tool(void) {
     assert(!saw_separator);
     assert(saw_build_opt);
 }
+
+/* ninja_install must install into the directory it is given, as the other
+ * backends do. It discarded install_dir, so "ninja install" wrote to the
+ * project's configured prefix instead of the scheduler's staging directory.
+ * A fake ninja on PATH records the DESTDIR it was run with. */
+static void test_ninja_install_uses_install_dir(void) {
+    EosBackend b;
+    char cwd[1024], bindir[2100], ninja[2200], log[2100], build[1024];
+    char inst[1024], script[2400], line[1024], path_env[8192];
+
+    assert(getcwd(cwd, sizeof(cwd)) != NULL);
+    snprintf(bindir, sizeof(bindir), "%s/%s/ninja-bin", cwd, g_root);
+    snprintf(ninja, sizeof(ninja), "%s/ninja", bindir);
+    snprintf(log, sizeof(log), "%s/%s/ninja.log", cwd, g_root);
+    join(build, sizeof(build), g_root, "ninja-b");
+    join(inst, sizeof(inst), g_root, "ninja-i");
+    snprintf(script, sizeof(script),
+             "#!/bin/sh\nprintf '%%s\\n' \"$DESTDIR\" > '%s'\n", log);
+    write_file(ninja, script);
+
+    const char *old_path = getenv("PATH");
+    char saved_path[4096];
+    snprintf(saved_path, sizeof(saved_path), "%s", old_path ? old_path : "");
+    snprintf(path_env, sizeof(path_env), "%s:%s", bindir, saved_path);
+    setenv("PATH", path_env, 1);
+
+    eos_backend_ninja_init(&b);
+    EosResult res = b.install(&b, build, inst);
+    setenv("PATH", saved_path, 1);
+    assert(res == EOS_OK);
+
+    FILE *f = fopen(log, "r");
+    assert(f != NULL);
+    assert(fgets(line, sizeof(line), f) != NULL);
+    fclose(f);
+    line[strcspn(line, "\n")] = '\0';
+    assert(strcmp(line, inst) == 0);
+}
 #endif
 
 /* --- buildroot --- */
@@ -288,6 +326,7 @@ int main(void) {
     TEST(test_zephyr_install_copies_elf_fallback);
 #ifndef _WIN32
     TEST(test_zephyr_build_passes_jobs_to_build_tool);
+    TEST(test_ninja_install_uses_install_dir);
 #endif
     TEST(test_buildroot_install_missing_images);
     TEST(test_buildroot_install_copies_images);

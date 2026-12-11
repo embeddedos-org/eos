@@ -29,10 +29,14 @@ static EosResult ninja_build(EosBackend *self, const char *build_dir, int jobs) 
 
 static EosResult ninja_install(EosBackend *self, const char *build_dir,
                                const char *install_dir) {
-    (void)self; (void)install_dir;
+    (void)self;
     EosShellCmd cmd;
     eos_shell_cmd_init(&cmd);
-    eos_shell_cmd_text(&cmd, "ninja -C ");
+    /* Stage into install_dir, as meson_install does; the generated
+     * install rule reads DESTDIR from the environment. */
+    eos_shell_cmd_text(&cmd, "DESTDIR=");
+    eos_shell_cmd_arg(&cmd, install_dir);
+    eos_shell_cmd_text(&cmd, " ninja -C ");
     eos_shell_cmd_arg(&cmd, build_dir);
     eos_shell_cmd_text(&cmd, " install");
     return eos_shell_cmd_run(&cmd, "Ninja install");
