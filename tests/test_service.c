@@ -71,6 +71,33 @@ static void test_svc_start_all(void) {
     printf("[PASS] service start_all/stop_all\n");
 }
 
+/* start_all() starts in dependency order, whatever the registration order;
+ * stop_all() stopped in reverse REGISTRATION order, so a service registered
+ * after the one that needs it was stopped first, under its running user. */
+static char g_stop_order[8];
+static int  g_stop_n;
+static void svc_stop_record(void *ctx) {
+    g_stop_order[g_stop_n++] = *(const char *)ctx;
+}
+
+static void test_svc_stop_all_stops_dependents_first(void) {
+    EosSvcManager mgr; eos_svc_init(&mgr);
+    EosSvcOps app = { .start = svc_start, .stop = svc_stop_record, .ctx = "a" };
+    EosSvcOps db  = { .start = svc_start, .stop = svc_stop_record, .ctx = "d" };
+    assert(eos_svc_register(&mgr, "app", &app) == 0);   /* registered first */
+    assert(eos_svc_register(&mgr, "db", &db) == 0);
+    assert(eos_svc_add_dependency(&mgr, "app", "db") == 0);
+    assert(eos_svc_start_all(&mgr) == 0);
+    assert(eos_svc_get_state(&mgr, "app") == EOS_SVC_RUNNING);
+
+    g_stop_n = 0;
+    eos_svc_stop_all(&mgr);
+    assert(g_stop_n == 2);
+    assert(g_stop_order[0] == 'a' && g_stop_order[1] == 'd');
+    assert(eos_svc_get_state(&mgr, "db") == EOS_SVC_STOPPED);
+    printf("[PASS] service stop_all stops dependents first\n");
+}
+
 static void test_svc_restart(void) {
     EosSvcManager mgr; eos_svc_init(&mgr);
     EosSvcOps ops = { .start = svc_start, .stop = svc_stop };
@@ -207,6 +234,7 @@ int main(void) {
     test_svc_start_failure();
     test_svc_dependencies();
     test_svc_start_all();
+    test_svc_stop_all_stops_dependents_first();
     test_svc_restart();
     test_svc_restart_waits_for_dependency();
     test_svc_rejects_names_that_do_not_fit();
