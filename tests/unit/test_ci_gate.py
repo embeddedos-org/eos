@@ -253,6 +253,46 @@ def test_gates_run_even_when_an_earlier_job_fails(pr_workflows):
         )
 
 
+def _runs_with_pipefail(doc, job, step):
+    """True when the step's shell propagates a failure from inside a pipe.
+
+    GitHub's default for `run:` is `bash -e {0}`, which has no pipefail; an
+    explicit `shell: bash` is `bash --noprofile --norc -eo pipefail {0}`.
+    """
+    for scope in (step, job, doc):
+        shell = scope.get("shell") if scope is step else (
+            (scope.get("defaults") or {}).get("run", {}).get("shell"))
+        if shell:
+            return shell == "bash" or "pipefail" in shell
+    return "pipefail" in step.get("run", "")
+
+
+def test_gated_steps_do_not_hide_a_failure_behind_tee(pr_workflows):
+    """`cmd | tee log` exits with tee's status unless pipefail is on.
+
+    The middleware test job in eos-simulation.yml piped pytest into tee under
+    the default shell, so every leg was green -- one with 250 failing tests,
+    others whose tests could not even be imported -- and the gate above it
+    counted them as passed. A step marked continue-on-error is exempt: its
+    result is deliberately not gated.
+    """
+    for workflow, (job_id, _) in REQUIRED_CHECKS.items():
+        doc = pr_workflows[workflow]
+        needs = doc["jobs"][job_id].get("needs") or [job_id]
+        for name in [needs] if isinstance(needs, str) else needs:
+            job = doc["jobs"][name]
+            for step in job.get("steps", []):
+                run = step.get("run", "")
+                if "| tee" not in run or step.get("continue-on-error"):
+                    continue
+                assert _runs_with_pipefail(doc, job, step), (
+                    f"{workflow}: job {name!r} step "
+                    f"{step.get('name', run.splitlines()[0])!r} pipes into tee "
+                    f"without pipefail, so the step passes whatever the "
+                    f"command before the pipe returned."
+                )
+
+
 def test_exclusions_are_justified(pr_workflows):
     """A job left out of a gate must really be unable to run on a PR."""
     for (workflow, job_id), expected_condition in CANNOT_RUN_ON_PR.items():

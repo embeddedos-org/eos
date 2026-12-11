@@ -276,10 +276,14 @@ jobs:
           if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi
 
       - name: Run tests
+        # An explicit `shell: bash` runs the step with -o pipefail. The
+        # default (bash -e, no pipefail) took tee's status for the pipeline,
+        # so a leg with failing tests -- or no importable tests at all --
+        # was green, and the "Exit code" it printed was tee's, always 0.
+        shell: bash
         run: |
           python3 -m pytest tests/ -v --tb=short \
             --junitxml=test-results-${{ matrix.repo }}.xml 2>&1 | tee test_output.txt
-          echo "Exit code: $?"
 
       - name: Upload test results
         if: always()
