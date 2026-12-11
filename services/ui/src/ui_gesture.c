@@ -88,6 +88,10 @@ static struct {
 
     /* pinch tracking (two-finger) */
     int32_t         initial_dist2;
+    /* touch-point id of the finger the current pinch started on, so the
+     * endpoint follows that finger rather than whichever one the
+     * controller happens to report first. */
+    uint8_t         pinch_id;
 } s_gs;
 
 static void emit(eos_gesture_type_t type)
@@ -122,8 +126,13 @@ void eos_ui_gesture_feed(const eos_touch_point_t *pts, uint8_t count)
      * of the next touch would be swallowed. */
     if (count == 0) {
         s_gs.initial_dist2 = 0;
-        if (s_gs.state == GS_LONG_HELD)
-            s_gs.state = GS_IDLE;
+        /* No points means no finger is on the glass, whatever state we
+         * were in -- not just GS_LONG_HELD. Leaving GS_TOUCH_DOWN or
+         * GS_MOVING standing kept the finished touch's start_x/start_y
+         * and down_tick, and the next gesture (a pinch especially, which
+         * only initialises them when it finds GS_IDLE) then reported the
+         * PREVIOUS touch's origin and a duration measured from it. */
+        s_gs.state = GS_IDLE;
         s_gs.was_pressed = false;
         return;
     }
@@ -151,9 +160,23 @@ void eos_ui_gesture_feed(const eos_touch_point_t *pts, uint8_t count)
             s_gs.start_x   = x;
             s_gs.start_y   = y;
             s_gs.down_tick = now;
+            s_gs.pinch_id  = pts[0].id;
         }
-        s_gs.cur_x = x;
-        s_gs.cur_y = y;
+        /* Follow the finger the pinch STARTED on, by its touch-point id.
+         * A controller may report the same two fingers in either order
+         * from one sample to the next, and tracking pts[0] positionally
+         * then moved start_x/start_y and cur_x/cur_y onto different
+         * fingers, so the emitted event combined one finger's origin with
+         * the other's endpoint. If that id is absent from this sample
+         * (the anchor finger lifted), keep the endpoint we already have
+         * rather than silently adopting the other finger's. */
+        for (uint8_t i = 0; i < count; i++) {
+            if (pts[i].pressed && pts[i].id == s_gs.pinch_id) {
+                s_gs.cur_x = (int16_t)pts[i].x;
+                s_gs.cur_y = (int16_t)pts[i].y;
+                break;
+            }
+        }
         int32_t d = dist2(x, y, (int16_t)pts[1].x, (int16_t)pts[1].y);
         if (s_gs.initial_dist2 == 0) {
             s_gs.initial_dist2 = d;

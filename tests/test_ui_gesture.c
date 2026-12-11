@@ -692,6 +692,78 @@ TEST(test_pinch_below_threshold_no_event)
     ASSERT(capture_count == 0);
 }
 
+/* A controller may report the final lift of a touch as an empty sample.
+ * That ends the touch from ANY state, not only GS_LONG_HELD: if
+ * GS_TOUCH_DOWN or GS_MOVING were left standing, the finished touch's
+ * start point and down tick survived into the next gesture, and a pinch
+ * (which only initialises them when it finds GS_IDLE) reported the
+ * previous touch's origin and a duration measured from it. */
+TEST(test_empty_sample_ends_a_touch_from_any_state)
+{
+    eos_touch_point_t pts[2];
+
+    reset();
+    eos_ui_on_gesture(0xFFFFFFFF, capture_cb, NULL);
+
+    s_mock_tick = 0;
+    pts[0] = pt(10, 10, true);
+    eos_ui_gesture_feed(pts, 1);            /* GS_TOUCH_DOWN at (10,10) */
+    ASSERT(s_gs.state == GS_TOUCH_DOWN);
+
+    eos_ui_gesture_feed(pts, 0);            /* lift reported as no points */
+    ASSERT(s_gs.state == GS_IDLE);
+
+    /* A new, unrelated pinch 500 ticks later. */
+    s_mock_tick = 500;
+    pts[0] = pt(100, 100, true);
+    pts[1] = pt(200, 100, true);
+    eos_ui_gesture_feed(pts, 2);
+    ASSERT(s_gs.start_x == 100);
+    ASSERT(s_gs.start_y == 100);
+    ASSERT(s_gs.down_tick == 500);
+
+    s_mock_tick = 600;
+    pts[1] = pt(300, 100, true);
+    eos_ui_gesture_feed(pts, 2);            /* widen -> PINCH_OUT */
+    ASSERT(capture_count == 1);
+    ASSERT(captured[0].type == EOS_GESTURE_PINCH_OUT);
+    ASSERT(captured[0].start_x == 100);     /* not the old touch's (10,10) */
+    ASSERT(captured[0].start_y == 100);
+    ASSERT(captured[0].duration_ms == 100); /* 600 - 500, not 600 - 0 */
+}
+
+/* The endpoint must follow the finger the pinch started on, identified by
+ * its touch-point id. A controller may report the same two fingers in
+ * either order between samples; tracking pts[0] positionally combined one
+ * finger's origin with the other's endpoint in a single event. */
+TEST(test_pinch_endpoint_follows_its_own_finger)
+{
+    eos_touch_point_t pts[2];
+
+    reset();
+    eos_ui_on_gesture(0xFFFFFFFF, capture_cb, NULL);
+
+    s_mock_tick = 0;
+    pts[0] = pt(100, 100, true); pts[0].id = 1;
+    pts[1] = pt(200, 100, true); pts[1].id = 2;
+    eos_ui_gesture_feed(pts, 2);
+    ASSERT(s_gs.start_x == 100);
+
+    /* Same two fingers, reported in the OTHER order. Finger 1 -- the one
+     * the pinch started on -- has not moved; finger 2 has moved out. */
+    s_mock_tick = 100;
+    pts[0] = pt(300, 100, true); pts[0].id = 2;
+    pts[1] = pt(100, 100, true); pts[1].id = 1;
+    eos_ui_gesture_feed(pts, 2);
+
+    ASSERT(capture_count == 1);
+    ASSERT(captured[0].type == EOS_GESTURE_PINCH_OUT);
+    ASSERT(captured[0].start_x == 100);
+    /* The anchor finger did not move, so start and end coincide. Before
+     * this fix the end was 300 -- the OTHER finger's position. */
+    ASSERT(captured[0].end_x == 100);
+}
+
 /* ---- zero-count feed is no-op --------------------------------------- */
 
 TEST(test_zero_count_noop)
@@ -973,6 +1045,8 @@ int main(void)
     run_test_zero_point_sample_ends_a_pinch();
     run_test_pinch_in();
     run_test_pinch_below_threshold_no_event();
+    run_test_empty_sample_ends_a_touch_from_any_state();
+    run_test_pinch_endpoint_follows_its_own_finger();
     run_test_zero_count_noop();
     run_test_custom_swipe_threshold();
     run_test_custom_long_press_threshold();
@@ -982,7 +1056,7 @@ int main(void)
     run_test_multiple_callbacks_selective_delivery();
     run_test_diagonal_dominant_axis();
 
-    tests_run = 31;
+    tests_run = 33;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
