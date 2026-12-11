@@ -144,6 +144,16 @@ void eos_ui_gesture_feed(const eos_touch_point_t *pts, uint8_t count)
 
     /* ---- two-finger pinch detection ---------------------------------- */
     if (count >= 2 && pressed && pts[1].pressed) {
+        /* emit() reports start, end and duration from these. A pinch that
+         * begins a touch starts here; one that joins a finger already down
+         * keeps that finger's touch-down. */
+        if (s_gs.state == GS_IDLE) {
+            s_gs.start_x   = x;
+            s_gs.start_y   = y;
+            s_gs.down_tick = now;
+        }
+        s_gs.cur_x = x;
+        s_gs.cur_y = y;
         int32_t d = dist2(x, y, (int16_t)pts[1].x, (int16_t)pts[1].y);
         if (s_gs.initial_dist2 == 0) {
             s_gs.initial_dist2 = d;

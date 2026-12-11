@@ -801,6 +801,43 @@ TEST(test_event_fields_swipe)
     ASSERT(captured[0].duration_ms == 200);   /* 1200 - 1000 */
 }
 
+/* A pinch's event describes the pinch. The pinch branch never set the
+ * start point, end point or touch-down tick, so a pinch after a tap was
+ * reported with the tap's coordinates and a duration that began at the
+ * tap's touch-down. */
+TEST(test_event_fields_pinch_after_tap)
+{
+    reset();
+    eos_ui_on_gesture(0xFFFFFFFF, capture_cb, NULL);
+
+    s_mock_tick = 100;
+    eos_touch_point_t p = pt(10, 10, true);
+    eos_ui_gesture_feed(&p, 1);
+    s_mock_tick = 120;
+    p = pt(10, 10, false);
+    eos_ui_gesture_feed(&p, 1);
+    ASSERT(capture_count == 1);
+    ASSERT(captured[0].type == EOS_GESTURE_TAP);
+
+    s_mock_tick = 5000;
+    eos_touch_point_t pts[2];
+    pts[0] = pt(100, 100, true);
+    pts[1] = pt(200, 100, true);
+    eos_ui_gesture_feed(pts, 2);
+    s_mock_tick = 5050;
+    pts[0] = pt(75, 100, true);
+    pts[1] = pt(325, 100, true);
+    eos_ui_gesture_feed(pts, 2);
+
+    ASSERT(capture_count == 2);
+    ASSERT(captured[1].type     == EOS_GESTURE_PINCH_OUT);
+    ASSERT(captured[1].start_x  == 100);
+    ASSERT(captured[1].start_y  == 100);
+    ASSERT(captured[1].end_x    == 75);
+    ASSERT(captured[1].end_y    == 100);
+    ASSERT(captured[1].duration_ms == 50);    /* 5050 - 5000 */
+}
+
 /* ---- callback context pointer forwarded ----------------------------- */
 
 static int    s_ctx_val = 42;
@@ -940,11 +977,12 @@ int main(void)
     run_test_custom_swipe_threshold();
     run_test_custom_long_press_threshold();
     run_test_event_fields_swipe();
+    run_test_event_fields_pinch_after_tap();
     run_test_callback_context_forwarded();
     run_test_multiple_callbacks_selective_delivery();
     run_test_diagonal_dominant_axis();
 
-    tests_run = 30;
+    tests_run = 31;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
