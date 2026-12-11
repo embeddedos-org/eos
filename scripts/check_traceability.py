@@ -216,6 +216,13 @@ def print_report(result: ValidationResult) -> None:
 
 
 def main() -> int:
+    # The report's status symbols are not in every console encoding: on a
+    # Windows console or pipe (cp1252) printing them raised
+    # UnicodeEncodeError, and the crash exited 1, the code for broken
+    # references. Substitute what cannot be encoded instead.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
+
     parser = argparse.ArgumentParser(
         description="Verify EoS traceability matrix references"
     )
