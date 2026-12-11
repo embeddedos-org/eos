@@ -150,6 +150,39 @@ static void test_svc_restart_waits_for_dependency(void) {
     printf("[PASS] service restart waits for its dependency\n");
 }
 
+/* Every successful start is paired with exactly one stop. A service that
+ * failed its health check was marked FAILED while still started, and the
+ * auto-restart called start() again with no stop() in between; a service
+ * whose start() had failed was then stop()ped although it never ran. */
+static void test_svc_start_and_stop_stay_paired(void) {
+    EosSvcManager mgr; eos_svc_init(&mgr);
+    int health = 0;
+    EosSvcOps ops = { .start = svc_start, .stop = svc_stop,
+                      .health = svc_health_flag, .ctx = &health };
+    assert(eos_svc_register(&mgr, "s", &ops) == 0);
+    g_svc_started = 0;
+    assert(eos_svc_start_all(&mgr) == 0);
+    assert(g_svc_started == 1);
+
+    /* Health fails: the default policy restarts it -- stop, then start. */
+    health = -1;
+    eos_svc_tick(&mgr, mgr.health_interval_ms);
+    assert(g_svc_started == 1);
+    assert(eos_svc_get_state(&mgr, "s") == EOS_SVC_RUNNING);
+    eos_svc_stop_all(&mgr);
+    assert(g_svc_started == 0);
+
+    /* A start that failed left nothing to stop. */
+    EosSvcOps broken = { .start = svc_fail_start, .stop = svc_stop };
+    assert(eos_svc_register(&mgr, "b", &broken) == 0);
+    assert(eos_svc_start(&mgr, "b") == -1);
+    assert(eos_svc_stop(&mgr, "b") == 0);
+    assert(g_svc_started == 0);
+    assert(eos_svc_get_state(&mgr, "b") == EOS_SVC_STOPPED);
+
+    printf("[PASS] service start and stop stay paired\n");
+}
+
 /* Names were copied with strncpy() into EOS_SVC_NAME_MAX bytes and accepted
  * whatever their length, but every lookup compares the whole name. A service
  * registered under a name that did not fit could never be found by it, and
@@ -209,6 +242,7 @@ int main(void) {
     test_svc_start_all();
     test_svc_restart();
     test_svc_restart_waits_for_dependency();
+    test_svc_start_and_stop_stay_paired();
     test_svc_rejects_names_that_do_not_fit();
     printf("=== ALL SERVICE TESTS PASSED ===\n");
     return 0;
