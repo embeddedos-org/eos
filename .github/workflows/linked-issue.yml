@@ -1,7 +1,16 @@
 name: Linked issue policy
 
+# Plain `pull_request`, not `pull_request_target`: since 2026-12-02 GitHub
+# blocks `pull_request_target` by default in public repositories without an
+# Actions event policy allowlisting it, and blocked runs end in
+# `startup_failure` with zero jobs (embeddedos-org/.github#29). Every run of
+# this workflow had been failing that way. This policy needs no secrets and
+# no write token and never runs PR code -- read-only permissions, grader
+# pinned by SHA -- so `pull_request` is sufficient.
+# Tradeoff: a PR can edit this trigger file, so reviewers eyeball changes
+# under .github/workflows/; the grading logic stays pinned.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize]
 
 permissions:
@@ -11,12 +20,8 @@ permissions:
 
 jobs:
   policy:
-    # pull_request_target also fires on `edited` for closed and merged pull
-    # requests, so editing the body of a PR merged before this policy existed
-    # graded it against the policy and failed it. A merged PR cannot be
-    # changed to satisfy the policy, and grading it says nothing about the
-    # tree. Only an open PR is a decision still to be made.
-    if: github.event.pull_request.state == 'open'
-    uses: embeddedos-org/.github/.github/workflows/linked-issue-policy.yml@92cb596c773496ec4df76717e8acf0e6b7700f73
+    # The `if: state == 'open'` guard that used to live here now lives in the
+    # reusable job itself, so bumping the pin below carries it.
+    uses: embeddedos-org/.github/.github/workflows/linked-issue-policy.yml@9c70a2440f2cfca5551523fc0a18d7e77bf31ab3
     with:
-      policy_ref: 92cb596c773496ec4df76717e8acf0e6b7700f73
+      policy_ref: 9c70a2440f2cfca5551523fc0a18d7e77bf31ab3
