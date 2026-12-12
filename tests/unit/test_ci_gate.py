@@ -57,6 +57,13 @@ REQUIRED_CHECKS = {
     "codeql.yml": ("analyze", "Analyze (C/C++)"),
     "python-tests.yml": ("test", "Run Python tests"),
     "third-party.yml": ("policy", "Validate third_party/ and the SBOM"),
+    # Entered when linked-issue.yml moved from `pull_request_target` (which
+    # GitHub blocks by default in public repositories since 2026-12-02, so
+    # every run ended in startup_failure) to `pull_request`, which is the
+    # first trigger this scan can see. The policy decides whether a pull
+    # request names the issue it closes, which is a merge precondition, so it
+    # is required rather than housekeeping.
+    "linked-issue.yml": ("linked-issue-gate", "Linked Issue Gate"),
 }
 
 # Workflows that deliberately gate nothing, with the reason. A check that is

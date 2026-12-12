@@ -25,3 +25,22 @@ jobs:
     uses: embeddedos-org/.github/.github/workflows/linked-issue-policy.yml@9c70a2440f2cfca5551523fc0a18d7e77bf31ab3
     with:
       policy_ref: 9c70a2440f2cfca5551523fc0a18d7e77bf31ab3
+
+  # A reusable-workflow caller reports to GitHub under the composed name
+  # "policy / Policy / Linked Issue", which changes whenever the called job is
+  # renamed upstream -- so it is not a name a maintainer can safely pin in
+  # branch protection. This job is an ordinary job, so its name is stable and
+  # requirable, and `if: always()` keeps it reporting when `policy` fails
+  # instead of being skipped (a skipped required check never arrives).
+  linked-issue-gate:
+    name: Linked Issue Gate
+    runs-on: ubuntu-22.04
+    needs: [policy]
+    if: always()
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Every job in this workflow must have succeeded
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          GATE_NAME: "Linked Issue Gate"
+        run: printf '%s' "$RESULTS" | .github/scripts/ci-gate-check.sh
