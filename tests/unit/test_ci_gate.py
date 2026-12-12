@@ -248,15 +248,35 @@ def test_single_job_workflows_stay_single_job(pr_workflows):
 
 
 def test_gates_run_even_when_an_earlier_job_fails(pr_workflows):
+    """A gate must survive an upstream failure. Two conditions do that.
+
+    `always()` is the blunt one and was the only one accepted here. It runs
+    the gate even when the *run* was cancelled, and the gate script treats a
+    cancelled dependency as a failure -- so a run superseded by a concurrency
+    group publishes a red check that can land after its replacement's green
+    one and become the latest result (#449).
+
+    `!cancelled()` is the precise one: still runs on failure, which is the
+    case the gate exists for, and steps aside when the run was cancelled and
+    there is therefore nothing to report. What neither may be is absent or
+    success-conditional, because a gate skipped on upstream failure never
+    reports at all and branch protection waits forever instead of going red.
+    """
     for workflow, (job_id, _) in REQUIRED_CHECKS.items():
         job = pr_workflows[workflow]["jobs"][job_id]
         if not job.get("needs"):
             continue  # its own gate; nothing upstream to survive
-        assert str(job.get("if", "")).strip() == "always()", (
-            f"{workflow}: {job_id!r} needs `if: always()`. Without it the gate "
-            f"is skipped when an earlier job fails, and a skipped required "
-            f"check never reports -- the pull request waits for a status that "
-            f"never arrives instead of showing a failure."
+        condition = str(job.get("if", "")).strip()
+        survives_failure = (
+            condition == "always()" or "!cancelled()" in condition
+        )
+        assert survives_failure, (
+            f"{workflow}: {job_id!r} has `if: {condition}`, which does not "
+            f"survive an upstream failure. Use `always()` or a condition "
+            f"built on `!cancelled()`. Without one the gate is skipped when "
+            f"an earlier job fails, and a skipped required check never "
+            f"reports -- the pull request waits for a status that never "
+            f"arrives instead of showing a failure."
         )
 
 
