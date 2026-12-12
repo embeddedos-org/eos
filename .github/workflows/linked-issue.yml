@@ -13,6 +13,17 @@ on:
   pull_request:
     types: [opened, edited, reopened, synchronize]
 
+# `edited` fires on every body change, so two runs can be in flight for one
+# pull request at once. Without a concurrency group the older run -- grading
+# the older body -- can finish after the newer one and leave a stale verdict
+# as the latest result for the current body. Keyed on the pull request
+# number, so unrelated pull requests never cancel each other, and
+# cancel-in-progress so the superseded grading is withdrawn rather than
+# finishing late with an answer to a question nobody asked.
+concurrency:
+  group: linked-issue-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
   issues: read
