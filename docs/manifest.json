@@ -53,7 +53,7 @@
         "color": "#f59e0b",
         "icon": "🔧",
         "description": "PCB schematics, enclosure CAD, BOM, and manufacturing files for EmbeddedOS hardware.",
-        "repos": ["eCAD-Hardware-Products", "eFab"]
+        "repos": ["ePhysicalAI-PCB-Hardware-Designs", "eFab"]
       },
       {
         "id": "stage-6-desktop",
@@ -372,9 +372,9 @@
       ]
     },
     {
-      "id": "eCAD-Hardware-Products",
-      "name": "eCAD Hardware Products",
-      "repo": "embeddedos-org/eCAD-Hardware-Products",
+      "id": "ePhysicalAI-PCB-Hardware-Designs",
+      "name": "ePhysicalAI-PCB-Hardware-Designs",
+      "repo": "embeddedos-org/ePhysicalAI-PCB-Hardware-Designs",
       "stage": 5,
       "version": "1.2.0",
       "description": "Open-source hardware designs for EmbeddedOS development boards, sensor modules, and reference platforms.",
@@ -386,13 +386,13 @@
       "dependencies": [],
       "dependents": ["eBoot", "eos"],
       "cadFiles": [
-        { "name": "EoS Dev Board v1.2 — Full Schematic", "format": "KiCad", "file": "eos-devboard-v1.2-schematic.kicad_sch", "url": "https://github.com/embeddedos-org/eCAD-Hardware-Products/releases/download/v1.2.0/eos-devboard-v1.2-schematic.kicad_sch", "description": "STM32H7 + ESP32-S3 dual-MCU development board schematic" },
-        { "name": "EoS Dev Board v1.2 — PCB Layout", "format": "KiCad", "file": "eos-devboard-v1.2-pcb.kicad_pcb", "url": "https://github.com/embeddedos-org/eCAD-Hardware-Products/releases/download/v1.2.0/eos-devboard-v1.2-pcb.kicad_pcb", "description": "4-layer PCB layout with impedance-controlled traces" },
-        { "name": "EoS Dev Board — Gerber Files", "format": "Gerber", "file": "eos-devboard-v1.2-gerbers.zip", "url": "https://github.com/embeddedos-org/eCAD-Hardware-Products/releases/download/v1.2.0/eos-devboard-v1.2-gerbers.zip", "description": "Production-ready Gerber files for PCB fabrication" },
-        { "name": "EoS Dev Board — STEP 3D Model", "format": "STEP", "file": "eos-devboard-v1.2.step", "url": "https://github.com/embeddedos-org/eCAD-Hardware-Products/releases/download/v1.2.0/eos-devboard-v1.2.step", "description": "Full 3D model for enclosure design and mechanical integration" },
-        { "name": "HEALTH-BAND-Neuro PCB Schematic", "format": "KiCad", "file": "health-band-neuro-v1.2-schematic.kicad_sch", "url": "https://github.com/embeddedos-org/eCAD-Hardware-Products/releases/download/v1.2.0/health-band-neuro-v1.2-schematic.kicad_sch", "description": "EEG/ECG/sEMG wearable sensor board schematic" },
-        { "name": "HEALTH-BAND-Neuro Enclosure", "format": "Fusion 360", "file": "health-band-neuro-enclosure-v1.2.f3d", "url": "https://github.com/embeddedos-org/eCAD-Hardware-Products/releases/download/v1.2.0/health-band-neuro-enclosure-v1.2.f3d", "description": "Zero-hole arch wearable enclosure design" },
-        { "name": "BOM — EoS Dev Board", "format": "CSV", "file": "eos-devboard-v1.2-bom.csv", "url": "https://github.com/embeddedos-org/eCAD-Hardware-Products/releases/download/v1.2.0/eos-devboard-v1.2-bom.csv", "description": "Complete bill of materials with Mouser/DigiKey part numbers" }
+        { "name": "EoS Dev Board v1.2 — Full Schematic", "format": "KiCad", "file": "eos-devboard-v1.2-schematic.kicad_sch", "url": "https://github.com/embeddedos-org/ePhysicalAI-PCB-Hardware-Designs/releases/download/v1.2.0/eos-devboard-v1.2-schematic.kicad_sch", "description": "STM32H7 + ESP32-S3 dual-MCU development board schematic" },
+        { "name": "EoS Dev Board v1.2 — PCB Layout", "format": "KiCad", "file": "eos-devboard-v1.2-pcb.kicad_pcb", "url": "https://github.com/embeddedos-org/ePhysicalAI-PCB-Hardware-Designs/releases/download/v1.2.0/eos-devboard-v1.2-pcb.kicad_pcb", "description": "4-layer PCB layout with impedance-controlled traces" },
+        { "name": "EoS Dev Board — Gerber Files", "format": "Gerber", "file": "eos-devboard-v1.2-gerbers.zip", "url": "https://github.com/embeddedos-org/ePhysicalAI-PCB-Hardware-Designs/releases/download/v1.2.0/eos-devboard-v1.2-gerbers.zip", "description": "Production-ready Gerber files for PCB fabrication" },
+        { "name": "EoS Dev Board — STEP 3D Model", "format": "STEP", "file": "eos-devboard-v1.2.step", "url": "https://github.com/embeddedos-org/ePhysicalAI-PCB-Hardware-Designs/releases/download/v1.2.0/eos-devboard-v1.2.step", "description": "Full 3D model for enclosure design and mechanical integration" },
+        { "name": "HEALTH-BAND-Neuro PCB Schematic", "format": "KiCad", "file": "health-band-neuro-v1.2-schematic.kicad_sch", "url": "https://github.com/embeddedos-org/ePhysicalAI-PCB-Hardware-Designs/releases/download/v1.2.0/health-band-neuro-v1.2-schematic.kicad_sch", "description": "EEG/ECG/sEMG wearable sensor board schematic" },
+        { "name": "HEALTH-BAND-Neuro Enclosure", "format": "Fusion 360", "file": "health-band-neuro-enclosure-v1.2.f3d", "url": "https://github.com/embeddedos-org/ePhysicalAI-PCB-Hardware-Designs/releases/download/v1.2.0/health-band-neuro-enclosure-v1.2.f3d", "description": "Zero-hole arch wearable enclosure design" },
+        { "name": "BOM — EoS Dev Board", "format": "CSV", "file": "eos-devboard-v1.2-bom.csv", "url": "https://github.com/embeddedos-org/ePhysicalAI-PCB-Hardware-Designs/releases/download/v1.2.0/eos-devboard-v1.2-bom.csv", "description": "Complete bill of materials with Mouser/DigiKey part numbers" }
       ],
       "releases": {
         "v1.2.0": {
@@ -401,7 +401,7 @@
         }
       },
       "books": [
-        { "title": "EmbeddedOS Hardware Design Guide", "type": "PDF", "url": "https://github.com/embeddedos-org/eCAD-Hardware-Products/releases/download/v1.2.0/hardware-design-guide.pdf", "pages": 189, "description": "PCB design rules, component selection, and manufacturing guidelines for EmbeddedOS hardware." }
+        { "title": "EmbeddedOS Hardware Design Guide", "type": "PDF", "url": "https://github.com/embeddedos-org/ePhysicalAI-PCB-Hardware-Designs/releases/download/v1.2.0/hardware-design-guide.pdf", "pages": 189, "description": "PCB design rules, component selection, and manufacturing guidelines for EmbeddedOS hardware." }
       ]
     },
     {
@@ -416,7 +416,7 @@
       "competitors": ["JLCPCB", "PCBWay", "Oshpark", "MacroFab"],
       "platforms": ["Web", "CLI"],
       "languages": ["Python", "TypeScript"],
-      "dependencies": ["eCAD-Hardware-Products", "ebuild"],
+      "dependencies": ["ePhysicalAI-PCB-Hardware-Designs", "ebuild"],
       "dependents": [],
       "releases": {
         "v1.2.0": {
@@ -596,7 +596,7 @@
       "competitors": ["Apple Watch Ultra", "Garmin Fenix", "Whoop 4.0", "Muse S", "Emotiv Epoc"],
       "platforms": ["Android", "iOS", "Embedded Firmware"],
       "languages": ["C", "C++", "TypeScript"],
-      "dependencies": ["eos", "eAI", "eNI", "eCAD-Hardware-Products"],
+      "dependencies": ["eos", "eAI", "eNI", "ePhysicalAI-PCB-Hardware-Designs"],
       "dependents": [],
       "releases": {
         "v1.2.0": {

@@ -24,7 +24,7 @@ extern "C" {
 /*
  * On-board user LED. HiLetGo / DOIT-style ESP-WROOM-32 DevKit boards wire a
  * blue LED to GPIO2. Espressif's own DevKitC V4 has no user LED, and the EoS
- * ESP32 DevKit (eCAD-Hardware-Products) puts it on GPIO4: build with
+ * ESP32 DevKit (ePhysicalAI-PCB-Hardware-Designs) puts it on GPIO4: build with
  * -DEOS_BOARD_LED_GPIO=4 for that board.
  */
 #ifndef EOS_BOARD_LED_GPIO
