@@ -344,13 +344,10 @@ On the STM32F407 Discovery board, the default EoS blink example toggles LD3
 
 ### Sensor Read Verification
 
-If you have a BME280 sensor connected to I2C1 (PB8=SCL, PB9=SDA), the periodic
-sensor task will output readings every second:
-
-```
-[  5.000] SENSOR: BME280 — temp=23.6°C, pressure=1013.2 hPa, humidity=47.8%
-[ 10.000] SENSOR: BME280 — temp=23.5°C, pressure=1013.3 hPa, humidity=48.1%
-```
+> **Note:** BME280 sensor support is not implemented in this tree yet.
+> There is no BME280 driver, no periodic sensor task, and no `SENSOR: BME280` log line in the current code.
+> If you connect a BME280 to I2C1 (PB8=SCL, PB9=SDA), no readings will appear.
+> To add support, a BME280 driver and a sensor task would need to be implemented first.
 
 ---
 
