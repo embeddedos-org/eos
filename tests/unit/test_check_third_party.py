@@ -84,3 +84,19 @@ def test_an_indented_entry_is_a_mention(tmp_path):
     directory = make_dependency(tmp_path, "model")
     notice = "Third-party components\n\n  model  1.0  Bespoke\n"
     assert notice_problems(check_dependency(directory, notice)) == []
+
+
+def test_name_ending_a_sentence_is_a_mention(tmp_path):
+    """An entry that ends with a full stop still names the dependency."""
+    directory = make_dependency(tmp_path, "mbedtls")
+    for notice in ("  TLS is provided by mbedtls.\n",
+                   "  TLS is provided by mbedtls. Apache-2.0\n",
+                   "  Apache-2.0: mbedtls."):
+        assert notice_problems(check_dependency(directory, notice)) == [], notice
+
+
+def test_name_with_a_dotted_suffix_is_not_a_mention(tmp_path):
+    """'mbedtls.h' or 'mbedtls.org' names something else, not the dependency."""
+    directory = make_dependency(tmp_path, "mbedtls")
+    for notice in ("  see mbedtls.h\n", "  https://mbedtls.org/\n"):
+        assert len(notice_problems(check_dependency(directory, notice))) == 1, notice

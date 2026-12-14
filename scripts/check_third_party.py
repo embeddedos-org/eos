@@ -222,8 +222,9 @@ def check_dependency(directory: Path, notice_text: str) -> list[str]:
     # NOTICE's own sentence about "machine-learning model weights". Inventory
     # entries are indented, the prose is not, so the name has to appear on an
     # indented line. Punctuation and paths around it are still fine:
-    # "mbedtls,", "(mbedtls)" and "third_party/mbedtls/" all count.
-    mention = rf"^[ \t]+.*(?<![\w.-]){re.escape(name)}(?![\w.-])"
+    # "mbedtls,", "(mbedtls)", "third_party/mbedtls/" and a sentence ending
+    # "mbedtls." all count; a dotted suffix such as "mbedtls.h" does not.
+    mention = rf"^[ \t]+.*(?<![\w.-]){re.escape(name)}(?![\w-])(?!\.[\w-])"
     if not re.search(mention, notice_text, re.MULTILINE):
         problems.append(
             f"{name}: not mentioned in NOTICE. ADR-017 item 3 — the inventory is updated "
