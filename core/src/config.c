@@ -151,6 +151,12 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
         nl = strchr(line, '\r');
         if (nl) *nl = '\0';
 
+        /* An inline comment -- a '#' after a space or tab -- ends the value,
+         * as in YAML. A '#' inside a word, such as a URL fragment, does not. */
+        for (char *h = strchr(line, '#'); h; h = strchr(h + 1, '#')) {
+            if (h > line && (h[-1] == ' ' || h[-1] == '\t')) { *h = '\0'; break; }
+        }
+
         char *trimmed = trim(line);
         if (trimmed[0] == '\0' || trimmed[0] == '#') continue;
 

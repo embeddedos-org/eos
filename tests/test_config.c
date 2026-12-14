@@ -122,6 +122,48 @@ static void test_config_load(void) {
     remove("test_eos.yaml");
 }
 
+/* YAML ends a value at an inline comment, and the documented eos.yaml
+ * examples use them ("name: <string>  # Project name"). The comment used to
+ * be kept as part of the value, and a commented section header was not
+ * recognised as a section at all. A '#' inside a word is not a comment. */
+static void test_config_inline_comments(void) {
+    printf("test_config_inline_comments:\n");
+    static EosConfig cfg;
+
+    FILE *fp = create_test_config_file("test_eos_comments.yaml");
+    if (!fp) {
+        printf("  SKIP: cannot create test config file\n");
+        return;
+    }
+    fprintf(fp, "project:   # the project\n");
+    fprintf(fp, "  name: demo  # short name\n");
+    fprintf(fp, "  version: 1.0.0\t# semver\n");
+    fprintf(fp, "workspace:\n");
+    fprintf(fp, "  backend: cmake # build backend\n");
+    fprintf(fp, "toolchain:\n");
+    fprintf(fp, "  target: arm-none-eabi#keep\n");
+    fprintf(fp, "layers:\n");
+    fprintf(fp, "  - layers/core  # base layer\n");
+    fprintf(fp, "  # a comment line inside the list\n");
+    fclose(fp);
+
+    EosResult res = eos_config_load(&cfg, "test_eos_comments.yaml");
+    ASSERT(res == EOS_OK, "config with inline comments loads");
+    ASSERT(strcmp(cfg.project.name, "demo") == 0,
+           "inline comment is not part of the project name");
+    ASSERT(strcmp(cfg.project.version, "1.0.0") == 0,
+           "comment after a tab is not part of the version");
+    ASSERT(strcmp(cfg.workspace.backend, "cmake") == 0,
+           "inline comment is not part of the backend");
+    ASSERT(strcmp(cfg.toolchain.target, "arm-none-eabi#keep") == 0,
+           "a '#' inside a word is kept");
+    ASSERT(cfg.layer_count == 1, "comment line in a list adds no layer");
+    ASSERT(strcmp(cfg.layers[0], "layers/core") == 0,
+           "inline comment is not part of a list item");
+
+    remove("test_eos_comments.yaml");
+}
+
 static void test_config_missing_file(void) {
     printf("test_config_missing_file:\n");
     static EosConfig cfg;
@@ -570,6 +612,7 @@ int main(void) {
 
     test_config_init();
     test_config_load();
+    test_config_inline_comments();
     test_package_after_dependencies();
     test_dependencies_after_build();
     test_package_keys_after_sub_blocks();
