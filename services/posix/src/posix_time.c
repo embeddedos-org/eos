@@ -205,6 +205,8 @@ int usleep(uint32_t usec) {
 
 int nanosleep(const struct timespec *req, struct timespec *rem) {
     if (!req) return -1;
+    /* POSIX: EINVAL for a tv_nsec below 0 or at or above 1000 million. */
+    if (req->tv_nsec < 0 || req->tv_nsec >= 1000000000L) return -1;
 
     uint32_t ms = timespec_to_ms(req);
     if (ms == 0 && (req->tv_sec > 0 || req->tv_nsec > 0)) ms = 1;

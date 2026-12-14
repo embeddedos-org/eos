@@ -263,6 +263,29 @@ static void test_timespec_beyond_tick_range(void) {
     printf("[PASS] timespec holds values past the 49.7-day tick\n");
 }
 
+/* ---- nanosleep refuses a tv_nsec outside [0, 1e9) ---- */
+
+/* POSIX nanosleep(): EINVAL when "the rqtp argument specified a nanosecond
+ * value less than zero or greater than or equal to 1000 million". It was
+ * not checked: {0, 1e9} slept a whole second and {0, -1} returned success. */
+static void test_nanosleep_rejects_invalid_tv_nsec(void) {
+    struct timespec rem;
+    struct timespec bad_hi  = { .tv_sec = 0, .tv_nsec = 1000000000L };
+    struct timespec bad_neg = { .tv_sec = 0, .tv_nsec = -1 };
+    struct timespec bad_mix = { .tv_sec = 1, .tv_nsec = -500000000L };
+    struct timespec edge    = { .tv_sec = 0, .tv_nsec = 999999999L };
+
+    stub_last_delay_ms = 12345;
+    assert(nanosleep(&bad_hi, &rem) == -1);
+    assert(nanosleep(&bad_neg, &rem) == -1);
+    assert(nanosleep(&bad_mix, &rem) == -1);
+    assert(stub_last_delay_ms == 12345);   /* refused: no delay at all */
+
+    assert(nanosleep(&edge, &rem) == 0);   /* the largest valid tv_nsec */
+    assert(stub_last_delay_ms == 999);
+    printf("[PASS] nanosleep refuses tv_nsec outside [0, 1e9)\n");
+}
+
 /* ---- sleeps and timers take the widened timespec ---- */
 
 static void test_sleep_and_timer_take_64bit_timespec(void) {
@@ -303,6 +326,7 @@ int main(void) {
     test_rtc_month_and_year_ends();
     test_rtc_every_day_is_one_day_after_the_last();
     test_rtc_refuses_what_is_not_a_calendar_time();
+    test_nanosleep_rejects_invalid_tv_nsec();
     test_clock_gettime_full_tick_range();
     test_timespec_beyond_tick_range();
     test_sleep_and_timer_take_64bit_timespec();
