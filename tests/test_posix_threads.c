@@ -174,6 +174,33 @@ static void test_attr_stacksize_below_minimum(void) {
     PASS("pthread_attr_setstacksize rejects below PTHREAD_STACK_MIN");
 }
 
+/* The attribute holds a uint8_t task priority, and setschedparam stored
+ * sched_priority into it with a bare cast: -1 became 255, the highest
+ * priority there is, and 256 became 0, while getschedparam handed back a
+ * different number from the one that was set. A value the attribute cannot
+ * hold is EINVAL, and the attribute is left as it was. */
+static void test_attr_schedparam_rejects_unrepresentable_priority(void) {
+    pthread_attr_t attr;
+    struct sched_param sp;
+    struct sched_param out;
+    assert(pthread_attr_init(&attr) == 0);
+
+    sp.sched_priority = -1;
+    assert(pthread_attr_setschedparam(&attr, &sp) == EINVAL);
+    sp.sched_priority = 256;
+    assert(pthread_attr_setschedparam(&attr, &sp) == EINVAL);
+    assert(pthread_attr_getschedparam(&attr, &out) == 0);
+    assert(out.sched_priority == 5);   /* rejected, so unchanged */
+
+    sp.sched_priority = 0;
+    assert(pthread_attr_setschedparam(&attr, &sp) == 0);
+    sp.sched_priority = 255;
+    assert(pthread_attr_setschedparam(&attr, &sp) == 0);
+    assert(pthread_attr_getschedparam(&attr, &out) == 0);
+    assert(out.sched_priority == 255);
+    PASS("pthread_attr_setschedparam rejects a priority it cannot store");
+}
+
 static int   routine_arg = 0;
 static void *dummy_routine(void *arg) { return arg; }
 
@@ -381,6 +408,7 @@ int main(void) {
     test_attr_init_defaults();
     test_attr_roundtrip();
     test_attr_stacksize_below_minimum();
+    test_attr_schedparam_rejects_unrepresentable_priority();
     test_create_null_arguments();
     test_create_passes_attributes_to_the_kernel();
     test_wrapper_records_retval_and_signals_the_joiner();
