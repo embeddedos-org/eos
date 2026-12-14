@@ -684,15 +684,20 @@ int main(int argc, char **argv) {
         return cmd_hybrid(&args);
     }
 
+    /* add, clean and info have no help page of their own; --help must still
+     * show help rather than run them (clean removes the build directory). */
     if (strcmp(args.command, "add") == 0) {
+        if (args.show_help) { print_usage(); return 0; }
         return cmd_add(&args);
     }
 
     if (strcmp(args.command, "clean") == 0) {
+        if (args.show_help) { print_usage(); return 0; }
         return cmd_clean(&args);
     }
 
     if (strcmp(args.command, "info") == 0) {
+        if (args.show_help) { print_usage(); return 0; }
         return cmd_info(&args);
     }
 
