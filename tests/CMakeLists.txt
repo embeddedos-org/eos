@@ -651,6 +651,27 @@ add_test(NAME eos_include_guards
         -DBINARY=${EoS_BINARY_DIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/check_include_guards.cmake)
 
+# --- eos_cli_*_help: `--help` shows help, it does not run the command ---
+# print_usage() promises "--help  Show command-specific help", and build,
+# system, firmware and hybrid honour it. add, clean and info ignored it:
+# `eos clean --help` removed the build directory and `eos add zlib --help`
+# appended zlib to eos.yaml. Each runs in its own scratch directory under the
+# build tree, so even the old behaviour touches nothing in the source tree.
+if(TARGET eos)
+    set(_eos_help_wd ${CMAKE_CURRENT_BINARY_DIR}/eos_cli_help)
+    file(MAKE_DIRECTORY ${_eos_help_wd})
+    add_test(NAME eos_cli_clean_help COMMAND eos clean --help
+             WORKING_DIRECTORY ${_eos_help_wd})
+    add_test(NAME eos_cli_add_help COMMAND eos add zlib --help
+             WORKING_DIRECTORY ${_eos_help_wd})
+    add_test(NAME eos_cli_info_help COMMAND eos info --help
+             WORKING_DIRECTORY ${_eos_help_wd})
+    set_tests_properties(eos_cli_clean_help eos_cli_add_help eos_cli_info_help
+        PROPERTIES
+            PASS_REGULAR_EXPRESSION "Usage: eos"
+            FAIL_REGULAR_EXPRESSION "Cleaning build artifacts|Adding package|Failed to load config")
+endif()
+
 # --- eos_headers_standalone: every public header compiles on its own ---
 # services/posix/include/eos/posix_ipc.h used ssize_t but included only
 # <stdint.h>, <stddef.h> and <stdbool.h> (#264), so a translation unit
