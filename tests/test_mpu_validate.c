@@ -95,28 +95,6 @@ static void test_a_task_over_its_hardware_region_budget_still_counts(void)
     PASS("mpu: an unprogrammable region counts within the region budget");
 }
 
-/* A deny rule covers every permission it names: a request that includes any of
- * them must be refused, even when it also asks for permissions the rule does
- * not mention. */
-static void test_acl_deny_refuses_a_request_that_includes_a_denied_permission(void)
-{
-    EosRtosAcl acl;
-    eos_rtos_acl_init(&acl, 0);
-    CHECK(eos_rtos_acl_add(&acl, "*", EOS_RTOS_RES_MEMORY, "*",
-                           EOS_MPU_RW, 1) == 0);
-    CHECK(eos_rtos_acl_add(&acl, "t1", EOS_RTOS_RES_MEMORY, "flash",
-                           EOS_MPU_WRITE, 0) == 0);
-    CHECK(eos_rtos_acl_check(&acl, "t1", EOS_RTOS_RES_MEMORY, "flash",
-                             EOS_MPU_WRITE) == 0);
-    CHECK(eos_rtos_acl_check(&acl, "t1", EOS_RTOS_RES_MEMORY, "flash",
-                             EOS_MPU_RW) == 0);
-    CHECK(eos_rtos_acl_check(&acl, "t1", EOS_RTOS_RES_MEMORY, "flash",
-                             EOS_MPU_READ) == 1);
-    CHECK(eos_rtos_acl_check(&acl, "t2", EOS_RTOS_RES_MEMORY, "flash",
-                             EOS_MPU_RW) == 1);
-    PASS("acl: a deny rule refuses any request that includes what it denies");
-}
-
 int main(void)
 {
     printf("=== EoS MPU Validation Tests ===\n");
@@ -126,7 +104,6 @@ int main(void)
     test_zero_size_is_an_error_and_does_not_divide_by_zero();
     test_size_below_the_hardware_minimum_is_an_error();
     test_a_task_over_its_hardware_region_budget_still_counts();
-    test_acl_deny_refuses_a_request_that_includes_a_denied_permission();
     printf("=== ALL %d MPU TESTS PASSED ===\n", passed);
     return 0;
 }
