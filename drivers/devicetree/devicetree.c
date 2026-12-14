@@ -84,6 +84,12 @@ int eos_dt_parse(EosDeviceTree *dt, const uint8_t *dtb, uint32_t size)
     uint32_t size_string = be32(dtb + 32);
     uint32_t size_struct = be32(dtb + 36);
 
+    /* last_comp_version is the oldest format a reader must understand to
+     * read this blob (DT spec v0.4 section 5.2). This walk is the version 17
+     * format, so a blob only compatible back to 18 or later is refused, as
+     * libfdt does (FDT_ERR_BADVERSION). */
+    if (be32(dtb + 24) > 17u) return -1;
+
     dt->version    = be32(dtb + 20);
     dt->boot_cpuid = be32(dtb + 28);
 

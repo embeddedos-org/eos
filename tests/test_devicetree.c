@@ -395,6 +395,26 @@ static void test_rejects_rootless_blob(void)
     free(dt); free(dtb);
 }
 
+/* last_comp_version is the oldest format a reader must understand to read
+ * the blob (DT spec v0.4 section 5.2). This parser reads version 17, so a
+ * blob that is only backwards compatible to 18 is not one it can read;
+ * libfdt refuses it with FDT_ERR_BADVERSION. The field was never read. */
+static void test_rejects_newer_last_comp_version(void)
+{
+    printf("test_rejects_newer_last_comp_version:\n");
+    uint32_t size = 0;
+    uint8_t *dtb = build_valid_dtb(&size);
+    EosDeviceTree *dt = malloc(sizeof(*dt));
+
+    ASSERT(eos_dt_parse(dt, dtb, size) == 0, "last_comp_version 16 parses");
+    put32(dtb + 24, 17);
+    ASSERT(eos_dt_parse(dt, dtb, size) == 0, "last_comp_version 17 parses");
+    put32(dtb + 24, 18);
+    ASSERT(eos_dt_parse(dt, dtb, size) == -1,
+           "last_comp_version 18 is a format this parser cannot read");
+    free(dt); free(dtb);
+}
+
 /* ------------------------------------------------------------------
  * Malformed input — each of these was an out-of-bounds read
  * ------------------------------------------------------------------ */
@@ -598,6 +618,7 @@ int main(void)
     test_find_long_component();
     test_rejects_second_root();
     test_rejects_rootless_blob();
+    test_rejects_newer_last_comp_version();
     test_rejects_malformed_blobs();
     test_truncations_never_overrun();
     test_single_byte_corruption_is_safe();
