@@ -240,17 +240,17 @@ add_executable(test_crypto_sha512 test_crypto_sha512.c)
 target_link_libraries(test_crypto_sha512 PRIVATE eos_crypto)
 add_test(NAME test_crypto_sha512 COMMAND test_crypto_sha512)
 
+# --- test_rtos_log_record: a reused log slot does not keep a stale message ---
+add_executable(test_rtos_log_record test_rtos_log_record.c)
+target_link_libraries(test_rtos_log_record PRIVATE eos_rtos_security)
+add_test(NAME test_rtos_log_record COMMAND test_rtos_log_record)
+
 # --- test_mpu_validate: MPU region programmability ---
 # Landed with the fix it guards (#109) and lost its registration to a merge,
 # so the six cases stopped being compiled while the file stayed in the tree.
 add_executable(test_mpu_validate test_mpu_validate.c)
 target_link_libraries(test_mpu_validate PRIVATE eos_rtos_security)
 add_test(NAME test_mpu_validate COMMAND test_mpu_validate)
-
-# --- test_rtos_log_record: a reused log slot does not keep a stale message ---
-add_executable(test_rtos_log_record test_rtos_log_record.c)
-target_link_libraries(test_rtos_log_record PRIVATE eos_rtos_security)
-add_test(NAME test_rtos_log_record COMMAND test_rtos_log_record)
 
 # --- test_e2e: kernel boot-to-task end-to-end path ---
 add_executable(test_e2e test_e2e.c)
