@@ -574,14 +574,19 @@ int eos_failover_trigger(EosFailoverCluster *fc, int failed_idx) {
 }
 
 int eos_failover_failback(EosFailoverCluster *fc, int recovered_idx) {
-    if (recovered_idx < 0 || recovered_idx >= fc->count) return -1;
+    if (fc == NULL || recovered_idx < 0 || recovered_idx >= fc->count) return -1;
     if (!fc->auto_failback) return 0;
 
     fc->nodes[recovered_idx].state = EOS_NODE_SYNCING;
     fc->nodes[recovered_idx].state = EOS_NODE_ACTIVE;
 
     if (fc->nodes[recovered_idx].is_primary) {
-        fc->nodes[fc->primary_idx].state = EOS_NODE_STANDBY;
+        /* Only demote a distinct, in-bounds active primary; primary_idx may
+         * still be -1 (no prior primary) or already equal to recovered_idx. */
+        if (fc->primary_idx >= 0 && fc->primary_idx < fc->count &&
+            fc->primary_idx != recovered_idx) {
+            fc->nodes[fc->primary_idx].state = EOS_NODE_STANDBY;
+        }
         fc->primary_idx = recovered_idx;
     }
     return 0;
