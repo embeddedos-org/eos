@@ -98,6 +98,10 @@ int pthread_attr_destroy(pthread_attr_t *attr) {
 int pthread_attr_setschedparam(pthread_attr_t *attr,
                                const struct sched_param *param) {
     if (!attr || !param) return EINVAL;
+    /* The attribute holds a uint8_t task priority. A bare cast turned -1
+     * into 255 (the highest priority) and 256 into 0. */
+    if (param->sched_priority < 0 || param->sched_priority > UINT8_MAX)
+        return EINVAL;
     attr->priority = (uint8_t)param->sched_priority;
     return 0;
 }
