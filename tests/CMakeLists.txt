@@ -240,6 +240,11 @@ add_executable(test_crypto_sha512 test_crypto_sha512.c)
 target_link_libraries(test_crypto_sha512 PRIVATE eos_crypto)
 add_test(NAME test_crypto_sha512 COMMAND test_crypto_sha512)
 
+# --- test_rtos_log_record: a reused log slot does not keep a stale message ---
+add_executable(test_rtos_log_record test_rtos_log_record.c)
+target_link_libraries(test_rtos_log_record PRIVATE eos_rtos_security)
+add_test(NAME test_rtos_log_record COMMAND test_rtos_log_record)
+
 # --- test_mpu_validate: MPU region programmability ---
 # Landed with the fix it guards (#109) and lost its registration to a merge,
 # so the six cases stopped being compiled while the file stayed in the tree.

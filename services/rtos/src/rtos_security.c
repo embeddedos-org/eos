@@ -277,7 +277,10 @@ int eos_rtos_log_record(EosRtosLog *log, uint32_t tick, uint8_t task_id,
     e->task_id = task_id;
     e->level = (uint8_t)level;
     e->code = code;
+    /* A wrapped log reuses the oldest slot: clear its message rather than
+     * report the previous entry's text for this one. */
     if (msg) strncpy(e->message, msg, EOS_RTOS_LOG_MSG_LEN - 1);
+    else e->message[0] = '\0';
     return 0;
 }
 
