@@ -247,6 +247,11 @@ add_executable(test_mpu_validate test_mpu_validate.c)
 target_link_libraries(test_mpu_validate PRIVATE eos_rtos_security)
 add_test(NAME test_mpu_validate COMMAND test_mpu_validate)
 
+# --- test_rtos_log_record: a reused log slot does not keep a stale message ---
+add_executable(test_rtos_log_record test_rtos_log_record.c)
+target_link_libraries(test_rtos_log_record PRIVATE eos_rtos_security)
+add_test(NAME test_rtos_log_record COMMAND test_rtos_log_record)
+
 # --- test_e2e: kernel boot-to-task end-to-end path ---
 add_executable(test_e2e test_e2e.c)
 target_link_libraries(test_e2e PRIVATE eos_kernel)
