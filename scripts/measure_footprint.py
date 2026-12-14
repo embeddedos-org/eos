@@ -42,21 +42,28 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, NoReturn, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def script_error(message: str) -> NoReturn:
+    """Exit 2, the documented code for a script error. `SystemExit("...")`
+    exits 1, which this script reserves for a budget or baseline failure."""
+    print(message, file=sys.stderr)
+    raise SystemExit(2)
 
 
 def find_size_tool(explicit: Optional[str]) -> str:
     """Locate a `size` binary. A cross build must be measured with its own."""
     if explicit:
         if not shutil.which(explicit):
-            raise SystemExit(f"error: size tool '{explicit}' not found on PATH")
+            script_error(f"error: size tool '{explicit}' not found on PATH")
         return explicit
     for candidate in ("size", "llvm-size"):
         if shutil.which(candidate):
             return candidate
-    raise SystemExit(
+    script_error(
         "error: no 'size' tool found. Install binutils, or pass --size-tool "
         "(e.g. --size-tool arm-none-eabi-size for a Cortex-M build)."
     )
@@ -86,7 +93,7 @@ def measure_archive(size_tool: str, archive: Path) -> Dict[str, int]:
 def collect(build_dir: Path, size_tool: str) -> dict:
     archives = sorted(build_dir.rglob("*.a"))
     if not archives:
-        raise SystemExit(
+        script_error(
             f"error: no static libraries under {build_dir}. Configure and build "
             "first, e.g. cmake -B build/host -G Ninja -DEOS_BUILD_TESTS=ON && "
             "cmake --build build/host"
@@ -192,7 +199,7 @@ def main() -> int:
     args = parser.parse_args()
 
     if not args.build_dir.is_dir():
-        raise SystemExit(f"error: {args.build_dir} does not exist")
+        script_error(f"error: {args.build_dir} does not exist")
 
     report = collect(args.build_dir, find_size_tool(args.size_tool))
     render(report)

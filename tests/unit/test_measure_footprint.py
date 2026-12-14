@@ -114,5 +114,34 @@ class TestRenderSeparatorWidth(unittest.TestCase):
         )
 
 
+class TestScriptErrorsExitTwo(unittest.TestCase):
+    """The docstring gives script errors exit code 2, distinct from the 1 of
+    a budget or baseline failure. `raise SystemExit("error: ...")` exits 1,
+    so a missing build directory, size tool or library looked like a
+    footprint regression to the CI step reading the code."""
+
+    def test_missing_build_dir_exits_two(self):
+        from scripts.measure_footprint import main
+        with patch("sys.argv", ["measure_footprint.py",
+                                "--build-dir", "no-such-build-dir-eos"]):
+            with self.assertRaises(SystemExit) as cm:
+                main()
+        self.assertEqual(cm.exception.code, 2)
+
+    def test_missing_size_tool_exits_two(self):
+        from scripts.measure_footprint import find_size_tool
+        with self.assertRaises(SystemExit) as cm:
+            find_size_tool("no-such-size-tool-eos")
+        self.assertEqual(cm.exception.code, 2)
+
+    def test_no_static_libraries_exits_two(self):
+        import tempfile
+        from scripts.measure_footprint import collect
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(SystemExit) as cm:
+                collect(Path(td), "size")
+        self.assertEqual(cm.exception.code, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
