@@ -247,6 +247,11 @@ add_executable(test_mpu_validate test_mpu_validate.c)
 target_link_libraries(test_mpu_validate PRIVATE eos_rtos_security)
 add_test(NAME test_mpu_validate COMMAND test_mpu_validate)
 
+# --- test_rtos_acl: deny rules apply to any overlapping request ---
+add_executable(test_rtos_acl test_rtos_acl.c)
+target_link_libraries(test_rtos_acl PRIVATE eos_rtos_security)
+add_test(NAME test_rtos_acl COMMAND test_rtos_acl)
+
 # --- test_e2e: kernel boot-to-task end-to-end path ---
 add_executable(test_e2e test_e2e.c)
 target_link_libraries(test_e2e PRIVATE eos_kernel)
