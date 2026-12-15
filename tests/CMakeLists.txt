@@ -546,6 +546,11 @@ add_executable(test_exec_argv test_exec_argv.c ../cmd/eos/exec_argv.c)
 target_include_directories(test_exec_argv PRIVATE ../cmd/eos)
 add_test(NAME test_exec_argv COMMAND test_exec_argv)
 
+# --- test_clean_path: `eos clean` deletes only a build_dir inside the project ---
+add_executable(test_clean_path test_clean_path.c ../cmd/eos/clean_path.c)
+target_include_directories(test_clean_path PRIVATE ../cmd/eos)
+add_test(NAME test_clean_path COMMAND test_clean_path)
+
 # --- test_posix_io: POSIX file layer flags, lseek and stat over the RAM fs ---
 # #includes services/posix/src/posix_io.c with its POSIX names renamed (it
 # defines open/read/write/... which would otherwise replace the host libc's),

@@ -18,6 +18,7 @@
 #include "eos/toolchain.h"
 #include "eos/system.h"
 #include "exec_argv.h"
+#include "clean_path.h"
 
 /* EOS_VERSION comes from project(EoS VERSION ...) in the top-level
    CMakeLists.txt, through the generated eos/version.h, so the banner cannot
@@ -616,12 +617,46 @@ static int cmd_clean(const CliArgs *args) {
     static EosConfig cfg;
     EosResult res = eos_config_load(&cfg, args->config_path);
 
-    const char *build_dir = ".eos/build";
-    if (res == EOS_OK && cfg.workspace.build_dir[0]) {
-        build_dir = cfg.workspace.build_dir;
+    /* Copied so trailing separators can be dropped: "out/" would make rm
+       follow a symlink named out that "out" removes as a link. The string
+       checked below is the one the delete is given. */
+    static char build_dir[EOS_MAX_PATH];
+    snprintf(build_dir, sizeof(build_dir), "%s",
+             (res == EOS_OK && cfg.workspace.build_dir[0])
+                 ? cfg.workspace.build_dir : ".eos/build");
+    size_t bd_len = strlen(build_dir);
+    while (bd_len > 1 && (build_dir[bd_len - 1] == '/' || build_dir[bd_len - 1] == '\\'))
+        build_dir[--bd_len] = '\0';
+
+    /* The project root is the config file's directory. */
+    static char root_dir[EOS_MAX_PATH];
+    snprintf(root_dir, sizeof(root_dir), "%s", args->config_path);
+    size_t rd_len = strlen(root_dir);
+    while (rd_len > 0 && root_dir[rd_len - 1] != '/' && root_dir[rd_len - 1] != '\\')
+        rd_len--;
+    if (rd_len == 0) {
+        snprintf(root_dir, sizeof(root_dir), "%s", ".");
+    } else {
+        root_dir[rd_len > 1 ? rd_len - 1 : rd_len] = '\0';   /* keep "/" */
     }
 
     EOS_INFO("Cleaning build artifacts: %s", build_dir);
+
+    /* build_dir comes from the project's eos.yaml, so it is the project's
+       author, not the user, who picks what this deletes. Delete only a
+       directory inside the project; see clean_path.h. */
+    switch (eos_clean_path_check(build_dir, root_dir)) {
+    case EOS_CLEAN_OK:
+        break;
+    case EOS_CLEAN_ABSENT:
+        EOS_INFO("Nothing to clean");
+        return 0;
+    default:
+        EOS_ERROR("Refusing to remove '%s': workspace.build_dir must be a "
+                  "relative path inside the project, with no '.' or '..' "
+                  "component and no symlink leading out of it", build_dir);
+        return 1;
+    }
 
     if (args->dry_run) {
         EOS_INFO("  (dry-run) Would remove: %s", build_dir);

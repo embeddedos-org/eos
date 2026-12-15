@@ -1,4 +1,4 @@
-add_executable(eos main.c exec_argv.c)
+add_executable(eos main.c exec_argv.c clean_path.c)
 
 # The banner prints the project version from the generated eos/version.h;
 # it used to be a literal in main.c that still said 0.2.0 at 0.5.0.
