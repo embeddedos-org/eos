@@ -71,7 +71,7 @@ Read it alongside [Project Status](Project-Status): the guide describes practice
 | Static analysis | cppcheck and clang-tidy in `ci.yml` |
 | Sanitizers | ASan and UBSan nightly; Valgrind weekly; `cmake --preset dynamic-analysis` locally |
 | Fuzzing | `tests/fuzz/`: AES, SHA-256, devicetree, OTA header |
-| Third-party policy | `third-party.yml`; [ADR-017](https://github.com/embeddedos-org/eos/blob/master/docs/adr/ADR-017-third-party-and-sbom-policy.md) |
+| Third-party policy | `policy` job in `ci.yml`; [ADR-017](https://github.com/embeddedos-org/eos/blob/master/docs/adr/ADR-017-third-party-and-sbom-policy.md) |
 | SBOM | `sbom.json` (CycloneDX) |
 | License metadata | SPDX headers on source files; `.reuse/` |
 | Release verification | Cosign, GPG, SHA-256 and SBOM checks in [`docs/release/artifact-verification.md`](https://github.com/embeddedos-org/eos/blob/master/docs/release/artifact-verification.md) |

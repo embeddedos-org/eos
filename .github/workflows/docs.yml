@@ -1,0 +1,510 @@
+name: Docs
+
+# Documentation and media: the book PDF, the promo video, and the GitHub
+# Pages product page.
+#
+# governance/workflows.json in embeddedos-org/.github limits this repository
+# to a fixed set of workflow files; add a job to an existing file instead of
+# adding a file.
+#
+# Was book-build.yml, video-build.yml and deploy-pages.yml. The push paths
+# below are the union of theirs (paths are not evaluated for tag pushes, so
+# v* tags still reach the book jobs); each job then keeps its own original
+# events, branches and paths through its `if:` and the `changes` job.
+#
+# On a pull request the book build waits for an approving review (see ci.yml
+# and embeddedos-org/.github reusable-approval-gate.yml); push, tag, release
+# and workflow_dispatch runs are not gated.
+#
+# Concurrency is set per job, keeping each original workflow's group and
+# cancel-in-progress (they differed, so no one workflow-level group fits).
+# Each group gets a '-review-<run id>' suffix on a pull_request_review that is
+# not an approval: such a run skips every job and must never cancel a CI run
+# that is in progress.
+#
+# Permissions are per job, as each original workflow set them.
+
+on:
+  push:
+    branches: [master, main]
+    tags:
+      - 'v*'
+    paths:
+      - 'docs/book/**'
+      - 'promo/**'
+      - 'docs/site/**'
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'docs/book/**'
+  pull_request_review:
+    types: [submitted]
+  release:
+    types: [published, created]
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Jobs to run by hand: all, or one original workflow's jobs."
+        type: choice
+        default: all
+        options:
+          - all
+          - book
+          - video
+          - pages
+
+jobs:
+  # CI/CD gate: 'true' for every event except a pull request without an
+  # approving review (embeddedos-org/.github scripts/check_pr_approval.py).
+  # On a pull request only the review-stage checks run before approval.
+  approval:
+    if: github.event_name != 'pull_request_review' || github.event.review.state == 'approved'
+    # The gate reads the pull request's reviews; a called workflow cannot
+    # have more permissions than its caller grants.
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: embeddedos-org/.github/.github/workflows/reusable-approval-gate.yml@master
+
+  # Path filters for the jobs below. A workflow has one `paths:` list, so
+  # per-job filters are computed here from the commit range instead. Pushes
+  # with no usable `before` commit, and every other event, select every job.
+  changes:
+    name: Detect changed paths
+    needs: approval
+    if: needs.approval.outputs.approved == 'true'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      book: ${{ steps.diff.outputs.book }}
+      promo: ${{ steps.diff.outputs.promo }}
+      site: ${{ steps.diff.outputs.site }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          all=false
+          case "$EVENT" in
+            pull_request|pull_request_review) range="HEAD^1..HEAD" ;;
+            push)
+              if [[ "$BEFORE" =~ ^0+$ ]] || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+                all=true
+              else
+                range="$BEFORE..$GITHUB_SHA"
+              fi ;;
+            *) all=true ;;
+          esac
+          changed() {
+            if $all; then echo true; return; fi
+            if [ -n "$(git diff --name-only "$range" -- "$@")" ]; then echo true; else echo false; fi
+          }
+          {
+            # Was book-build.yml's paths filter.
+            echo "book=$(changed docs/book)"
+            # Was video-build.yml's paths filter.
+            echo "promo=$(changed promo)"
+            # Was deploy-pages.yml's paths filter.
+            echo "site=$(changed docs/site)"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  # Was book-build.yml.
+  # ═══════════════════════════════════════════════════
+  # 1. VALIDATE BOOK SOURCE
+  # ═══════════════════════════════════════════════════
+  validate:
+    name: Validate Book Source
+    needs: [approval, changes]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/') || needs.changes.outputs.book == 'true')) || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && needs.changes.outputs.book == 'true') || github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","book"]'), inputs.only)))
+    permissions:
+      contents: write
+    concurrency:
+      group: book-validate-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
+    env: &book-env
+      # Was book-build.yml's workflow-level env; every job from that file
+      # uses this block (YAML alias).
+      PANDOC_VERSION: "3.1.11"
+    runs-on: ubuntu-latest
+    outputs:
+      lines: ${{ steps.check.outputs.lines }}
+      has_book: ${{ steps.check.outputs.has_book }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check book source
+        id: check
+        run: |
+          if [ ! -f docs/book/book.md ]; then
+            echo "has_book=false" >> $GITHUB_OUTPUT
+            echo "lines=0" >> $GITHUB_OUTPUT
+            echo "WARNING: docs/book/book.md not found — skipping PDF build"
+            exit 0
+          fi
+          echo "has_book=true" >> $GITHUB_OUTPUT
+          LINES=$(wc -l < docs/book/book.md)
+          echo "lines=$LINES" >> $GITHUB_OUTPUT
+          echo "Book source: $LINES lines"
+
+      - name: Strip control characters
+        if: steps.check.outputs.has_book == 'true'
+        run: |
+          sed -i 's/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]//g' docs/book/book.md
+          echo "Control characters cleaned"
+
+      - name: Validate structure
+        if: steps.check.outputs.has_book == 'true'
+        run: |
+          CHAPTERS=$(grep -c "^## " docs/book/book.md || echo 0)
+          echo "Chapters: $CHAPTERS"
+          if grep -qi "Srikanth Patchava" docs/book/book.md; then
+            echo "Author: verified"
+          fi
+          TABLES=$(grep -c "^|" docs/book/book.md || echo 0)
+          CODE_BLOCKS=$(grep -c '```' docs/book/book.md || echo 0)
+          echo "Tables: $TABLES lines"
+          echo "Code blocks: $((CODE_BLOCKS / 2))"
+
+  # Was book-build.yml.
+  # ═══════════════════════════════════════════════════
+  # 2. BUILD PDF
+  # ═══════════════════════════════════════════════════
+  build-pdf:
+    name: Build PDF
+    runs-on: ubuntu-latest
+    needs: [validate, approval]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && (needs.validate.outputs.has_book == 'true')
+    permissions:
+      contents: write
+    concurrency:
+      group: book-build-pdf-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
+    env: *book-env
+    outputs:
+      pdf_name: ${{ steps.meta.outputs.pdf_name }}
+      pdf_size: ${{ steps.verify.outputs.pdf_size }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install pandoc & LaTeX
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pandoc texlive-xetex texlive-fonts-recommended texlive-fonts-extra
+
+      - name: Clean source
+        run: sed -i 's/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]//g' docs/book/book.md
+
+      - name: Extract metadata
+        id: meta
+        run: |
+          REPO_NAME="${GITHUB_REPOSITORY#*/}"
+          echo "repo_name=$REPO_NAME" >> $GITHUB_OUTPUT
+          echo "pdf_name=${REPO_NAME}-guide.pdf" >> $GITHUB_OUTPUT
+          TITLE=$(head -5 docs/book/book.md | grep "^# " | head -1 | sed 's/^# //')
+          if [ -z "$TITLE" ]; then TITLE="$REPO_NAME — Official Guide"; fi
+          echo "title=$TITLE" >> $GITHUB_OUTPUT
+          # Version from tag or commit SHA
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/}"
+          else
+            VERSION="dev-$(echo $GITHUB_SHA | cut -c1-7)"
+          fi
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "Building: $TITLE ($VERSION)"
+
+      - name: Generate PDF
+        run: |
+          pandoc \
+            docs/book/book.md \
+            -o "docs/book/${{ steps.meta.outputs.pdf_name }}" \
+            --pdf-engine=xelatex \
+            --from=markdown+smart \
+            -V geometry:margin=1in \
+            -V fontsize=11pt \
+            -V documentclass=report \
+            -V "title=${{ steps.meta.outputs.title }}" \
+            -V "subtitle=Version ${{ steps.meta.outputs.version }}" \
+            -V "author=Srikanth Patchava \\& EmbeddedOS Contributors" \
+            -V "date=$(date +'%B %Y')" \
+            -V toc=true \
+            -V toc-depth=3 \
+            -V colorlinks=true \
+            -V linkcolor=blue \
+            -V urlcolor=blue \
+            -V "header-includes=\\usepackage{fancyhdr}\\pagestyle{fancy}\\fancyhead[R]{\\small ${{ steps.meta.outputs.version }}}" \
+            --highlight-style=tango \
+            --number-sections
+
+      - name: Verify PDF
+        id: verify
+        run: |
+          PDF="docs/book/${{ steps.meta.outputs.pdf_name }}"
+          if [ ! -f "$PDF" ]; then
+            echo "ERROR: PDF not generated"
+            exit 1
+          fi
+          SIZE=$(du -h "$PDF" | cut -f1)
+          BYTES=$(wc -c < "$PDF")
+          echo "pdf_size=$SIZE" >> $GITHUB_OUTPUT
+          echo "PDF: $PDF ($SIZE, $BYTES bytes)"
+          if [ "$BYTES" -lt 1000 ]; then
+            echo "ERROR: PDF too small — likely corrupted"
+            exit 1
+          fi
+
+      - name: Upload PDF artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ steps.meta.outputs.pdf_name }}
+          path: docs/book/${{ steps.meta.outputs.pdf_name }}
+          retention-days: 90
+
+  # Was book-build.yml.
+  # ═══════════════════════════════════════════════════
+  # 3. ATTACH TO RELEASE (any release or tag)
+  # ═══════════════════════════════════════════════════
+  attach-to-release:
+    name: Attach PDF to Release
+    runs-on: ubuntu-latest
+    needs: [validate, build-pdf, approval]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && (github.event_name == 'release' || startsWith(github.ref, 'refs/tags/'))
+    permissions:
+      contents: write
+    concurrency:
+      group: book-attach-to-release-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
+    env: *book-env
+    steps:
+      - name: Download PDF artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.build-pdf.outputs.pdf_name }}
+          path: ./pdf-output
+
+      - name: Determine release tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            echo "tag=${{ github.event.release.tag_name }}" >> $GITHUB_OUTPUT
+          else
+            echo "tag=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Create or update release with PDF
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        with:
+          files: ./pdf-output/${{ needs.build-pdf.outputs.pdf_name }}
+          tag_name: ${{ steps.tag.outputs.tag }}
+          fail_on_unmatched_files: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Summary
+        run: |
+          echo "## Book PDF Attached to Release"
+          echo ""
+          echo "- **Tag:** ${{ steps.tag.outputs.tag }}"
+          echo "- **PDF:** ${{ needs.build-pdf.outputs.pdf_name }} (${{ needs.build-pdf.outputs.pdf_size }})"
+          echo "- **Source:** ${{ needs.validate.outputs.lines }} lines"
+
+  # Was book-build.yml.
+  # ═══════════════════════════════════════════════════
+  # 4. NIGHTLY DEV BUILD (latest from master)
+  # ═══════════════════════════════════════════════════
+  dev-release:
+    name: Update Dev PDF
+    runs-on: ubuntu-latest
+    needs: [build-pdf, approval]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && (github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'))
+    permissions:
+      contents: write
+    concurrency:
+      group: book-dev-release-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
+    env: *book-env
+    steps:
+      - name: Download PDF artifact
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.build-pdf.outputs.pdf_name }}
+          path: ./pdf-output
+
+      - name: Update dev release
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        with:
+          tag_name: dev-latest
+          name: "Development Build (Latest)"
+          prerelease: true
+          files: ./pdf-output/${{ needs.build-pdf.outputs.pdf_name }}
+          body: |
+            ## Development Book PDF — Latest from `master`
+
+            Auto-generated from the latest `docs/book/book.md` on every push.
+
+            - **Commit:** ${{ github.sha }}
+            - **Date:** ${{ github.event.head_commit.timestamp }}
+            - **PDF:** ${{ needs.build-pdf.outputs.pdf_name }} (${{ needs.build-pdf.outputs.pdf_size }})
+
+            > This is a development build. For stable releases, see the latest tagged release.
+          make_latest: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Was book-build.yml.
+  # ═══════════════════════════════════════════════════
+  # SUMMARY
+  # ═══════════════════════════════════════════════════
+  summary:
+    name: Build Summary
+    runs-on: ubuntu-latest
+    needs: [validate, build-pdf, approval, changes]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && always()
+      && ((github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/') || needs.changes.outputs.book == 'true')) || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && needs.changes.outputs.book == 'true') || github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","book"]'), inputs.only)))
+    permissions:
+      contents: write
+    concurrency:
+      group: book-summary-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
+    env: *book-env
+    steps:
+      - name: Report
+        run: |
+          echo "## Book Build Report — ${GITHUB_REPOSITORY}"
+          echo ""
+          echo "| Step | Status |"
+          echo "|------|--------|"
+          echo "| Source validation | ${{ needs.validate.result }} |"
+          echo "| PDF generation | ${{ needs.build-pdf.result }} |"
+          echo ""
+          echo "- Source: ${{ needs.validate.outputs.lines }} lines"
+          echo "- Trigger: ${{ github.event_name }}"
+          echo "- Ref: ${{ github.ref }}"
+
+  # Was video-build.yml.
+  render-video:
+    name: Render Promo Video
+    needs: [approval, changes]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && needs.changes.outputs.promo == 'true') || (github.event_name == 'release' && github.event.action == 'published') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","video"]'), inputs.only)))
+    permissions:
+      contents: write
+    concurrency:
+      group: video-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libcairo2-dev libpango1.0-dev
+          pip install manim==0.18.1 edge-tts mutagen
+
+      - name: Generate narration audio (per-segment)
+        run: |
+          cd promo
+          python generate_audio.py
+          cat durations.json
+          ls -lh *.mp3
+
+      - name: Render synced promo video
+        run: |
+          cd promo
+          manim render -qh --format mp4 promo_scene.py ProductPromo
+
+      - name: Compute version-derived filename
+        id: vid
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/}"
+          else
+            VERSION="dev-latest"
+          fi
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "filename=EoS_${VERSION}_promo.mp4" >> $GITHUB_OUTPUT
+
+      - name: Merge video + audio
+        run: |
+          cd promo
+          VIDEO=$(find media/videos -name "ProductPromo.mp4" | head -1)
+          if [ -z "$VIDEO" ]; then
+            echo "::error::Manim render produced no MP4"
+            exit 1
+          fi
+          if [ ! -f narration.mp3 ]; then
+            echo "::error::narration.mp3 missing — generate_audio.py did not produce expected output"
+            exit 1
+          fi
+          ffmpeg -y -i "$VIDEO" -i narration.mp3 \
+            -c:v copy -c:a aac -b:a 192k \
+            -map 0:v:0 -map 1:a:0 \
+            -shortest \
+            "${{ steps.vid.outputs.filename }}"
+          ls -lh "${{ steps.vid.outputs.filename }}"
+
+      - name: Upload final video
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: EoS-promo-video
+          path: promo/${{ steps.vid.outputs.filename }}
+          retention-days: 90
+
+      - name: Attach to release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        with:
+          files: promo/${{ steps.vid.outputs.filename }}
+          tag_name: ${{ github.event.release.tag_name }}
+          fail_on_unmatched_files: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Was deploy-pages.yml.
+  deploy:
+    needs: [approval, changes]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.changes.outputs.site == 'true') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","pages"]'), inputs.only)))
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: docs/site
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

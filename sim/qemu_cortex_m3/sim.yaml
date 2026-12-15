@@ -1,7 +1,8 @@
 # EoS on QEMU's Cortex-M3 machine (TI Stellaris LM3S6965EVB).
 #
 # Consumed by `ebuild sim` and by the "QEMU Boot Test" job in
-# .github/workflows/build.yml. Paths are relative to the eos repository root.
+# .github/workflows/ci.yml (was build.yml). Paths are relative to the eos
+# repository root.
 # Application sources are added by the caller.
 schema: 1
 qemu:

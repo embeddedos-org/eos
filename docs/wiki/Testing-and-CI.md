@@ -83,32 +83,32 @@ From [`TESTING.md`](https://github.com/embeddedos-org/eos/blob/master/TESTING.md
 
 ## Continuous integration
 
-Workflows live in `.github/workflows/`.
+Workflows live in `.github/workflows/`. The repository may only have the workflow files that `governance/workflows.json` in [embeddedos-org/.github](https://github.com/embeddedos-org/.github) allows; the `workflow-guard` job in `ci.yml` fails on any other file, so a new job goes into one of these.
+
+On a pull request, CI/CD runs only after an approving review. Before approval only the review-stage checks run: the workflow guard and `pr-policy.yml`. The approval starts the CI/CD jobs, and later pushes to the approved pull request run them again. Push, tag, release, schedule and manual runs are not gated.
 
 ### On every push and pull request
 
 | Workflow | Jobs |
 |---|---|
-| `ci.yml` | Build and test on Linux x86_64 and Windows MSVC; default configuration with no tests and no product; optional-feature matrix; Cortex-M4 cross-compile; static analysis with cppcheck and clang-tidy; CI gate |
-| `build.yml` | Host tests; ARM build; QEMU boot test (Cortex-M3 scheduler, Cortex-M33 FPU context); QEMU ESP32 boot test (scheduler, context integrity, SMP, secure boot and flash encryption); build gate |
+| `ci.yml` | Build and test on Linux x86_64 and Windows MSVC; default configuration with no tests and no product; optional-feature matrix; Cortex-M4 cross-compile; static analysis with cppcheck and clang-tidy; CI gate. Host tests; ARM build; QEMU boot test (Cortex-M3 scheduler, Cortex-M33 FPU context); QEMU ESP32 boot test (scheduler, context integrity, SMP, secure boot and flash encryption); build gate. Python unit tests; third-party dependency policy; full-stack simulation; EoSim sanity and simulation (also nightly); dispatch to dependent repositories on pushes to `master`; workflow guard |
 | `codeql.yml` | CodeQL analysis (also scheduled) |
-| `python-tests.yml` | Python unit tests |
-| `third-party.yml` | Third-party dependency policy |
-| `eos-simulation.yml` | Full-stack simulation |
+| `pr-policy.yml` | Linked-issue policy and reviewer auto-assign (pull requests only, before and after approval) |
 
 ### Scheduled
 
 | Workflow | When | What |
 |---|---|---|
-| `nightly.yml` | 02:00 UTC daily | Native builds on three OSes, six product profiles, cross-compiles for AArch64, ARM hard-float and RISC-V 64, sanitizers |
-| `weekly.yml` | Mondays 06:00 UTC | Full build matrix, a longer product list, cross-compiles, Valgrind |
-| `simulation-test.yml`, `eosim-sanity.yml` | Daily | Simulation against EoSim |
+| `scheduled.yml` | 02:00 UTC daily | Nightly: native builds on three OSes, six product profiles, cross-compiles for AArch64, ARM hard-float and RISC-V 64, sanitizers |
+| `scheduled.yml` | Mondays 06:00 UTC | Weekly: full build matrix, a longer product list, cross-compiles, Valgrind |
+| `scheduled.yml` | 06:17 UTC daily | Upstream drift check |
+| `scheduled.yml`, `ci.yml` | 04:00 UTC daily | EoSim artifact watch (`scheduled.yml`); EoSim sanity (`ci.yml`) |
+| `ci.yml` | 03:00 UTC daily | Simulation against EoSim |
 | `scorecard.yml` | Mondays | OSSF Scorecard |
-| `upstream-drift.yml` | Daily | Upstream drift check |
 
-### Release and housekeeping
+### Release and docs
 
-`release.yml` (on `v*` tags), `sync-release-branch.yml`, `cross-repo-dispatch.yml` (notifies dependent repositories), `deploy-pages.yml` (product page from `docs/site/`), `book-build.yml`, `video-build.yml`, `auto-assign.yml`, `linked-issue.yml`.
+`release.yml` (on `v*` tags: release builds and the GitHub release, and the `release` branch sync), `docs.yml` (book PDF, promo video, and the product page from `docs/site/`).
 
 Release artifacts can be checked with the steps in [`docs/release/artifact-verification.md`](https://github.com/embeddedos-org/eos/blob/master/docs/release/artifact-verification.md).
 

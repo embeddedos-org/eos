@@ -2,7 +2,8 @@
 # ESP-WROOM-32 boards through the same image.
 #
 # Consumed by sim/qemu_esp32/build.sh and by the "QEMU ESP32 Boot Test" job in
-# .github/workflows/build.yml. Paths are relative to the eos repository root.
+# .github/workflows/ci.yml (was build.yml). Paths are relative to the eos
+# repository root.
 # Application sources are added by the caller.
 schema: 1
 qemu:

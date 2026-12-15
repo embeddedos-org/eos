@@ -505,9 +505,9 @@ marked `(eos doc)`.
 
 - eos-side evidence is CI-shaped, not code-shaped: eos's
   `.github/` contains a reusable action
-  `.github/actions/install-eosim/` and workflows
-  `eosim-sanity.yml`, `eos-simulation.yml`,
-  `simulation-test.yml` — i.e. eos CI installs and runs
+  `.github/actions/install-eosim/` and the EoSim jobs in
+  `ci.yml` (formerly `eosim-sanity.yml`, `eos-simulation.yml`,
+  `simulation-test.yml`) — i.e. eos CI installs and runs
   against EoSim. `sim/` *inside* eos holds target entry stubs
   and simulation harnesses (qemu_arm64, qemu_cortex_m3/m33,
   rpi4, stm32mp1), which are eos's own sim targets, distinct
@@ -545,9 +545,14 @@ marked `(eos doc)`.
   `EOS_PRODUCT=vbox_test`), fuzz targets (`tests/fuzz/`),
   and Python suites (`tests/unit`, `functional`, `performance`,
   `simulation`, driven by root `run_all_tests.py` / pytest).
-  CI is 18 workflows under `.github/workflows/` (20 `.yml` files in master, minus `auto-assign.yml` and `linked-issue.yml` — issue automation, not CI) (build, CI,
-  CodeQL, scorecard, release, simulation, cross-repo dispatch,
-  docs/book and video builds, nightly/weekly).
+  CI is the 7 workflow files under `.github/workflows/` that
+  `governance/workflows.json` in embeddedos-org/.github allows:
+  `ci.yml` (build, test, simulation, third-party policy,
+  cross-repo dispatch, workflow guard), `pr-policy.yml` (linked
+  issue, auto-assign — issue automation, not CI), `codeql.yml`,
+  `scorecard.yml`, `scheduled.yml` (nightly/weekly, upstream
+  drift), `release.yml`, `docs.yml` (book, video, pages). On a
+  pull request, CI/CD runs only after an approving review.
 - **Examples.** 13 directories; 10 contain `main.c` +
   `CMakeLists.txt` + `README.md` + `eos.yaml`; 3
   (`demo-linux`, `industrial-gateway`, `motor-controller`)
