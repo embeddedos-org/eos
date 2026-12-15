@@ -78,7 +78,10 @@ int eos_ota_begin(const eos_ota_source_t *source) {
     g_ota.signature = source->signature;
     g_ota.signature_len = source->signature_len;
     g_ota.update_version_code = source->version_code;
+    /* The version comes with the update and may fill its field. Terminate it
+     * here: eos_ota_get_status() hands it out as a string. */
     memcpy(g_ota.update_version, source->version, sizeof(g_ota.update_version));
+    g_ota.update_version[sizeof(g_ota.update_version) - 1] = '\0';
     eos_sha256_init(&g_ota.hash_ctx);
     return 0;
 }
