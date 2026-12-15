@@ -392,9 +392,23 @@ void eos_audit_init(EosAuditLog *log, const char *path) {
     }
 }
 
+/* One entry is one line of the log file. A line break in the text would start
+ * what reads as another entry, with any source and level the text gives. */
+static void audit_copy(char *dst, size_t size, const char *src) {
+    size_t i;
+    for (i = 0; i + 1 < size && src[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)src[i];
+        dst[i] = (c < 0x20 || c == 0x7f) ? '?' : (char)c;
+    }
+    dst[i] = '\0';
+}
+
 int eos_audit_record(EosAuditLog *log, EosAuditLevel level,
                      const char *source, const char *message) {
     int idx;
+    if (!log || !source || !message) return -1;
+    /* The level indexes a table of names here, in save() and in dump(). */
+    if ((unsigned)level > (unsigned)EOS_AUDIT_UPDATE) return -1;
     if (log->count < EOS_AUDIT_MAX_ENTRIES) {
         idx = log->count++;
     } else {
@@ -406,8 +420,8 @@ int eos_audit_record(EosAuditLog *log, EosAuditLevel level,
     e->timestamp = get_timestamp_ms();
     e->level = level;
     e->sequence = log->next_seq++;
-    strncpy(e->source, source, sizeof(e->source) - 1);
-    strncpy(e->message, message, sizeof(e->message) - 1);
+    audit_copy(e->source, sizeof(e->source), source);
+    audit_copy(e->message, sizeof(e->message), message);
 
     if (log->persist && log->log_path[0]) {
         FILE *fp = fopen(log->log_path, "a");
