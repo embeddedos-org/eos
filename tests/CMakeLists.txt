@@ -602,6 +602,17 @@ target_include_directories(test_vxworks_task PRIVATE
     ${EoS_SOURCE_DIR}/include)
 add_test(NAME test_vxworks_task COMMAND test_vxworks_task)
 
+# --- test_vxworks_msgq: msgQReceive returns the length that was sent ---
+# #includes services/vxworks/src/vxworks_msgq.c over the real kernel queues.
+# Not MSVC: that file uses variable-length arrays.
+if(NOT MSVC)
+    add_executable(test_vxworks_msgq test_vxworks_msgq.c)
+    target_include_directories(test_vxworks_msgq PRIVATE
+        ${EoS_SOURCE_DIR}/services/vxworks/include)
+    target_link_libraries(test_vxworks_msgq PRIVATE eos_kernel eos_hal)
+    add_test(NAME test_vxworks_msgq COMMAND test_vxworks_msgq)
+endif()
+
 # --- test_posix_threads: pthread attributes, create/join error paths (#270) ---
 # #includes services/posix/src/posix_threads.c with its POSIX names renamed
 # (it defines pthread_create/join/exit/self and the pthread_attr_* set, which

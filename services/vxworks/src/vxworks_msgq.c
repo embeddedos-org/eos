@@ -33,6 +33,10 @@ typedef struct {
     uint32_t           msg_size;
 } vxw_msgq_entry_t;
 
+/* Queue items are fixed-size, so each starts with the length that was sent,
+ * for msgQReceive() to return. */
+#define VXW_MSG_HDR  sizeof(uint32_t)
+
 static vxw_msgq_entry_t s_msgq_table[EOS_VXWORKS_MAX_MSGQS];
 
 /* ----------------------------------------------------------------
@@ -82,7 +86,8 @@ MSG_Q_ID msgQCreate(int maxMsgs, int maxMsgLength, int options)
     if (slot < 0) return MSG_Q_ID_NULL;
 
     eos_queue_handle_t qh;
-    if (eos_queue_create(&qh, (size_t)maxMsgLength, (uint32_t)maxMsgs) != EOS_KERN_OK) {
+    if (eos_queue_create(&qh, VXW_MSG_HDR + (size_t)maxMsgLength,
+                         (uint32_t)maxMsgs) != EOS_KERN_OK) {
         return MSG_Q_ID_NULL;
     }
 
@@ -107,13 +112,14 @@ STATUS msgQSend(MSG_Q_ID msgQId, const char *buffer, uint32_t nBytes,
 
     /*
      * EoS queues use fixed-size items.  If nBytes < msg_size we send
-     * the full item_size buffer.  The caller must handle framing.
+     * the full item_size buffer, with nBytes in front of it.
      * Copy into a zero-initialised staging buffer so the remainder
      * is deterministic.
      */
-    uint8_t staging[e->msg_size];
-    memset(staging, 0, e->msg_size);
-    memcpy(staging, buffer, nBytes);
+    uint8_t staging[VXW_MSG_HDR + e->msg_size];
+    memset(staging, 0, sizeof(staging));
+    memcpy(staging, &nBytes, VXW_MSG_HDR);
+    memcpy(staging + VXW_MSG_HDR, buffer, nBytes);
 
     uint32_t ms = vxw_msgq_timeout_to_ms(timeout);
     int rc = eos_queue_send(e->eos_handle, staging, ms);
@@ -128,14 +134,17 @@ int msgQReceive(MSG_Q_ID msgQId, char *buffer, uint32_t maxNBytes,
 
     vxw_msgq_entry_t *e = &s_msgq_table[slot];
 
-    uint8_t staging[e->msg_size];
+    uint8_t staging[VXW_MSG_HDR + e->msg_size];
     uint32_t ms = vxw_msgq_timeout_to_ms(timeout);
 
     int rc = eos_queue_receive(e->eos_handle, staging, ms);
     if (rc != EOS_KERN_OK) return ERROR;
 
-    uint32_t copy_len = (maxNBytes < e->msg_size) ? maxNBytes : e->msg_size;
-    memcpy(buffer, staging, copy_len);
+    /* Only what was sent: the rest of the item is padding. */
+    uint32_t sent;
+    memcpy(&sent, staging, VXW_MSG_HDR);
+    uint32_t copy_len = (maxNBytes < sent) ? maxNBytes : sent;
+    memcpy(buffer, staging + VXW_MSG_HDR, copy_len);
 
     return (int)copy_len;
 }
