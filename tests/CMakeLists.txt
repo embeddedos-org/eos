@@ -550,6 +550,12 @@ add_test(NAME test_exec_argv COMMAND test_exec_argv)
 add_executable(test_clean_path test_clean_path.c ../cmd/eos/clean_path.c)
 target_include_directories(test_clean_path PRIVATE ../cmd/eos)
 add_test(NAME test_clean_path COMMAND test_clean_path)
+
+# --- test_rtos_acl: RTOS ACL refuses fields it cannot store whole ---
+add_executable(test_rtos_acl test_rtos_acl.c)
+target_link_libraries(test_rtos_acl PRIVATE eos_rtos_security)
+add_test(NAME test_rtos_acl COMMAND test_rtos_acl)
+
 # --- test_posix_signals: raise() with no current task ---
 # #includes services/posix/src/posix_signals.c with signal/raise/kill/...
 # renamed, as test_posix_io does for posix_io.c, so eos_posix (off by
