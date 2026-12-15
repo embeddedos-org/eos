@@ -8,6 +8,7 @@
  */
 
 #include "eos/os_services.h"
+#include "eos/crypto.h"
 #include "os_services_test_hook.h"   /* internal: substitutes the watchdog clock */
 #include <stdio.h>
 #include <string.h>
@@ -491,6 +492,21 @@ TEST(test_ota_set_source_rejects_a_hash_that_does_not_fit) {
     ASSERT(strcmp(ota.url, url) == 0);
 }
 
+/* Install now hashes what it installs against expected_hash. */
+static void set_expected_digest(EosOtaUpdate *ota, const void *data, size_t len) {
+    eos_sha256_data(data, len, ota->expected_hash);
+}
+
+static int file_equals(const char *path, const void *data, size_t len) {
+    unsigned char back[256];
+    size_t n;
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    n = fread(back, 1, sizeof(back), f);
+    fclose(f);
+    return n == len && memcmp(back, data, len) == 0;
+}
+
 TEST(test_ota_install_copies_the_file_and_runs_nothing) {
     EosOtaUpdate ota;
     const char payload[] = "firmware bytes\x00\x01\x02 end";
@@ -507,6 +523,7 @@ TEST(test_ota_install_copies_the_file_and_runs_nothing) {
     ASSERT(f != NULL);
     ASSERT(fwrite(payload, 1, sizeof(payload), f) == sizeof(payload));
     fclose(f);
+    set_expected_digest(&ota, payload, sizeof(payload));
 
     /* The backticks are just characters in a file name now. */
     ASSERT(eos_ota_install(&ota, target) == 0);
@@ -543,6 +560,7 @@ TEST(test_ota_install_refuses_a_missing_source_or_target) {
 
     eos_ota_update_init(&ota);
     snprintf(ota.local_path, sizeof(ota.local_path), "%s", "eos_ota_does_not_exist.bin");
+    set_expected_digest(&ota, "x", 1);   /* reach the open, not the digest guard */
     ASSERT(eos_ota_install(&ota, "eos_ota_never_written") == -1);
     ASSERT(ota.state == EOS_OTA_FAILED);
     ASSERT(!file_exists("eos_ota_never_written"));
@@ -551,6 +569,105 @@ TEST(test_ota_install_refuses_a_missing_source_or_target) {
     ASSERT(eos_ota_install(&ota, NULL) == -1);
     ASSERT(eos_ota_install(&ota, "") == -1);
 }
+
+/* Install copied whatever was at local_path: it did not need verify to
+ * have passed, or to have run at all. It now checks the digest itself, over
+ * the bytes it copies, and a mismatch leaves the target as it was. */
+TEST(test_ota_install_refuses_an_image_that_does_not_match) {
+    EosOtaUpdate ota;
+    const char good[] = "the image the manifest names";
+    const char evil[] = "a different image entirely";
+    const char *target = "eos_ota_mismatch_target.bin";
+    FILE *f;
+
+    remove(target);
+    f = create_fixture(target);
+    ASSERT(f != NULL);
+    ASSERT(fwrite("previous", 1, 8, f) == 8);
+    fclose(f);
+
+    eos_ota_update_init(&ota);
+    snprintf(ota.local_path, sizeof(ota.local_path), "%s", "eos_ota_mismatch_src.bin");
+    f = create_fixture(ota.local_path);
+    ASSERT(f != NULL);
+    ASSERT(fwrite(evil, 1, sizeof(evil), f) == sizeof(evil));
+    fclose(f);
+    set_expected_digest(&ota, good, sizeof(good));
+
+    /* Install without a verify, as an updater that skipped it would. */
+    ASSERT(eos_ota_install(&ota, target) == -1);
+    ASSERT(ota.state == EOS_OTA_FAILED);
+    ASSERT(file_equals(target, "previous", 8));
+
+    /* No expected digest: nothing to install against. */
+    ota.expected_hash[0] = '\0';
+    ASSERT(eos_ota_install(&ota, target) == -1);
+    ASSERT(file_equals(target, "previous", 8));
+
+    /* The matching image replaces the old one. */
+    f = create_fixture(ota.local_path);
+    ASSERT(f != NULL);
+    ASSERT(fwrite(good, 1, sizeof(good), f) == sizeof(good));
+    fclose(f);
+    set_expected_digest(&ota, good, sizeof(good));
+    ASSERT(eos_ota_install(&ota, target) == 0);
+    ASSERT(ota.state == EOS_OTA_COMPLETE);
+    ASSERT(strcmp(ota.computed_hash, ota.expected_hash) == 0);
+    ASSERT(file_equals(target, good, sizeof(good)));
+
+    remove(target);
+    remove(ota.local_path);
+}
+
+/* An image swapped after verify passed -- verify and install each opened
+ * local_path by name -- is caught by install's own digest. */
+TEST(test_ota_install_catches_an_image_swapped_after_verify) {
+    EosOtaUpdate ota;
+    const char good[] = "verified image";
+    const char *target = "eos_ota_swap_target.bin";
+    FILE *f;
+
+    remove(target);
+    eos_ota_update_init(&ota);
+    snprintf(ota.local_path, sizeof(ota.local_path), "%s", "eos_ota_swap_src.bin");
+    f = create_fixture(ota.local_path);
+    ASSERT(f != NULL);
+    ASSERT(fwrite(good, 1, sizeof(good), f) == sizeof(good));
+    fclose(f);
+    set_expected_digest(&ota, good, sizeof(good));
+    ASSERT(eos_ota_update_verify(&ota) == 0);
+
+    f = create_fixture(ota.local_path);              /* the swap */
+    ASSERT(f != NULL);
+    ASSERT(fwrite("swapped!", 1, 8, f) == 8);
+    fclose(f);
+
+    ASSERT(eos_ota_install(&ota, target) == -1);
+    ASSERT(!file_exists(target));
+    remove(ota.local_path);
+}
+
+#ifndef _WIN32
+/* The download went to the fixed /tmp/eos_ota_update.bin, where another
+ * local user could plant a symlink or a file of their own first. Each
+ * download now gets a fresh name from mkstemp, and a failed one leaves no
+ * file behind. Every host running this has no route to example.invalid, so
+ * the downloader fails (or is absent); the path is what is checked. */
+TEST(test_ota_download_uses_a_fresh_private_path) {
+    EosOtaUpdate a, b;
+    eos_ota_update_init(&a);
+    eos_ota_update_init(&b);
+    ASSERT(eos_ota_set_source(&a, "https://example.invalid/fw.bin", NULL) == 0);
+    ASSERT(eos_ota_set_source(&b, "https://example.invalid/fw.bin", NULL) == 0);
+    ASSERT(eos_ota_download(&a) == -1);
+    ASSERT(eos_ota_download(&b) == -1);
+    ASSERT(strcmp(a.local_path, "/tmp/eos_ota_update.bin") != 0);
+    ASSERT(strncmp(a.local_path, "/tmp/eos_ota_", 13) == 0);
+    ASSERT(strcmp(a.local_path, b.local_path) != 0);
+    ASSERT(!file_exists(a.local_path));
+    ASSERT(!file_exists(b.local_path));
+}
+#endif
 
 /* ---- Storage and OTA verify: fail closed on untrusted input ---- */
 
@@ -629,6 +746,107 @@ TEST(test_storage_save_load_round_trips) {
     ASSERT(out == 42);
     remove(STORE_FIXTURE);
 }
+
+/* The store holds secret values as written. It was created with fopen's
+ * 0666 & ~umask -- world-readable on the usual umask. */
+TEST(test_storage_save_is_owner_only) {
+    EosSecureStorage ss;
+    const char secret[] = "hunter2";
+    remove(STORE_FIXTURE);
+    eos_storage_init(&ss, STORE_FIXTURE);
+    ASSERT(eos_storage_set(&ss, "pw", secret, sizeof(secret)) == 0);
+    ASSERT(eos_storage_save(&ss) == 0);
+#ifndef _WIN32
+    {
+        struct stat st;
+        FILE *f = fopen(STORE_FIXTURE, "rb");
+        ASSERT(f != NULL);
+        ASSERT(fstat(fileno(f), &st) == 0);
+        fclose(f);
+        ASSERT((st.st_mode & 077) == 0);
+    }
+#endif
+    /* Save reports a store it could not write. */
+    snprintf(ss.store_path, sizeof(ss.store_path), "%s",
+             "eos_no_such_dir/eos_storage_test.bin");
+    ASSERT(eos_storage_save(&ss) == -1);
+    remove(STORE_FIXTURE);
+}
+
+/* delete() shifted the later items down and left a copy of the last one,
+ * secret value included, in the slot past the new count. */
+TEST(test_storage_delete_clears_the_vacated_slot) {
+    EosSecureStorage ss;
+    const char secret[] = "top-secret-value";
+    const uint8_t zero[sizeof(EosStorageItem)] = {0};
+    eos_storage_init(&ss, STORE_FIXTURE);
+    ASSERT(eos_storage_set(&ss, "a", "1", 1) == 0);
+    ASSERT(eos_storage_set(&ss, "b", secret, sizeof(secret)) == 0);
+    ASSERT(eos_storage_delete(&ss, "a") == 0);
+    ASSERT(ss.count == 1);
+    ASSERT(memcmp(&ss.items[1], zero, sizeof(zero)) == 0);
+    ASSERT(eos_storage_delete(&ss, "b") == 0);
+    ASSERT(memcmp(&ss.items[0], zero, sizeof(zero)) == 0);
+}
+
+#ifndef _WIN32
+/* The target is written in place, as before the digest check was added: an
+ * A/B layout whose target is a symlink to the inactive slot gets the slot
+ * written, and the link itself stays a link. */
+TEST(test_ota_install_writes_through_a_symlinked_target) {
+    EosOtaUpdate ota;
+    const char img[] = "slot image";
+    struct stat st;
+    FILE *f;
+
+    remove("eos_ota_slot_link");
+    remove("eos_ota_slot_b.bin");
+    f = create_fixture("eos_ota_slot_b.bin");
+    ASSERT(f != NULL);
+    fclose(f);
+    ASSERT(symlink("eos_ota_slot_b.bin", "eos_ota_slot_link") == 0);
+
+    eos_ota_update_init(&ota);
+    snprintf(ota.local_path, sizeof(ota.local_path), "%s", "eos_ota_slot_src.bin");
+    f = create_fixture(ota.local_path);
+    ASSERT(f != NULL);
+    ASSERT(fwrite(img, 1, sizeof(img), f) == sizeof(img));
+    fclose(f);
+    set_expected_digest(&ota, img, sizeof(img));
+
+    ASSERT(eos_ota_install(&ota, "eos_ota_slot_link") == 0);
+    ASSERT(lstat("eos_ota_slot_link", &st) == 0 && S_ISLNK(st.st_mode));
+    ASSERT(file_equals("eos_ota_slot_b.bin", img, sizeof(img)));
+
+    remove("eos_ota_slot_link");
+    remove("eos_ota_slot_b.bin");
+    remove(ota.local_path);
+}
+
+/* A store an earlier version wrote 0644 stays 0644 if save only relies on
+ * the open's create mode. */
+TEST(test_storage_save_tightens_an_existing_store) {
+    EosSecureStorage ss;
+    struct stat st;
+    FILE *f;
+    int fd;
+    remove(STORE_FIXTURE);
+    fd = open(STORE_FIXTURE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    ASSERT(fd >= 0);
+    ASSERT(fchmod(fd, 0644) == 0);       /* whatever the umask */
+    close(fd);
+
+    eos_storage_init(&ss, STORE_FIXTURE);
+    ASSERT(eos_storage_set(&ss, "pw", "s3cret", 6) == 0);
+    ASSERT(eos_storage_save(&ss) == 0);
+    f = fopen(STORE_FIXTURE, "rb");
+    ASSERT(f != NULL);
+    ASSERT(fstat(fileno(f), &st) == 0);
+    fclose(f);
+    ASSERT((st.st_mode & 077) == 0);
+    remove(STORE_FIXTURE);
+}
+#endif
 
 /* With no expected digest, verify used to return 0 for any download. */
 TEST(test_ota_verify_refuses_without_an_expected_hash) {
@@ -733,9 +951,18 @@ int main(void) {
     run_test_ota_set_source_rejects_a_hash_that_does_not_fit();
     run_test_ota_install_copies_the_file_and_runs_nothing();
     run_test_ota_install_refuses_a_missing_source_or_target();
+    run_test_ota_install_refuses_an_image_that_does_not_match();
+    run_test_ota_install_catches_an_image_swapped_after_verify();
+#ifndef _WIN32
+    run_test_ota_download_uses_a_fresh_private_path();
+    run_test_ota_install_writes_through_a_symlinked_target();
+    run_test_storage_save_tightens_an_existing_store();
+#endif
     run_test_storage_load_rejects_a_negative_count();
     run_test_storage_load_rejects_bad_items();
     run_test_storage_save_load_round_trips();
+    run_test_storage_save_is_owner_only();
+    run_test_storage_delete_clears_the_vacated_slot();
     run_test_ota_verify_refuses_without_an_expected_hash();
     run_test_win_arg_quoting_round_trips();
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
