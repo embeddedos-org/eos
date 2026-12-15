@@ -308,8 +308,17 @@ void eos_dmverity_init(EosDmVerity *dv) {
 
 int eos_dmverity_create(EosDmVerity *dv, const char *image_path,
                         const char *hash_output) {
+    /* Success is judged below by whether root_hash was filled in, so start
+     * without one. Left over from an earlier image, or set by the caller, it
+     * made a failed format return 0 with a hash that is not this image's. */
+    dv->root_hash[0] = '\0';
+    dv->verified = 0;
+
     if (!is_path_safe(image_path) || !is_path_safe(hash_output) ||
         !is_word_safe(dv->hash_algo)) return -1;
+    /* A path that is cut names a different device in the dm-verity table. */
+    if (strlen(image_path) >= sizeof(dv->data_device) ||
+        strlen(hash_output) >= sizeof(dv->hash_device)) return -1;
     strncpy(dv->data_device, image_path, sizeof(dv->data_device) - 1);
     strncpy(dv->hash_device, hash_output, sizeof(dv->hash_device) - 1);
 
