@@ -8,6 +8,14 @@
  *
  * Provides default stub implementations that return -1 (not supported).
  * Platform backends override these with real implementations.
+ *
+ * Implementation selection (PR-EOS-10): the STM32F4 register-level
+ * implementations of ADC, RTC, DMA, Flash, and WDT live in
+ * hal_extended.c and are compiled into this library on STM32F4 builds
+ * (EOS_HAL_EXTENDED_REAL). The stub sections for those five peripherals
+ * are compiled out there, so the two files never define the same symbol;
+ * every other peripheral still resolves to these stubs until a real
+ * backend exists for it.
  */
 
 #include <eos/hal_extended.h>
@@ -32,7 +40,7 @@ const eos_hal_ext_backend_t *eos_hal_get_ext_backend(void)
 }
 
 /* ---- ADC ---- */
-#if EOS_ENABLE_ADC
+#if EOS_ENABLE_ADC && !defined(EOS_HAL_EXTENDED_REAL)
 
 int eos_adc_init(const eos_adc_config_t *cfg)
 {
@@ -57,7 +65,7 @@ uint32_t eos_adc_read_mv(uint8_t channel)
     return 0;
 }
 
-#endif /* EOS_ENABLE_ADC */
+#endif /* EOS_ENABLE_ADC && !EOS_HAL_EXTENDED_REAL */
 
 /* ---- DAC ---- */
 #if EOS_ENABLE_DAC
@@ -466,7 +474,7 @@ int eos_touch_calibrate(uint8_t id) { (void)id; return -1; }
 #endif /* EOS_ENABLE_TOUCH */
 
 /* ---- RTC ---- */
-#if EOS_ENABLE_RTC
+#if EOS_ENABLE_RTC && !defined(EOS_HAL_EXTENDED_REAL)
 
 int eos_rtc_init(void) { return -1; }
 void eos_rtc_deinit(void) {}
@@ -489,10 +497,10 @@ int eos_rtc_set_alarm(const eos_rtc_time_t *alarm,
 int eos_rtc_cancel_alarm(void) { return -1; }
 uint64_t eos_rtc_get_unix_timestamp(void) { return 0; }
 
-#endif /* EOS_ENABLE_RTC */
+#endif /* EOS_ENABLE_RTC && !EOS_HAL_EXTENDED_REAL */
 
 /* ---- DMA ---- */
-#if EOS_ENABLE_DMA
+#if EOS_ENABLE_DMA && !defined(EOS_HAL_EXTENDED_REAL)
 
 int eos_dma_init(const eos_dma_config_t *cfg) { (void)cfg; return -1; }
 void eos_dma_deinit(uint8_t channel) { (void)channel; }
@@ -513,10 +521,10 @@ int eos_dma_set_callback(uint8_t channel, eos_dma_callback_t cb, void *ctx)
     return -1;
 }
 
-#endif /* EOS_ENABLE_DMA */
+#endif /* EOS_ENABLE_DMA && !EOS_HAL_EXTENDED_REAL */
 
 /* ---- Flash ---- */
-#if EOS_ENABLE_FLASH
+#if EOS_ENABLE_FLASH && !defined(EOS_HAL_EXTENDED_REAL)
 
 int eos_flash_init(const eos_flash_config_t *cfg) { (void)cfg; return -1; }
 void eos_flash_deinit(uint8_t id) { (void)id; }
@@ -547,10 +555,10 @@ int eos_flash_get_info(uint8_t id, eos_flash_info_t *info)
     return -1;
 }
 
-#endif /* EOS_ENABLE_FLASH */
+#endif /* EOS_ENABLE_FLASH && !EOS_HAL_EXTENDED_REAL */
 
 /* ---- Watchdog ---- */
-#if EOS_ENABLE_WDT
+#if EOS_ENABLE_WDT && !defined(EOS_HAL_EXTENDED_REAL)
 
 int eos_wdt_init(const eos_wdt_config_t *cfg) { (void)cfg; return -1; }
 void eos_wdt_deinit(void) {}
@@ -564,7 +572,7 @@ int eos_wdt_set_callback(eos_wdt_callback_t cb, void *ctx)
     return -1;
 }
 
-#endif /* EOS_ENABLE_WDT */
+#endif /* EOS_ENABLE_WDT && !EOS_HAL_EXTENDED_REAL */
 
 /* ---- NFC ---- */
 #if EOS_ENABLE_NFC
