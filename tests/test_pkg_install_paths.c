@@ -269,9 +269,11 @@ TEST(test_install_refuses_dot_and_dotdot)
     ASSERT(db.count == 0);
 }
 
-/* stop() hands the name to pkill/taskkill as an argv element, so a leading
- * '-' would be read as an option: a package named "-u0" made
- * `pkill -f -u0` signal every process owned by root. */
+/* A leading '-' is refused with the rest of the name rule: names are path
+ * components, and a name that could be read as an option must never reach
+ * an argv. (stop() used to hand the name to pkill/taskkill, where "-u0"
+ * made `pkill -f -u0` signal every process owned by root; it kills the
+ * recorded PID now, and the refusal stays as the name rule.) */
 TEST(test_install_refuses_a_leading_dash)
 {
     static const char *bad[] = { "-u0", "-9", "--help", "-" };

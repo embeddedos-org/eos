@@ -162,7 +162,7 @@ def validate_references(
             else:
                 result.missing_test_files.append((row.req_id, tf, row.line_number))
 
-        if not test_files and row.test_case in ("—", "-"):
+        if not test_files and row.test_case in ("—", "-", "N/A", ""):
             result.skipped_entries.append(
                 (row.req_id, "test: (none specified)", row.line_number)
             )
@@ -216,6 +216,13 @@ def print_report(result: ValidationResult) -> None:
 
 
 def main() -> int:
+    # The report's status symbols are not in every console encoding: on a
+    # Windows console or pipe (cp1252) printing them raised
+    # UnicodeEncodeError, and the crash exited 1, the code for broken
+    # references. Substitute what cannot be encoded instead.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
+
     parser = argparse.ArgumentParser(
         description="Verify EoS traceability matrix references"
     )

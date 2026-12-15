@@ -6,28 +6,26 @@
  * @file gps_nmea.h
  * @brief EoS GPS Service — NMEA 0183 sentence parsing
  *
- * Provides parsing of standard NMEA GPRMC sentences into a structured
- * position/velocity fix usable by higher-level location services.
+ * Provides parsing of standard NMEA GPRMC sentences into a
+ * structured position/velocity fix usable by higher-level location
+ * services.
+ *
+ * The shared eos_gps_data_t contract lives in include/eos/gps_data.h;
+ * this header declares only the service-tier parser. The driver-tier
+ * header drivers/include/eos/gps_nmea.h declares eos_gps_parse_gga
+ * against the same struct, so a translation unit may include both
+ * headers.
  */
 
 #ifndef EOS_GPS_NMEA_H
 #define EOS_GPS_NMEA_H
 
-#include <stdbool.h>
 #include <eos/eos_config.h>
+#include <eos/gps_data.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-typedef struct {
-    double latitude;
-    double longitude;
-    float altitude;
-    float speed_knots;
-    int satellites;
-    bool fix_valid;
-} eos_gps_data_t;
 
 /**
  * Parse a standard NMEA $GPRMC sentence.

@@ -102,6 +102,19 @@ static void vxw_task_wrapper(void *arg)
     (void)e->entry(e->args[0], e->args[1], e->args[2], e->args[3],
                    e->args[4], e->args[5], e->args[6], e->args[7],
                    e->args[8], e->args[9]);
+
+    /*
+     * In VxWorks, returning from the entry point ends the task.  An EoS
+     * task function must never return (the port's return address is a
+     * fault), so free the slot and delete the task here, as the POSIX
+     * thread wrapper does.  eos_task_delete() on the running task does
+     * not come back.
+     */
+    e->in_use = false;
+    eos_task_delete(eos_task_get_current());
+    for (;;) {
+        eos_task_yield();
+    }
 }
 
 /* ----------------------------------------------------------------
@@ -134,15 +147,23 @@ TASK_ID taskSpawn(const char *name, int priority, int options,
 
     uint8_t eos_prio = vxw_priority_to_eos(priority);
 
+    /* Claim the slot before the task exists: a higher-priority task runs
+     * inside eos_task_create(), and may return (freeing the slot) before
+     * this call continues.  Until it returns, the slot holds handle 0, the
+     * idle task, which is never a VxWorks task, not the handle of the
+     * slot's previous task. */
+    e->eos_handle = 0;
+    e->in_use = true;
+
     int rc = eos_task_create(name ? name : "tVxW",
                              vxw_task_wrapper, e,
                              eos_prio, (uint32_t)stackSize);
     if (rc < 0) {
+        e->in_use = false;
         return TASK_ID_ERROR;
     }
 
     e->eos_handle = (eos_task_handle_t)rc;
-    e->in_use     = true;
 
     return (TASK_ID)(slot + 1);
 }

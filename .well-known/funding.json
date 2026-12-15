@@ -7,7 +7,7 @@
     "name": "EmbeddedOS Research Foundation",
     "email": "kartikeydheer@embeddedos.org",
     "phone": "",
-    "description": "EmbeddedOS Research Foundation is a US 501(c)(3) nonprofit developing MIT-licensed open-source real-time operating system (RTOS) and secure bootloader firmware for resource-constrained microcontrollers (RISC-V RV32IM, ARM Cortex-M). Our mission is to provide formally verified, open-source firmware infrastructure for critical embedded systems in medical devices, industrial control, and IoT.",
+    "description": "EmbeddedOS Research Foundation is a US 501(c)(3) nonprofit developing MIT-licensed open-source real-time operating system (RTOS) and bootloader firmware for resource-constrained microcontrollers (Arm Cortex-M, Xtensa LX6 / ESP32). Our mission is to build open-source firmware infrastructure for embedded systems in medical devices, industrial control and IoT, with formal verification as a goal. The software is experimental.",
     "webpages": ["https://embeddedos.org"],
     "social": [
       "https://github.com/embeddedos-org"
@@ -18,7 +18,7 @@
     {
       "guid": "eos-rtos-embeddedos-org",
       "name": "eos",
-      "description": "MIT-licensed RTOS for RISC-V RV32IM and ARM Cortex-M. 15.8 KB flash, 84 board descriptors, AES-128/256, SHA-256/512, Ed25519 secure boot. Deployed in medical devices, water treatment, and industrial control systems.",
+      "description": "Experimental MIT-licensed RTOS with kernel ports for Arm Cortex-M and Xtensa LX6 / ESP32 that run under QEMU in CI; only an ESP32 DevKit has run on hardware. 15.8 KB flash, 86 board descriptors (not validated ports), AES-128/256, SHA-256/512 and Ed25519 image verification.",
       "webpages": ["https://github.com/embeddedos-org/eos"],
       "repositories": ["https://github.com/embeddedos-org/eos"],
       "licences": ["MIT"],

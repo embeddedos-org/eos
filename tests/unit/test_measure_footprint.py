@@ -76,5 +76,43 @@ class TestMainUsesCompareResult(unittest.TestCase):
             self.assertEqual(status, 1)
 
 
+class TestRenderSeparatorWidth(unittest.TestCase):
+    """render()'s separator lines must span the full header width."""
+
+    def _render_lines(self, report):
+        from io import StringIO
+        from scripts.measure_footprint import render
+        buf = StringIO()
+        with patch("sys.stdout", buf):
+            render(report)
+        return buf.getvalue().splitlines()
+
+    def _sample_report(self):
+        return {
+            "components": {
+                "eos_kernel": {"text": 1024, "data": 128, "bss": 256},
+            },
+            "total": {"text": 1024, "data": 128, "bss": 256,
+                      "flash": 1152, "ram": 384},
+        }
+
+    def test_separator_matches_header_width(self):
+        """Both separator lines must be the same length as the header."""
+        lines = self._render_lines(self._sample_report())
+        header = lines[0]
+        top_sep = lines[1]
+        # The bottom separator sits just above the TOTAL row.
+        bottom_sep = next(l for l in lines[2:] if set(l) == {"-"})
+        self.assertEqual(
+            len(top_sep), len(header),
+            f"top separator is {len(top_sep)} chars but header is {len(header)}"
+        )
+        self.assertEqual(
+            len(bottom_sep), len(header),
+            f"bottom separator is {len(bottom_sep)} chars but header is "
+            f"{len(header)}"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

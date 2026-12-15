@@ -57,8 +57,8 @@ add_test(NAME test_toolchain_path_overflow COMMAND test_toolchain_path_overflow)
 # --- test_esp32_adc_cal: ESP32 ADC eFuse calibration against ESP-IDF's values ---
 add_executable(test_esp32_adc_cal test_esp32_adc_cal.c)
 target_include_directories(test_esp32_adc_cal PRIVATE
-    ${CMAKE_SOURCE_DIR}/boards/esp32 ${CMAKE_SOURCE_DIR}/hal/src/hal_esp32
-    ${CMAKE_SOURCE_DIR}/hal/include)
+    ${EoS_SOURCE_DIR}/boards/esp32 ${EoS_SOURCE_DIR}/hal/src/hal_esp32
+    ${EoS_SOURCE_DIR}/hal/include)
 add_test(NAME test_esp32_adc_cal COMMAND test_esp32_adc_cal)
 
 # --- test_board_configs: Board YAML schema shape ---
@@ -247,6 +247,11 @@ add_executable(test_mpu_validate test_mpu_validate.c)
 target_link_libraries(test_mpu_validate PRIVATE eos_rtos_security)
 add_test(NAME test_mpu_validate COMMAND test_mpu_validate)
 
+# --- test_rtos_acl: deny rules apply to any overlapping request ---
+add_executable(test_rtos_acl test_rtos_acl.c)
+target_link_libraries(test_rtos_acl PRIVATE eos_rtos_security)
+add_test(NAME test_rtos_acl COMMAND test_rtos_acl)
+
 # --- test_e2e: kernel boot-to-task end-to-end path ---
 add_executable(test_e2e test_e2e.c)
 target_link_libraries(test_e2e PRIVATE eos_kernel)
@@ -292,7 +297,7 @@ add_executable(test_os_services test_os_services.c)
 # For os_services_test_hook.h, the internal seam that substitutes the
 # watchdog clock. Deliberately not in services/os/include: it is not API.
 target_include_directories(test_os_services PRIVATE
-    ${CMAKE_SOURCE_DIR}/services/os/src)
+    ${EoS_SOURCE_DIR}/services/os/src)
 target_link_libraries(test_os_services PRIVATE eos_os_services eos_crypto)
 add_test(NAME test_os_services COMMAND test_os_services)
 
@@ -326,6 +331,14 @@ if(UNIX AND NOT APPLE)
     target_link_libraries(test_gps PRIVATE m)
 endif()
 add_test(NAME test_gps COMMAND test_gps)
+
+# --- test_gps_nmea_unified: both GPS headers + GGA/GPRMC on one struct ---
+add_executable(test_gps_nmea_unified test_gps_nmea_unified.c)
+target_link_libraries(test_gps_nmea_unified PRIVATE eos_gps eos_drivers)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(test_gps_nmea_unified PRIVATE m)
+endif()
+add_test(NAME test_gps_nmea_unified COMMAND test_gps_nmea_unified)
 
 # --- test_debug: GDB stub + core dump ---
 add_executable(test_debug test_debug.c)
@@ -438,6 +451,13 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(test_pkg_envelope_caps test_pkg_envelope_caps.c)
     target_link_libraries(test_pkg_envelope_caps PRIVATE eos_eapp eos_crypto)
     add_test(NAME test_pkg_envelope_caps COMMAND test_pkg_envelope_caps)
+
+    # --- test_pkg_stop_pid: eos_pkg_stop kills the recorded PID, not a name ---
+    # run() records the child PID and persists RUNNING; stop() signals
+    # exactly that PID and refuses fail-closed with no PID record.
+    add_executable(test_pkg_stop_pid test_pkg_stop_pid.c)
+    target_link_libraries(test_pkg_stop_pid PRIVATE eos_eapp eos_crypto)
+    add_test(NAME test_pkg_stop_pid COMMAND test_pkg_stop_pid)
 endif()
 
 # --- test_package: Package management ---
@@ -520,6 +540,12 @@ add_executable(test_pkg_fetch test_pkg_fetch.c)
 target_link_libraries(test_pkg_fetch PRIVATE eos_pkg eos_core)
 add_test(NAME test_pkg_fetch COMMAND test_pkg_fetch)
 
+# --- test_linux_security_fit: SELinux/IMA paths are stored whole or refused ---
+# Portable: the setters run no shell.
+add_executable(test_linux_security_fit test_linux_security_fit.c)
+target_link_libraries(test_linux_security_fit PRIVATE eos_linux_security)
+add_test(NAME test_linux_security_fit COMMAND test_linux_security_fit)
+
 # --- test_exec_argv: argv-form exec never invokes a shell (issue #172) ---
 add_executable(test_exec_argv test_exec_argv.c ../cmd/eos/exec_argv.c)
 target_include_directories(test_exec_argv PRIVATE ../cmd/eos)
@@ -562,6 +588,19 @@ target_include_directories(test_posix_time PRIVATE
     ${EoS_SOURCE_DIR}/kernel/include
     ${EoS_SOURCE_DIR}/hal/include)
 add_test(NAME test_posix_time COMMAND test_posix_time)
+
+# --- test_vxworks_task: VxWorks task layer over the EoS kernel ---
+# #includes services/vxworks/src/vxworks_task.c with the kernel task calls
+# stubbed in the suite, so eos_vxworks (EOS_ENABLE_VXWORKS, off by default) is
+# not needed. Pins that a task whose entry point returns is deleted and frees
+# its table slot, as a VxWorks task ends. Portable: setjmp/longjmp only.
+add_executable(test_vxworks_task test_vxworks_task.c)
+target_include_directories(test_vxworks_task PRIVATE
+    ${EoS_SOURCE_DIR}/services/vxworks/include
+    ${EoS_SOURCE_DIR}/kernel/include
+    ${EoS_SOURCE_DIR}/hal/include
+    ${EoS_SOURCE_DIR}/include)
+add_test(NAME test_vxworks_task COMMAND test_vxworks_task)
 
 # --- test_posix_threads: pthread attributes, create/join error paths (#270) ---
 # #includes services/posix/src/posix_threads.c with its POSIX names renamed

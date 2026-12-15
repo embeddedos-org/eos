@@ -98,8 +98,9 @@ int eos_mqtt_encode_connect(uint8_t *buf, size_t cap,
                             uint16_t keepalive_sec, bool clean_session);
 
 /* PUBLISH, QoS 0/1 (QoS 2 is out of scope and rejected). packet_id
- * is required (non-zero) for QoS 1 and ignored for QoS 0. The topic
- * must be a valid topic name: non-empty, no wildcards. */
+ * is required (non-zero) for QoS 1 and ignored for QoS 0. dup must be
+ * false for QoS 0 (MQTT-3.3.1-2). The topic must be a valid topic
+ * name: non-empty, no wildcards. */
 int eos_mqtt_encode_publish(uint8_t *buf, size_t cap, const char *topic,
                             const uint8_t *payload, size_t payload_len,
                             uint8_t qos, bool retain, bool dup,

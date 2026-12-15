@@ -150,6 +150,55 @@ static void test_svc_restart_waits_for_dependency(void) {
     printf("[PASS] service restart waits for its dependency\n");
 }
 
+/* Names were copied with strncpy() into EOS_SVC_NAME_MAX bytes and accepted
+ * whatever their length, but every lookup compares the whole name. A service
+ * registered under a name that did not fit could never be found by it, and
+ * the duplicate check missed it, so the same name registered again and
+ * again; a dependency name that did not fit never matched, so the dependent
+ * service could never start. */
+static void test_svc_rejects_names_that_do_not_fit(void) {
+    EosSvcManager mgr; eos_svc_init(&mgr);
+    EosSvcOps ops = { .start = svc_start, .stop = svc_stop };
+    char longest[EOS_SVC_NAME_MAX];          /* fits: MAX - 1 characters */
+    char too_long[EOS_SVC_NAME_MAX + 1];     /* one character more */
+    memset(longest, 'a', sizeof(longest) - 1);
+    longest[sizeof(longest) - 1] = '\0';
+    memset(too_long, 'a', sizeof(too_long) - 1);
+    too_long[sizeof(too_long) - 1] = '\0';
+
+    assert(eos_svc_register(&mgr, too_long, &ops) == -1);
+    assert(eos_svc_register(&mgr, too_long, &ops) == -1);
+    assert(mgr.count == 0);
+
+    assert(eos_svc_register(&mgr, longest, &ops) == 0);
+    assert(eos_svc_find(&mgr, longest) != NULL);
+
+    assert(eos_svc_register(&mgr, "app", &ops) == 0);
+    EosService *app = eos_svc_find(&mgr, "app");
+    assert(app != NULL);
+
+    /* The rejected dependency must not be RECORDED, not merely reported.
+     * Truncated to EOS_SVC_NAME_MAX - 1 bytes it is exactly `longest`, so
+     * a stored copy would quietly resolve to a real service and satisfy
+     * the dependency rather than block it. */
+    assert(eos_svc_add_dependency(&mgr, "app", too_long) == -1);
+    assert(app->dep_count == 0);
+
+    assert(eos_svc_add_dependency(&mgr, "app", longest) == 0);
+    assert(app->dep_count == 1);
+
+    /* And the accepted one must really gate the start: without this the
+     * test would pass even if the dependency had never been stored,
+     * because `longest` is started first and an empty dependency list is
+     * trivially satisfied. */
+    assert(eos_svc_start(&mgr, "app") == -1);
+    assert(eos_svc_start(&mgr, longest) == 0);
+    assert(eos_svc_start(&mgr, "app") == 0);
+
+    eos_svc_stop_all(&mgr);
+    printf("[PASS] service rejects names that do not fit\n");
+}
+
 int main(void) {
     printf("=== EoS Service Manager Tests ===\n");
     test_svc_init();
@@ -160,6 +209,7 @@ int main(void) {
     test_svc_start_all();
     test_svc_restart();
     test_svc_restart_waits_for_dependency();
+    test_svc_rejects_names_that_do_not_fit();
     printf("=== ALL SERVICE TESTS PASSED ===\n");
     return 0;
 }

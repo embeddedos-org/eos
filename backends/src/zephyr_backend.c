@@ -59,7 +59,8 @@ static EosResult zephyr_build(EosBackend *self, const char *build_dir, int jobs)
     eos_shell_cmd_init(&cmd);
     eos_shell_cmd_text(&cmd, "west build -d ");
     eos_shell_cmd_arg(&cmd, build_dir);
-    eos_shell_cmd_text(&cmd, " -- -j");
+    /* After "--" west hands arguments to CMake, not to ninja/make. */
+    eos_shell_cmd_text(&cmd, " --build-opt=-j");
     eos_shell_cmd_int(&cmd, jobs > 0 ? jobs : 4);
     EosResult res = eos_shell_cmd_run(&cmd, "Zephyr build");
     if (res != EOS_ERR_BUILD) return res;   /* ran and succeeded, or was refused */

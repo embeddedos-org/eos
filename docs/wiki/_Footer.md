@@ -1,0 +1,1 @@
+EoS is MIT-licensed and **Experimental**. This wiki describes `master` at [`1213bb8`](https://github.com/embeddedos-org/eos/commit/1213bb81f068c2a46e21097787ed7bf8fe8e3403); the [source tree](https://github.com/embeddedos-org/eos) is authoritative. · [Home](Home) · [Project Status](Project-Status) · [Report an issue](https://github.com/embeddedos-org/eos/issues)

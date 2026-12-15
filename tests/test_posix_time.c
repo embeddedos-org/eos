@@ -99,33 +99,129 @@ static void test_timespec_is_64_bit(void) {
 /* ---- RTC conversion: 2038 and 2106 boundaries ---- */
 
 static void test_rtc_2038_boundary(void) {
-    /* The conversion is the simplified formula (30-day months, no leap
-     * years), so these values are NOT true Unix time — they pin the formula
-     * computed in 64 bits. 2000-01-01 is 948758400 here vs 946684800 true. */
+    /* True Unix time (#316): 2000-01-01T00:00:00Z is 946684800. */
     eos_rtc_time_t t2000 = { .year = 2000, .month = 1, .day = 1,
                              .hour = 0, .minute = 0, .second = 0, .weekday = 6 };
-    assert(eos_rtc_time_to_unix(&t2000) == 948758400ULL);
+    assert(eos_rtc_time_to_unix(&t2000) == 946684800ULL);
 
-    /* 2038-01-19 03:14:07 is INT32_MAX as true Unix time; under the formula
-     * it is 2148693247 — past INT32_MAX either way, so a signed 32-bit
-     * time_t could not have held it. */
+    /* 2038-01-19 03:14:07 is INT32_MAX: the last second a signed 32-bit
+     * time_t can hold. */
     eos_rtc_time_t t2038 = { .year = 2038, .month = 1, .day = 19,
                              .hour = 3, .minute = 14, .second = 7, .weekday = 2 };
-    uint64_t ts = eos_rtc_time_to_unix(&t2038);
-    assert(ts == 2148693247ULL);
-    assert(ts > 2147483647ULL); /* INT32_MAX */
+    assert(eos_rtc_time_to_unix(&t2038) == 2147483647ULL);
 
     /* One second past the 2038 wall. */
     t2038.second = 8;
-    assert(eos_rtc_time_to_unix(&t2038) == 2148693248ULL);
+    assert(eos_rtc_time_to_unix(&t2038) == 2147483648ULL);
 
-    /* 2107-01-01 passes UINT32_MAX (4294967295): the old uint32_t return
-     * type wrapped here. */
+    /* 2106-02-07 06:28:15 is UINT32_MAX: the old uint32_t return type
+     * wrapped one second later. */
+    eos_rtc_time_t t2106 = { .year = 2106, .month = 2, .day = 7,
+                             .hour = 6, .minute = 28, .second = 15, .weekday = 0 };
+    assert(eos_rtc_time_to_unix(&t2106) == 4294967295ULL);
+    t2106.second = 16;
+    assert(eos_rtc_time_to_unix(&t2106) == 4294967296ULL);
+
     eos_rtc_time_t t2107 = { .year = 2107, .month = 1, .day = 1,
-                             .hour = 0, .minute = 0, .second = 0, .weekday = 5 };
-    assert(eos_rtc_time_to_unix(&t2107) == 4323110400ULL);
-    assert(eos_rtc_time_to_unix(&t2107) > 4294967295ULL); /* UINT32_MAX */
+                             .hour = 0, .minute = 0, .second = 0, .weekday = 6 };
+    assert(eos_rtc_time_to_unix(&t2107) == 4323283200ULL);
     printf("[PASS] RTC conversion passes the 2038 and 2106 boundaries\n");
+}
+
+/* ---- RTC conversion: the calendar (#316) ---- */
+
+static uint64_t unix_of(uint16_t y, uint8_t mo, uint8_t d,
+                        uint8_t h, uint8_t mi, uint8_t s) {
+    eos_rtc_time_t t = { .year = y, .month = mo, .day = d,
+                         .hour = h, .minute = mi, .second = s, .weekday = 0 };
+    return eos_rtc_time_to_unix(&t);
+}
+
+static void test_rtc_month_and_year_ends(void) {
+    /* The cases the old formula got wrong: the 31st and the 1st shared a
+     * value, and the value jumped at the end of February and of the year. */
+    assert(unix_of(2026, 1, 31, 0, 0, 0) == 1769817600ULL);
+    assert(unix_of(2026, 2, 1, 0, 0, 0) == 1769904000ULL);
+    assert(unix_of(2026, 3, 1, 0, 0, 0) - unix_of(2026, 2, 28, 23, 59, 59) == 1);
+    assert(unix_of(2027, 1, 1, 0, 0, 0) - unix_of(2026, 12, 31, 23, 59, 59) == 1);
+    assert(unix_of(2026, 11, 28, 0, 0, 0) == 1795824000ULL);
+
+    /* Leap day: 2028 has one, 2100 does not, 2000 did. */
+    assert(unix_of(2028, 2, 29, 12, 0, 0) == 1835438400ULL);
+    assert(unix_of(2028, 3, 1, 0, 0, 0) - unix_of(2028, 2, 29, 23, 59, 59) == 1);
+    assert(unix_of(2099, 12, 31, 23, 59, 59) == 4102444799ULL);
+    assert(unix_of(2100, 3, 1, 0, 0, 0) == 4107542400ULL);
+    assert(unix_of(2100, 3, 1, 0, 0, 0) - unix_of(2100, 2, 28, 23, 59, 59) == 1);
+    assert(unix_of(2000, 2, 29, 0, 0, 0) == 951782400ULL);
+    printf("[PASS] RTC conversion handles month ends, year ends and leap days\n");
+}
+
+static void test_rtc_every_day_is_one_day_after_the_last(void) {
+    /* Walk every calendar day from the epoch to the end of 2199 with a
+     * month table written here, not shared with the header. Each valid day
+     * is exactly 86400 s after the one before; each day past the end of a
+     * month is refused. 84006 days: a repeat or a jump anywhere fails. */
+    static const uint8_t len[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    uint64_t expected = 0;
+    uint32_t days = 0;
+    for (uint16_t y = 1970; y < 2200; y++) {
+        int leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+        for (uint8_t mo = 1; mo <= 12; mo++) {
+            uint8_t last = (uint8_t)(len[mo - 1] + (mo == 2 && leap ? 1 : 0));
+            for (uint8_t d = 1; d <= last; d++) {
+                assert(unix_of(y, mo, d, 0, 0, 0) == expected);
+                assert(unix_of(y, mo, d, 23, 59, 59) == expected + 86399ULL);
+                expected += 86400ULL;
+                days++;
+            }
+            eos_rtc_time_t past = { .year = y, .month = mo,
+                                    .day = (uint8_t)(last + 1) };
+            assert(!eos_rtc_time_is_valid(&past));
+        }
+    }
+    assert(days == 84006U);
+    printf("[PASS] RTC conversion: every day 1970-2199 follows the last by 86400 s\n");
+}
+
+static void test_rtc_refuses_what_is_not_a_calendar_time(void) {
+    eos_rtc_time_t ok = { .year = 2026, .month = 11, .day = 29,
+                          .hour = 23, .minute = 59, .second = 59 };
+    assert(eos_rtc_time_is_valid(&ok));
+
+    /* No time at all is not a date either, and is not dereferenced. */
+    assert(!eos_rtc_time_is_valid(NULL));
+    assert(eos_rtc_time_to_unix(NULL) == 0);
+
+    /* All-zero fields are not a date. */
+    eos_rtc_time_t zero = { 0 };
+    assert(!eos_rtc_time_is_valid(&zero));
+    assert(eos_rtc_time_to_unix(&zero) == 0);
+
+    eos_rtc_time_t t;
+    t = ok; t.month = 0;   assert(!eos_rtc_time_is_valid(&t) && eos_rtc_time_to_unix(&t) == 0);
+    t = ok; t.month = 13;  assert(!eos_rtc_time_is_valid(&t) && eos_rtc_time_to_unix(&t) == 0);
+    /* Month 13 with a day every month has: only the month bound refuses it. */
+    t = ok; t.month = 13; t.day = 1;  assert(!eos_rtc_time_is_valid(&t) && eos_rtc_time_to_unix(&t) == 0);
+    t = ok; t.month = 255; t.day = 1; assert(!eos_rtc_time_is_valid(&t) && eos_rtc_time_to_unix(&t) == 0);
+    t = ok; t.day = 0;     assert(!eos_rtc_time_is_valid(&t) && eos_rtc_time_to_unix(&t) == 0);
+    t = ok; t.day = 31;    assert(!eos_rtc_time_is_valid(&t) && eos_rtc_time_to_unix(&t) == 0);
+    t = ok; t.hour = 24;   assert(!eos_rtc_time_is_valid(&t) && eos_rtc_time_to_unix(&t) == 0);
+    t = ok; t.minute = 60; assert(!eos_rtc_time_is_valid(&t) && eos_rtc_time_to_unix(&t) == 0);
+    t = ok; t.second = 60; assert(!eos_rtc_time_is_valid(&t) && eos_rtc_time_to_unix(&t) == 0);
+    t = ok; t.year = 1969; assert(!eos_rtc_time_is_valid(&t) && eos_rtc_time_to_unix(&t) == 0);
+
+    /* 29 February exists only in a leap year. */
+    t = ok; t.month = 2; t.day = 29;
+    t.year = 2028; assert(eos_rtc_time_is_valid(&t));
+    t.year = 2026; assert(!eos_rtc_time_is_valid(&t));
+    t.year = 2100; assert(!eos_rtc_time_is_valid(&t));
+    t.year = 2000; assert(eos_rtc_time_is_valid(&t));
+
+    /* The epoch itself is valid and is 0: is_valid tells it from a refusal. */
+    eos_rtc_time_t epoch = { .year = 1970, .month = 1, .day = 1 };
+    assert(eos_rtc_time_is_valid(&epoch));
+    assert(eos_rtc_time_to_unix(&epoch) == 0);
+    printf("[PASS] RTC conversion refuses fields that are not a calendar time\n");
 }
 
 /* ---- clock_gettime over the full 32-bit tick range ---- */
@@ -204,6 +300,9 @@ static void test_sleep_and_timer_take_64bit_timespec(void) {
 int main(void) {
     test_timespec_is_64_bit();
     test_rtc_2038_boundary();
+    test_rtc_month_and_year_ends();
+    test_rtc_every_day_is_one_day_after_the_last();
+    test_rtc_refuses_what_is_not_a_calendar_time();
     test_clock_gettime_full_tick_range();
     test_timespec_beyond_tick_range();
     test_sleep_and_timer_take_64bit_timespec();

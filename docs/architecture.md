@@ -6,7 +6,7 @@
 > every item there carries a `[PLANNED — source: …]` marker naming
 > the eos document it comes from. Nothing planned is stated as fact.
 > Maturity words (`Planned`, `Experimental`, `Implemented`,
-> `Validated`) are used in the §25 sense defined in `STATUS.md`.
+> `Validated`) are used in the §25 sense defined in `docs/process/STATUS.md`.
 >
 > Snapshot this document was written against: eos `master` at the
 > 2026-11-01 foundation-review snapshot (see appendix). The document
@@ -52,13 +52,13 @@ shared seam:
    i.e. half B models half A as one of its output kinds
    (`linux` / `rtos` / `hybrid`, `core/include/eos/types.h`).
 
-**Repository maturity (from `STATUS.md`, §25): Experimental
+**Repository maturity (from `docs/process/STATUS.md`, §25): Experimental
 overall.** Nothing in eos has been observed to boot on hardware;
 no latency, throughput, or power figure is published. Host
-evidence recorded in `STATUS.md` (measured 2026-08-29): `ctest`
+evidence recorded in `docs/process/STATUS.md` (measured 2026-08-29): `ctest`
 28/28 pass; Cortex-M4 cross-build produces 23 static libraries,
 15.8 KB flash / 26.0 KB RAM by `arm-none-eabi-size -t`. Those are
-`STATUS.md`'s recorded measurements, not re-measurements by this
+`docs/process/STATUS.md`'s recorded measurements, not re-measurements by this
 draft.
 
 ## 2. System map (present state)
@@ -149,7 +149,7 @@ Two structural facts a consumer must know:
 - **`systems/` straddles the halves.** It builds
   `libeos_systems.a` (rootfs/image/firmware assembly — Half B
   output machinery) and is listed with the RTOS libraries in
-  `STATUS.md`'s packaging row. Treat it as Half B machinery that
+  `docs/process/STATUS.md`'s packaging row. Treat it as Half B machinery that
   ships as a library.
 
 ### 3.2 The second kernel-adjacent surface: compat layers
@@ -199,7 +199,7 @@ document.
   whose functions return `-1`. A partial real implementation
   file, `hal/src/hal_extended.c`, exists in the tree but is not
   compiled by the root build (gap G-3). Maturity: **Planned**
-  (`STATUS.md`).
+  (`docs/process/STATUS.md`).
 
 ## 5. Half B — build & system tool: components (present state)
 
@@ -211,7 +211,7 @@ document.
 | Backends | `backends/src/` | One adapter TU per external build system: `cmake`, `ninja`, `make`, `kbuild`, `autotools`, `buildroot`, `cargo`, `meson`, `freertos`, `nuttx`, `zephyr`; registry in `backends/src/backend.c` — registry API declared in `include/eos/backend.h` (`EosBackend` vtable: configure → build → install → clean) |
 | Packages | `pkg/` (+ `services/pkg/` for the on-device `.eapp` manager) | Metadata, dependency resolution, source fetching (git/tarball, checksum) — declared in the `eos/package.h` header pair (gap G-1). Root entry point for a project: `build.yaml` (name `eos`, version `0.5.0`, backend `cmake`) |
 | Systems | `systems/src/` (`system.c`, `rootfs.c`, `image.c`, `firmware.c`, `docs.c`) | Assembly pipelines per system kind — **scaffold/partial, not working end to end**: Linux (kernel → rootfs → image) is a scaffold: `eos_system_build_kernel()` warns "Kernel build requires kernel source tree — skipping in scaffold" / "Buildroot integration not yet implemented" and still returns `EOS_OK`; the RAW image case creates only an empty zero-filled file plus a partition table (no kernel or rootfs is written into it); `rootfs.c` builds only an FHS skeleton + hostname/fstab, no packages. RTOS (configure → build → firmware bin/elf/hex/uf2) is the real phase. Hybrid runs the Linux phase + one firmware phase per RTOS target and returns — there is no combine step. A working Linux/hybrid image pipeline is planned state (§10). |
-| Toolchains | `toolchains/` | Cross-compile definitions: six CMake toolchain files (`arm-cortex-m4`, `arm-none-eabi-stm32f4`, `arm-none-eabi-r5` exercised per `README.md`; RISC-V and AArch64 files present, unverified per `STATUS.md`) plus YAML toolchain descriptors |
+| Toolchains | `toolchains/` | Cross-compile definitions: six CMake toolchain files (`arm-cortex-m4`, `arm-none-eabi-stm32f4`, `arm-none-eabi-r5` exercised per `README.md`; RISC-V and AArch64 files present, unverified per `docs/process/STATUS.md`) plus YAML toolchain descriptors |
 | Layers | `layers/` | Configuration layering — see §6.2 |
 | Debug | `debug/` → `eos_debug` | GDB stub + core dump (`debug/include/eos/gdb_stub.h`, `coredump.h`) |
 
@@ -244,7 +244,7 @@ and where the counts in the docs have drifted from the tree
 - A descriptor selects memory/peripheral/toolchain facts at
   configure time. **It is not a port and not hardware
   validation**: no board has been observed to boot
-  (`README.md`, `STATUS.md`). Maturity: **Planned**.
+  (`README.md`, `docs/process/STATUS.md`). Maturity: **Planned**.
 
 ### 6.2 Products — feature selection
 
@@ -282,9 +282,9 @@ today, stated plainly:
 
 ### 7.1 What the contract surface is
 
-There is **no single contract directory and no published
-stability policy in the repo**. The de-facto contract surface
-is the union of:
+There is **no single contract directory**; the published
+stability policy is `docs/api-versioning-policy.md`. The
+de-facto contract surface is the union of:
 
 - `include/eos/*.h` — `eos_config.h` (feature/product config),
   `backend.h`, `package.h`, `quality.h`, `eos_windows.h`;
@@ -303,31 +303,34 @@ half. Doxygen comments in headers feed the `Doxyfile` build
 (`INPUT = hal kernel core services drivers power net systems
 include`).
 
-### 7.2 Contract truth table (per `STATUS.md`, cross-read against code)
+### 7.2 Contract truth table (per `docs/process/STATUS.md`, cross-read against code)
 
 | Surface (header) | State | What is actually behind it |
 |---|---|---|
-| Kernel (`kernel.h`) | Experimental | Implemented; `test_kernel` passes per `STATUS.md`. Limits in-header (`EOS_MAX_TASKS` 16, …); `EOS_WAIT_FOREVER 0xFFFFFFFFU`, `EOS_NO_WAIT 0U` |
+| Kernel (`kernel.h`) | Experimental | Implemented; `test_kernel` passes per `docs/process/STATUS.md`. Limits in-header (`EOS_MAX_TASKS` 16, …); `EOS_WAIT_FOREVER 0xFFFFFFFFU`, `EOS_NO_WAIT 0U` |
 | HAL core (`hal.h`) | Experimental | Dispatch + host/RTOS/Win32 backends implemented (§4) |
 | HAL extended (`hal_extended.h`) | **Planned** | Stub TU only in the root build; functions `return -1` (§4) |
 | Sockets (`net.h`, socket section) | Experimental on host / **Planned** on bare metal | Real POSIX mapping in `net_posix.c` (host, non-cross UNIX); freestanding fallback validates args and returns `-1` for connect/send/recv/resolve |
 | MQTT (`net.h`, MQTT section) | Experimental (partial) | Codec (`net/src/mqtt_codec.c`) + connect/disconnect implemented in `net.c` over the `eos_net` socket API; **publish / subscribe / unsubscribe / loop still `return -1`** (in-code `TODO(#199 slice 3)`) |
 | HTTP (`net.h`) | **Planned** | `eos_http_get/post` `return -1` in *all* builds |
 | mDNS (`net.h`) | **Planned** | All entry points `return -1` / no-op in all builds |
-| Crypto (`services/crypto/include/eos/crypto.h`) | Mixed | AES, SHA-256, SHA-512, CRC, Ed25519 implemented (NIST vectors pass per `STATUS.md`); **RSA/ECC sign/verify are stubs that refuse to run** unless built with `EOS_ALLOW_STUB_CRYPTO` — fail-closed by design (`services/crypto/src/rsa_ecc_sha512.c`) |
-| Security (`services/security/include/eos/security.h`) | Experimental | Keystore/ACL implemented per `STATUS.md`; secure-boot verify path exists in `services/security/src/security.c` and is only as strong as the crypto row above |
-| OTA (`services/ota/include/eos/ota.h`) | Experimental | Implemented; `eos_ota_apply()` refuses without a registered authenticator. Foundation PR-EOS-4 (S-05): `eos_ota_mark_slot_valid()` requires a verified slot (a slot whose image failed verification can never be marked valid); `eos_ota_write_chunk()` persists bytes through an installed storage writer and `eos_ota_apply()` refuses an image whose bytes were not persisted (partial/empty included); the anti-rollback floor (`eos_ota_set_rollback_floor()`, monotonic `version_code` on the update source) is enforced at apply and the applied version + floor are exposed in `eos_ota_status_t` for eBoot's PR-EBT-2 verifier to consume -- `eos_ota_rollback()` is intentionally not floor-gated (recovery path; the boot-time downgrade decision is eBoot's). **Still not validated end-to-end against eBoot** (`STATUS.md`) |
+| Crypto (`services/crypto/include/eos/crypto.h`) | Mixed | AES, SHA-256, SHA-512, CRC, Ed25519 implemented (NIST vectors pass per `docs/process/STATUS.md`); **RSA/ECC sign/verify are stubs that refuse to run** unless built with `EOS_ALLOW_STUB_CRYPTO` — fail-closed by design (`services/crypto/src/rsa_ecc_sha512.c`) |
+| Security (`services/security/include/eos/security.h`) | Experimental | Keystore/ACL implemented per `docs/process/STATUS.md`; secure-boot verify path exists in `services/security/src/security.c` and is only as strong as the crypto row above |
+| OTA (`services/ota/include/eos/ota.h`) | Experimental | Implemented; `eos_ota_apply()` refuses without a registered authenticator. Foundation PR-EOS-4 (S-05): `eos_ota_mark_slot_valid()` requires a verified slot (a slot whose image failed verification can never be marked valid); `eos_ota_write_chunk()` persists bytes through an installed storage writer and `eos_ota_apply()` refuses an image whose bytes were not persisted (partial/empty included); the anti-rollback floor (`eos_ota_set_rollback_floor()`, monotonic `version_code` on the update source) is enforced at apply and the applied version + floor are exposed in `eos_ota_status_t` for eBoot's PR-EBT-2 verifier to consume -- `eos_ota_rollback()` is intentionally not floor-gated (recovery path; the boot-time downgrade decision is eBoot's). **Still not validated end-to-end against eBoot** (`docs/process/STATUS.md`) |
 | Package manager / #162 envelope (`services/pkg/eos_pkg.h`) | Experimental | The v2 envelope signs capabilities + binary + resources, and its trust anchor fails closed. `eos_pkg_run()` enforces the signed capabilities fail-closed: it refuses any package whose capabilities fall outside the enforceable set — currently empty, because this loader has no confinement mechanism (no seccomp, landlock, namespace, uid separation, or chroot) — including unknown capability bits, so only capability-free packages run, and a refused package stays installed. `verify()` and `install()` refuse a declared binary + resources payload over 64 MiB (`EOS_PKG_MAX_PAYLOAD_BYTES`, overridable with `-DEOS_PKG_MAX_PAYLOAD_BYTES=…`) before allocating anything and before signature verification. Foundation PR-EOS-3 (S-03/S-04); issues #245, #246. |
-| Filesystem, power, sensor, motor, GPS, UI, init, compat/posix/linux/vxworks surfaces | Experimental (per `STATUS.md` where listed) | Implemented with unit tests named in `STATUS.md`; per-driver/per-service depth varies and is not uniform — see `STATUS.md` for the per-row evidence, which this document does not restate as stronger than it is |
-| Build-tool API (`core/include/eos/*.h`, `include/eos/backend.h`, `package.h`) | Experimental | The `Eos*`/`EosResult` C API of Half B (§5). Version macro drift exists: `include/eos/quality.h` carries `EOS_API_VERSION` **0.1.0** against project version 0.5.0 (gap G-8) |
+| Filesystem, power, sensor, motor, GPS, UI, init, compat/posix/linux/vxworks surfaces | Experimental (per `docs/process/STATUS.md` where listed) | Implemented with unit tests named in `docs/process/STATUS.md`; per-driver/per-service depth varies and is not uniform — see `docs/process/STATUS.md` for the per-row evidence, which this document does not restate as stronger than it is |
+| Build-tool API (`core/include/eos/*.h`, `include/eos/backend.h`, `package.h`) | Experimental | The `Eos*`/`EosResult` C API of Half B (§5). `EOS_API_VERSION` in `include/eos/quality.h` is **0.5.0**, agreeing with project version 0.5.0; see `docs/api-versioning-policy.md` (gap G-8 resolved, PR-EOS-12) |
 
 **Envelope enforcement, honestly:** signing is not enforcement. The loader can enforce no capability at all today, so refusal *is* the enforcement: a package that asks for a device capability cannot run until the loader can confine it to that capability. A platform that gains a real confinement mechanism adds its bits to `eos_pkg_enforceable_capabilities()` and the matching child-side enforcement in `eos_pkg_run()` in the same change, so the mask and the mechanism can never drift apart.
 
 **Versioning, honestly:** the project version is 0.5.0
 (`CMakeLists.txt`, `Doxyfile`, `build.yaml`, `sbom.json`).
-There is no API-versioning policy, no ABI promise, and no
-deprecation process documented in the repo. Consumers today
-pin by commit/repository state, not by a contract version.
+`EOS_API_VERSION` in `include/eos/quality.h` is 0.5.0 and
+agrees with it; `docs/api-versioning-policy.md` states the
+policy (one version, semver rules while 0.x). There is still
+no ABI promise, and no deprecation has been exercised yet;
+consumers today pin by commit/repository state, not by a
+contract version.
 
 ### 7.3 Known contract defects (present state — not planned fixes)
 
@@ -351,19 +354,25 @@ part of the present architecture until a PR removes them:
   `include/eos/` for every target; `pkg/include/eos/package.h`
   is on no target's include path and has diverged (69 lines
   against 114). `eos/gps_nmea.h` is G-2.
-- **G-2 Duplicate GPS API.** `drivers/include/eos/gps_nmea.h`
-  (15 lines, `eos_gps_parse_gga`, `int fix_valid`,
-  `sat_count`) vs `services/gps/include/eos/gps_nmea.h`
-  (48 lines, `eos_gps_parse_gprmc`, `bool fix_valid`,
-  `satellites`, `speed_knots`) — same type name
-  `eos_gps_data_t`, different layouts; implementations exist
-  in both `drivers/src/gps_nmea.c` and
-  `services/gps/src/gps_nmea.c`. Only the services one is
-  built: `drivers/src/gps_nmea.c` is compiled by no target and
-  `eos_gps_parse_gga` has no caller. Its header still sits on
-  `eos_drivers`' public include path, so a target that links
-  both `eos_drivers` and `eos_gps` gets whichever directory
-  comes first.
+- **G-2 Duplicate GPS API — closed (#429).** The two headers
+  used to define incompatible `eos_gps_data_t` layouts
+  (`int fix_valid` / `sat_count` / `timestamp[16]` in
+  `drivers/include/eos/gps_nmea.h` vs `bool fix_valid` /
+  `satellites` / `speed_knots` in
+  `services/gps/include/eos/gps_nmea.h`), and the GPGGA parser
+  in `drivers/src/gps_nmea.c` was compiled by no target. The
+  single shared struct now lives in `include/eos/gps_data.h`,
+  which both headers include downward; each declares only its
+  own parser (`eos_gps_parse_gga`, built into `eos_drivers`;
+  `eos_gps_parse_gprmc`, built into `eos_gps`), and both
+  parsers range-check coordinates through the one
+  `eos_gps_coord_from_nmea()` helper in that header. Residual:
+  the two headers still share the basename `eos/gps_nmea.h`,
+  so a target linking both `eos_drivers` and `eos_gps` sees
+  whichever directory comes first on its include path — the
+  type is identical either way, but only that tier's parser
+  declaration is visible unless the other header is included
+  by path.
 - **G-3 Orphaned HAL implementation.** `hal/src/hal_extended.c`
   is compiled by no target in the root build.
 - **G-4 Two driver frameworks.** `drivers/include/eos/driver.h`
@@ -382,8 +391,10 @@ part of the present architecture until a PR removes them:
   products 48 on disk, 42 reachable via `eos_config.h`, 41 in
   the CMake help string; examples documented as 13 apps, 3 of
   the 13 directories contain only an `eos.yaml`.
-- **G-8 Version drift.** `EOS_API_VERSION` 0.1.0 in
-  `include/eos/quality.h` vs project 0.5.0 everywhere else.
+- **G-8 Version drift — resolved (PR-EOS-12).**
+  `EOS_API_VERSION` was 0.1.0 in `include/eos/quality.h`
+  vs project 0.5.0 everywhere else; it is now 0.5.0 and the
+  policy lives in `docs/api-versioning-policy.md`.
 
 ## 8. How the satellite repos attach (eos-side evidence only)
 
@@ -406,7 +417,7 @@ marked `(eos doc)`.
   `services/ota` (authenticator-gated apply, §7.2) and the
   secure-boot verify path in `services/security`. End-to-end
   validation of that seam against eBoot **has not happened**
-  (`STATUS.md`: OTA "Not validated end-to-end against eBoot").
+  (`docs/process/STATUS.md`: OTA "Not validated end-to-end against eBoot").
 - `DEPLOYMENT.md` (eos doc) pins the trio eos `a9e1b11` /
   eBoot `772f4e2` / ebuild `59a9435` — those SHAs predate the
   current tree and are a record of a past joint state, not a
@@ -512,7 +523,7 @@ marked `(eos doc)`.
 ### 8.6 eNet, EoStudio, and the rest
 
 - **eNet** is, from eos's evidence, a *name for eos's own
-  networking subsystem* (`STATUS.md` lists "Networking (eNet)"
+  networking subsystem* (`docs/process/STATUS.md` lists "Networking (eNet)"
   = `libeos_net.a`) **and** the name of a sibling repo in the
   org (per the org plan, not eos files). Inside eos, eNet ==
   §7.2's net rows. No code in eos imports an external eNet.
@@ -522,7 +533,7 @@ marked `(eos doc)`.
   than described.
 - Other org repos (eSec, eDB, eApps, eBrowser, eOffice, …):
   eos's security/filesystem/etc. *services* carry the
-  corresponding subsystem names (`STATUS.md` rows are labelled
+  corresponding subsystem names (`docs/process/STATUS.md` rows are labelled
   e.g. "Security (eSec)"), but no eos file read for this draft
   establishes a code-level contract with those repos. They are
   recorded here as naming correspondence only.
@@ -540,7 +551,7 @@ marked `(eos doc)`.
 - **Examples.** 13 directories; 10 contain `main.c` +
   `CMakeLists.txt` + `README.md` + `eos.yaml`; 3
   (`demo-linux`, `industrial-gateway`, `motor-controller`)
-  contain only `eos.yaml`. `STATUS.md` records one example
+  contain only `eos.yaml`. `docs/process/STATUS.md` records one example
   verified building/running on host; the other twelve
   unverified.
 - **Docs.** `docs/` is the documentation tree (MkDocs,
@@ -548,9 +559,8 @@ marked `(eos doc)`.
   entry points: root `llms.txt` + `llms-full.txt` (the latter a
   *hand-maintained* concatenation — its header says to update
   it in the same commit as any source change). `docs/book/`
-  holds a book-length manuscript tree and `docs/coverage/`
-  holds committed generated coverage HTML — both are part of
-  the present docs architecture, for better or worse.
+  holds a book-length manuscript tree; generated coverage HTML
+  lives under `docs/coverage/` locally and is no longer committed.
   `mkdocs.yml` itself is stale in places (`repo_url` points
   at `github.com/example/eos`; its nav covers only the
   build-tool docs) — recorded in the coherency review.
@@ -593,7 +603,7 @@ means "the repo records this intent", never "this works".
 - **[PLANNED — source: `docs/adr/` index, all status
   Proposed]** The ADR programme itself: ADR-012 cryptographic
   provider selection (the recorded direction for replacing the
-  hand-written crypto and the RSA/ECC stubs — `STATUS.md`
+  hand-written crypto and the RSA/ECC stubs — `docs/process/STATUS.md`
   names Mbed TLS under ADR-012), ADR-013 devicetree via
   libfdt, ADR-015 vendor HAL adapter policy, ADR-016 board/
   feature description via devicetree + Kconfig, ADR-017
@@ -637,7 +647,7 @@ means "the repo records this intent", never "this works".
   with its tools listed against the §7 API contracts it wraps
   (the standing rule: the API layer is the contract, MCP
   wraps it).
-- **[PLANNED — source: `README.md` / `STATUS.md` evidence
+- **[PLANNED — source: `README.md` / `docs/process/STATUS.md` evidence
   gaps]** Hardware validation of any board, reproducible
   benchmarks (latency/throughput/power), RISC-V and AArch64
   toolchain verification, and end-to-end OTA validation
@@ -657,17 +667,17 @@ concurrent sweep — see the coherency review for the record).
 | Claim area | Files read |
 |---|---|
 | Two halves, build wiring, targets, links, counts | root `CMakeLists.txt`; recursive tree listing (1,058 entries — all counts computed from it); `build.yaml`; `sbom.json`; code search for `EOS_PRODUCT` / `boards` (§1 — 0 hits in half-B dirs / `core/`) |
-| RTOS overview, board/product/example counts as *documented* | `README.md`; `AGENTS.md` |
-| Maturity states, evidence, stub admissions | `STATUS.md` (measured 2026-08-29 per its header — its HAL-backend row is stale vs current `hal.h`/`hal_common.c`, §4 follows the code) |
+| RTOS overview, board/product/example counts as *documented* | `README.md`; `docs/process/AGENTS.md` |
+| Maturity states, evidence, stub admissions | `docs/process/STATUS.md` (measured 2026-08-29 per its header — its HAL-backend row is stale vs current `hal.h`/`hal_common.c`, §4 follows the code) |
 | Kernel surface, wait constants | `kernel/include/eos/kernel.h`; `docs/safety/robot-control-contract.md` §1–§2 (for tick/priority facts read there from `kernel/src/task.c`) |
 | HAL dispatch, backends, stubs | `hal/include/eos/hal.h`, `hal_extended.h`; `hal/src/hal_common.c`, `hal_linux.c`, `hal_extended_stubs.c`; tree listing for `hal_extended.c` non-inclusion + root `CMakeLists.txt` target sources |
 | Net / MQTT / HTTP / mDNS truth table | `net/include/eos/net.h`; `net/src/net.c` (incl. `TODO(#199 slice 3)`); `net/src/net_posix.c`; `docs/eos-mqtt-client-design.md`; `docs/adr/ADR-014-tcpip-via-lwip.md` |
 | Config collision, product reachability | `include/eos/eos_config.h` (42 profile branches) vs `products/` tree count (48) vs root `CMakeLists.txt` cache string (41 names) |
-| Guard collisions, duplicate headers | `core/include/eos/config.h`; `include/eos/package.h` vs `pkg/include/eos/package.h` (`diff` — diverged); `drivers/include/eos/gps_nmea.h` vs `services/gps/include/eos/gps_nmea.h` (`diff` — incompatible) |
+| Guard collisions, duplicate headers | `core/include/eos/config.h`; `include/eos/package.h` vs `pkg/include/eos/package.h` (`diff` — diverged); `drivers/include/eos/gps_nmea.h` vs `services/gps/include/eos/gps_nmea.h` (shared `eos_gps_data_t` in `include/eos/gps_data.h` since #429) |
 | Guard uniqueness; which duplicate header is in use (re-read 2026-11-15, #260) | `tests/check_include_guards.cmake` over the tree with #260 applied (124 tracked headers, 120 guards, each used once; at `dc4a40ed` it reported the three collisions); compiler dependency lists of the 130 translation units of the default host build with tests at `dc4a40ed` (0 included both config headers — `tests/test_config_headers.c`, added by #260, is now the one that does; 0 reach `pkg/include/eos/package.h` or `drivers/include/eos/gps_nmea.h`); `pkg/CMakeLists.txt`; root `CMakeLists.txt` `eos_drivers` |
 | Driver frameworks | `drivers/include/eos/driver.h` vs `drivers.h`; root `CMakeLists.txt` `eos_drivers` sources |
 | Crypto stub posture | `services/crypto/include/eos/crypto.h`; `services/crypto/src/rsa_ecc_sha512.c` (fail-closed guard) |
-| Build-tool half | `core/include/eos/types.h`, `error.h`, `config.h`; `include/eos/backend.h`, `quality.h` (API version 0.1.0); previous `docs/architecture.md` (Half-B diagram/tables — carried forward where consistent with the tree); `systems/src/image.c`, `rootfs.c`, `firmware.c` (pipeline scaffold admissions, §5) |
+| Build-tool half | `core/include/eos/types.h`, `error.h`, `config.h`; `include/eos/backend.h`, `quality.h` (API version 0.5.0); previous `docs/architecture.md` (Half-B diagram/tables — carried forward where consistent with the tree); `systems/src/image.c`, `rootfs.c`, `firmware.c` (pipeline scaffold admissions, §5) |
 | eBoot / ebuild attachment | `docs/integration-guide.md`; `GETTING_STARTED.md`; `DEPLOYMENT.md` (pinned SHAs noted as historical); `build.yaml`; `docs/adr/README.md` (ADR-019 title/status) |
 | eIPC / eAI attachment | `layers/ai/include/eos_ai.h`; `layers/ai/src/eos_ai.c` read in full (bridge functions are success-returning stubs, §8.4); `docs/track1/accelerator-hal-profiles.md` (cross-links) |
 | EoSim attachment | Tree listing: `.github/actions/install-eosim/`, `.github/workflows/eosim-sanity.yml`, `eos-simulation.yml`; `docs/safety/robot-control-contract.md` (companion reference) |

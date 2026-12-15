@@ -267,11 +267,35 @@ int eos_pkg_check_payload_sizes(uint32_t binary_size, uint32_t resources_size);
  * enforce. The refusal leaves the package installed, not in error: the
  * package is fine, this loader cannot run it yet.
  *
+ * A successful launch records the child's PID in
+ * <install_path>/.eos-pkg.pid and persists the RUNNING state, so a
+ * later process -- eos_pkg_stop(), usually a separate CLI invocation --
+ * can stop exactly that process. If the PID cannot be recorded the
+ * launch is undone: the child is killed and the package is left in
+ * error rather than reported running with no way to stop it.
+ *
  * @return 0 when the package launched, -1 when it was not found, is
  *         disabled or already running, has no binary, or declares
  *         capabilities the loader cannot enforce.
  */
 int  eos_pkg_run(const eapp_db_t *db, const char *package_id, int argc, char **argv);
+/**
+ * @brief Stop a running package by signalling exactly the process
+ *        eos_pkg_run() recorded, by PID -- never by name.
+ *
+ * The PID lives in <install_path>/.eos-pkg.pid, written by run() next
+ * to the binary it launched; the version-1 database format is
+ * untouched. stop() sends SIGTERM (TerminateProcess on Windows),
+ * waits a short grace period, then escalates to SIGKILL, and persists
+ * the INSTALLED state. If no PID record exists it refuses rather than
+ * killing by name -- a name is a pattern to a name-based killer, and
+ * there is nothing safe to signal. If the recorded process already
+ * exited, stop() clears the record and the state and reports success.
+ *
+ * @return 0 when the package was stopped (or its process was already
+ *         gone), -1 when it was not found, is not running, has no PID
+ *         record, or the recorded process could not be signalled.
+ */
 int  eos_pkg_stop(const eapp_db_t *db, const char *package_id);
 int  eos_pkg_enable(eapp_db_t *db, const char *package_id);
 int  eos_pkg_disable(eapp_db_t *db, const char *package_id);

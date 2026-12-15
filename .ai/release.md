@@ -29,7 +29,7 @@ Make the change deployable, and make its reversal cheap.
 
 ## Done when
 
-- Every check in `VERIFY.md` is `PASS`, or the exception is stated and accepted.
+- Every check in `docs/process/VERIFY.md` is `PASS`, or the exception is stated and accepted.
 - Rollback has been described concretely, step by step.
 - Irreversible operations are called out before deployment, not after.
 - Nothing in the release notes claims more than the evidence supports.
@@ -38,7 +38,7 @@ Make the change deployable, and make its reversal cheap.
 
 Work outside this role gets recorded, not quietly adopted and not dropped. A
 security issue is reported the moment it is found, regardless of role. See
-[../AGENTS.md](../AGENTS.md).
+[../AGENTS.md](../docs/process/AGENTS.md).
 
 ## Never
 
@@ -49,8 +49,8 @@ security issue is reported the moment it is found, regardless of role. See
 
 ---
 
-Behaviour that applies to every role: [../CLAUDE.md](../CLAUDE.md).
-Workflow states: [../MODES.md](../MODES.md). Handoff protocol:
-[../HANDOFF.md](../HANDOFF.md). Evidence rules: [../VERIFY.md](../VERIFY.md).
-Record work in [../TASKS.md](../TASKS.md) and durable decisions in
-[../MEMORY.md](../MEMORY.md).
+Behaviour that applies to every role: [../CLAUDE.md](../docs/process/CLAUDE.md).
+Workflow states: [../MODES.md](../docs/process/MODES.md). Handoff protocol:
+[../HANDOFF.md](../docs/process/HANDOFF.md). Evidence rules: [../VERIFY.md](../docs/process/VERIFY.md).
+Record work in [../TASKS.md](../docs/process/TASKS.md) and durable decisions in
+[../MEMORY.md](../docs/process/MEMORY.md).

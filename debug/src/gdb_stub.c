@@ -156,6 +156,77 @@ static void handle_query(EosGdbStub *stub, const char *pkt) {
     }
 }
 
+/* The most token bytes one QAuth packet may carry, in hex: "QAuth:" is
+ * 6 characters and the token is two hex digits per byte. EOS_GDB_MAX_AUTH_TOKEN
+ * is 64, far below what the packet body could hold, so a longer token is
+ * refused as malformed rather than silently truncated. */
+#define GDB_AUTH_MAX_TOKEN_HEX (EOS_GDB_MAX_AUTH_TOKEN * 2)
+
+/* Announce why the target stopped. Under the auth gate this is sent on
+ * successful authentication rather than at session start, so an
+ * unauthenticated peer learns nothing -- not even that the target
+ * faulted, or with which signal. */
+static void send_stop_reply(EosGdbStub *stub) {
+    char reply[16];
+    snprintf(reply, sizeof(reply), "S%02x", stub->signal & 0xFF);
+    send_packet(stub, reply);
+}
+
+/* @param pkt_len Body length as recv_packet() measured it, so an embedded
+ *               NUL cannot hide trailing bytes from strlen(). */
+static void handle_auth(EosGdbStub *stub, const char *pkt, int pkt_len) {
+    /* "QAuth:" + hex. Malformed is E01, the same answer the memory
+     * handlers give a malformed packet; a well-formed token the backend
+     * refuses gets the empty reply, so a refused peer cannot tell a
+     * missing backend from a wrong token. */
+
+    /* A body carrying an embedded NUL would be truncated by strlen()
+     * below, so a valid token prefix followed by NUL and arbitrary
+     * trailing bytes would authenticate while the trailing bytes went
+     * unexamined. The packet the peer sent must be exactly the string
+     * the stub parses. */
+    if (pkt_len < 0 || strlen(pkt) != (size_t)pkt_len) {
+        send_packet(stub, "E01");
+        return;
+    }
+
+    /* An already-authenticated session answers a retransmitted QAuth
+     * from its own state instead of asking the backend again. A backend
+     * that spends a token on acceptance (a one-shot or challenge/response
+     * scheme) would refuse the replay and leave the peer unable to tell a
+     * lost acknowledgement from a rejection; it also keeps a peer from
+     * driving unbounded backend calls on one session. */
+    if (stub->authenticated) {
+        send_packet(stub, "OK");
+        return;
+    }
+
+    const char *hex = pkt + 6;  /* strlen("QAuth:") */
+    size_t n = strlen(hex);
+    if (n == 0 || (n % 2) != 0 || n > GDB_AUTH_MAX_TOKEN_HEX) {
+        send_packet(stub, "E01");
+        return;
+    }
+    uint8_t token[EOS_GDB_MAX_AUTH_TOKEN];
+    for (size_t i = 0; i < n / 2; i++) {
+        int hi = hex_val_checked(hex[i * 2]);
+        int lo = hex_val_checked(hex[i * 2 + 1]);
+        if (hi < 0 || lo < 0) { send_packet(stub, "E01"); return; }
+        token[i] = (uint8_t)((hi << 4) | lo);
+    }
+    /* Exactly 1 admits the peer -- the contract the header states. Any
+     * other value, including a negative errno-style result from a backend
+     * that could not reach its key store, is a refusal: a backend that
+     * fails must fail closed, not hand out a debug session. */
+    if (stub->auth && stub->auth(stub->auth_ctx, token, (int)(n / 2)) == 1) {
+        stub->authenticated = 1;
+        send_packet(stub, "OK");
+        if (EOS_GDB_REQUIRE_AUTH) send_stop_reply(stub);
+    } else {
+        send_packet(stub, "");
+    }
+}
+
 static void handle_read_mem(EosGdbStub *stub, const char *pkt) {
     uint32_t addr = 0, len = 0;
     if (sscanf(pkt, "m%x,%x", &addr, &len) != 2 || len > GDB_MEM_MAX) {
@@ -265,14 +336,32 @@ void eos_gdb_set_io(EosGdbStub *stub, EosGdbIO *io) {
     if (stub && io) stub->io = *io;
 }
 
+int eos_gdb_set_auth(EosGdbStub *stub, eos_gdb_auth_fn fn, void *ctx) {
+    if (!stub) return -1;
+    stub->auth = fn;
+    stub->auth_ctx = ctx;
+    stub->authenticated = 0;
+    return 0;
+}
+
+int eos_gdb_is_authenticated(const EosGdbStub *stub) {
+    return stub ? stub->authenticated : 0;
+}
+
 void eos_gdb_handle_exception(EosGdbStub *stub, int signal) {
     if (!stub || !stub->running) return;
     stub->signal = signal;
     stub->connected = 1;
+    /* Every exception session re-authenticates: authentication is a
+     * property of the session, not of the stub. A peer that authenticated
+     * once does not stay admitted after the target resumes and faults
+     * again. */
+    stub->authenticated = 0;
 
-    char reply[16];
-    snprintf(reply, sizeof(reply), "S%02x", signal & 0xFF);
-    send_packet(stub, reply);
+    /* With the gate on, the stop reply waits for authentication (see
+     * handle_auth); with it off there is no session to admit and the
+     * stub announces the stop as it always did. */
+    if (!EOS_GDB_REQUIRE_AUTH) send_stop_reply(stub);
 
     char pkt[GDB_PKT_BUF];
     while (stub->connected) {
@@ -283,6 +372,22 @@ void eos_gdb_handle_exception(EosGdbStub *stub, int signal) {
          * oversized packet. */
         if (n < 0) continue;
         if (n == 0) continue;
+
+        /* QAuth is the one packet an unauthenticated session may send: it
+         * is how the session authenticates. Every other packet is refused
+         * with the empty reply until the session authenticates -- including
+         * 'c' and 's', so an unauthenticated peer cannot resume execution,
+         * and 'q', so it cannot even learn the PacketSize. With
+         * EOS_GDB_REQUIRE_AUTH off (a trusted point-to-point link only)
+         * the gate is compiled out and sessions serve packets as before. */
+        if (strncmp(pkt, "QAuth:", 6) == 0) {
+            handle_auth(stub, pkt, n);
+            continue;
+        }
+        if (EOS_GDB_REQUIRE_AUTH && !stub->authenticated) {
+            send_packet(stub, "");
+            continue;
+        }
 
         switch (pkt[0]) {
         case '?': {
@@ -297,7 +402,7 @@ void eos_gdb_handle_exception(EosGdbStub *stub, int signal) {
         case 'c':
             stub->connected = 0;
             send_packet(stub, "OK");
-            return;
+            break;
         case 's':
             send_packet(stub, "S05");
             break;
@@ -306,17 +411,26 @@ void eos_gdb_handle_exception(EosGdbStub *stub, int signal) {
         case 'k':
             stub->running = 0;
             stub->connected = 0;
-            return;
+            break;
         case 'D':
             send_packet(stub, "OK");
             stub->connected = 0;
-            return;
+            break;
         case 'q': case 'Q': handle_query(stub, pkt); break;
         default:
             send_packet(stub, "");
             break;
         }
     }
+
+    /* The session is over, so its authentication is too. Leaving the flag
+     * set would make eos_gdb_is_authenticated() report an ended session as
+     * authenticated -- the dispatch gate re-arms itself at the top of the
+     * next exception, but a caller asking between sessions would be told
+     * a peer is admitted when none is. The three dispatch cases that end
+     * a session ('c', 'k', 'D') now leave the loop instead of returning,
+     * so every exit runs this. */
+    stub->authenticated = 0;
 }
 
 int eos_gdb_add_breakpoint(EosGdbStub *stub, uint32_t addr) {

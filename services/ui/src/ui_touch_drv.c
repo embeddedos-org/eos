@@ -74,7 +74,15 @@ void eos_ui_touch_read_cb(lv_indev_t *indev, void *data)
     uint8_t count = 0;
 
     int rc = eos_touch_read(s_touch_id, points, 5, &count);
-    if (rc != 0 || count == 0) {
+    if (rc != 0) {
+        d->state = LV_INDEV_STATE_RELEASED;
+        return;
+    }
+    if (count == 0) {
+        /* An empty read is the end of the gesture and the recogniser has
+         * to hear it: returning here left it parked in its wait-for-release
+         * state and the next whole touch was swallowed. */
+        eos_ui_gesture_feed(points, 0);
         d->state = LV_INDEV_STATE_RELEASED;
         return;
     }

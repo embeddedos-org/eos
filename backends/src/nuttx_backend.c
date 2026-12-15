@@ -13,6 +13,8 @@ static EosResult nuttx_configure(EosBackend *self, const char *src_dir,
     (void)self; (void)build_dir;
     /* NuttX uses its own tools/configure.sh <board>:<config> flow */
     const char *board_config = eos_pkg_option_get(pkg, "board_config");
+    /* The firmware pipeline passes the board as "board", as for zephyr. */
+    if (!board_config) board_config = eos_pkg_option_get(pkg, "board");
     if (!board_config) board_config = "sim:nsh";
 
     EosShellCmd cmd;

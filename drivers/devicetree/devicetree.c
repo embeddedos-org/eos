@@ -130,6 +130,8 @@ int eos_dt_parse(EosDeviceTree *dt, const uint8_t *dtb, uint32_t size)
 
             if (dt->node_count >= EOS_DT_MAX_NODES) return -1;
             if (depth >= EOS_DT_MAX_DEPTH) return -1;
+            /* One root per tree: a second top-level node would replace it. */
+            if (depth == 0 && dt->root) return -1;
 
             EosDtNode *node = &dt->nodes[dt->node_count++];
             memset(node, 0, sizeof(*node));
@@ -210,8 +212,12 @@ int eos_dt_parse(EosDeviceTree *dt, const uint8_t *dtb, uint32_t size)
             break;
 
         case EOS_DT_END:
-            /* Every node that was opened must have been closed. */
-            return (depth == 0) ? 0 : -1;
+            /* Every node that was opened must have been closed, and a tree
+             * with no root at all is not a tree: `depth == 0` is also true
+             * for a struct block that is nothing but this token, which used
+             * to parse as success and leave every lookup returning NULL. */
+            if (depth != 0) return -1;
+            return (dt->root != NULL) ? 0 : -1;
 
         default:
             return -1;

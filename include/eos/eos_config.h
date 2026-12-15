@@ -209,14 +209,24 @@
 #endif
 
 /* ---- Debug ---- */
-/* The GDB stub is compiled out unless this is 1. It has NO authentication:
- * any peer that reaches the transport can read and write any registered
- * memory range, set breakpoints, and resume execution. Enable it only on
- * development images over a trusted link (point-to-point UART or loopback),
- * never in a shipped/production image, and never on a network-reachable
- * TCP port. No product profile sets this flag. */
+/* The GDB stub is compiled out unless this is 1. Where it is enabled,
+ * every session must authenticate first (QAuth:<hex-token>, decided by
+ * the backend registered with eos_gdb_set_auth(); with no backend no
+ * session can authenticate -- see debug/include/eos/gdb_stub.h). Enable
+ * it only on development images over a trusted link (point-to-point
+ * UART or loopback), never in a shipped/production image, and never on
+ * a network-reachable TCP port. No product profile sets this flag. */
 #ifndef EOS_ENABLE_GDB_STUB
 #define EOS_ENABLE_GDB_STUB     0
+#endif
+
+/* The GDB stub requires each session to authenticate (see
+ * debug/include/eos/gdb_stub.h) unless this is 0. Keep it 1: with no
+ * auth backend registered a session can never authenticate, which is
+ * the fail-closed default. Set it to 0 only on a development image over
+ * a trusted point-to-point link, never in a shipped image. */
+#ifndef EOS_GDB_REQUIRE_AUTH
+#define EOS_GDB_REQUIRE_AUTH    1
 #endif
 
 #endif /* EOS_CONFIG_H */

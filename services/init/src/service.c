@@ -24,6 +24,9 @@ EosService *eos_svc_find(EosSvcManager *mgr, const char *name) {
 
 int eos_svc_register(EosSvcManager *mgr, const char *name, const EosSvcOps *ops) {
     if (!mgr || !name || !ops) return -1;
+    /* Refuse, never truncate: lookups compare the whole name, so a shortened
+     * copy could never be found, nor caught as a duplicate. */
+    if (strlen(name) >= EOS_SVC_NAME_MAX) return -1;
     if (mgr->count >= EOS_SVC_MAX_SERVICES) return -1;
     if (eos_svc_find(mgr, name)) return -1;
 
@@ -60,6 +63,9 @@ int eos_svc_set_watchdog(EosSvcManager *mgr, const char *name, uint32_t timeout_
 int eos_svc_add_dependency(EosSvcManager *mgr, const char *name, const char *depends_on) {
     EosService *svc = eos_svc_find(mgr, name);
     if (!svc || !depends_on) return -1;
+    /* A truncated dependency would never match a service, and the dependent
+     * service could then never start. */
+    if (strlen(depends_on) >= EOS_SVC_NAME_MAX) return -1;
     if (svc->dep_count >= 4) return -1;
     strncpy(svc->depends[svc->dep_count], depends_on, EOS_SVC_NAME_MAX - 1);
     svc->dep_count++;

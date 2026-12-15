@@ -161,6 +161,16 @@ static void test_fs_remove_rename(void) {
     assert(eos_fs_exists("/renamed.txt"));
     assert(eos_fs_remove("/renamed.txt") == 0);
     assert(!eos_fs_exists("/renamed.txt"));
+
+    /* The root directory cannot be removed, renamed, or replaced. Removing
+     * it freed inode 0, after which an O_CREATE open of "/" made a regular
+     * file of the root. */
+    assert(eos_fs_mkdir("/d") == 0);
+    assert(eos_fs_remove("/") == -1);
+    assert(eos_fs_rename("/", "/moved") == -1);
+    assert(eos_fs_rename("/d", "/") == -1);
+    assert(eos_fs_exists("/") && eos_fs_exists("/d") && !eos_fs_exists("/moved"));
+    assert(eos_fs_open("/", EOS_O_CREATE | EOS_O_WRITE) == EOS_FILE_INVALID);
     eos_fs_deinit();
     printf("[PASS] fs remove/rename\n");
 }

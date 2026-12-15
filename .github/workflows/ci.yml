@@ -132,6 +132,24 @@ jobs:
           cmake -B build/host -DCMAKE_BUILD_TYPE=$BUILD_TYPE
           cmake --build build/host --parallel $(nproc)
 
+      # GETTING_STARTED.md, "no hardware" path, as written. The example pulls
+      # eos in with add_subdirectory(), so CMAKE_SOURCE_DIR is the example
+      # directory: a path built from it instead of EoS_SOURCE_DIR compiles in
+      # every other job and fails only here (#184, #404).
+      #
+      # #406: ble-sensor joins blink-gpio here once it builds on the host.
+      # ble-sensor is a compile-only check: there is no host port for
+      # eos_kernel, so no kernel example links on the host -- its own
+      # CMakeLists builds main.c as an object library (same shape as the
+      # secure-ota example in tests/CMakeLists.txt). The other five #406
+      # examples stay out of this loop until their own slices land.
+      - name: Build the subproject examples (eos as a subproject)
+        run: |
+          for example in blink-gpio ble-sensor; do
+            cmake -S "examples/$example" -B "build/examples/$example" -DEOS_BUILD_TESTS=ON
+            cmake --build "build/examples/$example" --parallel $(nproc)
+          done
+
       - name: Build product profiles that leave eNet off
         run: |
           for product in medical aerospace; do
@@ -236,11 +254,21 @@ jobs:
       - name: Install tools
         run: sudo apt-get install -y cppcheck clang-tidy
       - name: cppcheck
+        # There is no top-level src/: cppcheck stopped with "could not find
+        # or open any of the paths given" and analysed nothing. Scan the
+        # directories cmake/cppcheck.cmake scans, with its include paths.
         run: |
           cppcheck --enable=all --error-exitcode=1 \
             --suppress=missingIncludeSystem \
             --suppress=unusedFunction \
-            -I include/ src/ 2>&1 | tee cppcheck.log
+            -I include/ -I hal/include/ -I kernel/include/ -I drivers/include/ \
+            -I services/crypto/include/ -I services/security/include/ \
+            -I services/sensor/include/ -I services/motor/include/ \
+            -I services/ota/include/ -I services/filesystem/include/ \
+            -I net/include/ -I power/include/ -I core/include/ -I debug/include/ \
+            -I pkg/include/ -I systems/include/ -I toolchains/include/ \
+            kernel/ hal/ services/ drivers/ net/ power/ core/ debug/ \
+            backends/ pkg/ systems/ toolchains/ 2>&1 | tee cppcheck.log
         continue-on-error: true
       - name: Upload analysis report
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

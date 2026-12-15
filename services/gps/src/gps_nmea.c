@@ -46,19 +46,21 @@ int eos_gps_parse_gprmc(const char *nmea, eos_gps_data_t *data) {
         return 0;
     }
     
-    /* Parse Latitude: DDMM.MMMM */
-    double raw_lat = (tokens[3][0] != '\0') ? atof(tokens[3]) : 0.0;
-    int lat_deg = (int)(raw_lat / 100);
-    double lat_min = raw_lat - (lat_deg * 100);
-    data->latitude = lat_deg + (lat_min / 60.0);
-    if (strcmp(tokens[4], "S") == 0) data->latitude = -data->latitude;
-    
-    /* Parse Longitude: DDDMM.MMMM */
-    double raw_lon = (tokens[5][0] != '\0') ? atof(tokens[5]) : 0.0;
-    int lon_deg = (int)(raw_lon / 100);
-    double lon_min = raw_lon - (lon_deg * 100);
-    data->longitude = lon_deg + (lon_min / 60.0);
-    if (strcmp(tokens[6], "W") == 0) data->longitude = -data->longitude;
+    /* Parse Latitude DDMM.MMMM / Longitude DDDMM.MMMM. Both fields
+     * must be in range (raw latitude 0..9000, longitude 0..18000,
+     * minutes < 60, NaN rejected) before either is stored, so an
+     * out-of-range field such as 9500.0000 or 1e20 is not a fix and
+     * never reaches a float-to-int conversion. Same shared helper
+     * as the GPGGA parser, so the two range checks cannot diverge. */
+    double latitude = 0.0;
+    double longitude = 0.0;
+    if (!eos_gps_coord_from_nmea(atof(tokens[3]), 9000.0, &latitude) ||
+        !eos_gps_coord_from_nmea(atof(tokens[5]), 18000.0, &longitude)) {
+        data->fix_valid = false;
+        return 0;
+    }
+    data->latitude = (strcmp(tokens[4], "S") == 0) ? -latitude : latitude;
+    data->longitude = (strcmp(tokens[6], "W") == 0) ? -longitude : longitude;
     
     data->speed_knots = (tokens[7][0] != '\0') ? (float)atof(tokens[7]) : 0.0f;
     data->fix_valid = true;

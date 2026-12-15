@@ -200,7 +200,10 @@ int eos_rtos_acl_check(const EosRtosAcl *acl, const char *task,
         int task_match = (strcmp(r->task, "*") == 0 || strcmp(r->task, task) == 0);
         int type_match = (r->resource_type == res_type);
         int id_match = (strcmp(r->resource_id, "*") == 0 || strcmp(r->resource_id, res_id) == 0);
-        int perm_match = ((r->permissions & perm) == perm);
+        /* An allow rule must grant everything requested; a deny rule applies
+         * as soon as the request includes any permission it denies. */
+        int perm_match = ((r->permissions & perm) == perm) ||
+                         (!r->allowed && (r->permissions & perm) != 0);
         if (task_match && type_match && id_match && perm_match)
             return r->allowed;
     }

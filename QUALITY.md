@@ -79,5 +79,5 @@ The cost of reading is bounded; the cost of a change made without understanding
 is not.
 
 If the existing code does something that looks wrong, assume there was a reason
-until you find otherwise. Record what you find in [MEMORY.md](./MEMORY.md) — the
+until you find otherwise. Record what you find in [MEMORY.md](docs/process/MEMORY.md) — the
 next person will have the same suspicion.
