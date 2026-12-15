@@ -322,6 +322,7 @@ items between tasks.
 |----------|-----------|-------------|
 | `eos_queue_create` | `int eos_queue_create(eos_queue_handle_t *out, size_t item_size, uint32_t capacity)` | Create queue |
 | `eos_queue_send` | `int eos_queue_send(eos_queue_handle_t h, const void *item, uint32_t timeout_ms)` | Enqueue item |
+| `eos_queue_send_len` | `int eos_queue_send_len(eos_queue_handle_t h, const void *item, size_t len, uint32_t timeout_ms)` | Enqueue a message shorter than the item size; the slot's tail is zero-filled |
 | `eos_queue_receive` | `int eos_queue_receive(eos_queue_handle_t h, void *item, uint32_t timeout_ms)` | Dequeue item |
 | `eos_queue_peek` | `int eos_queue_peek(eos_queue_handle_t h, void *item)` | Peek without removing |
 | `eos_queue_delete` | `int eos_queue_delete(eos_queue_handle_t h)` | Destroy queue |
