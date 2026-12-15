@@ -87,7 +87,7 @@ eos info
 | `eos build` | Build all packages |
 | `eos system` | Build complete OS image |
 | `eos add <pkg>` | Add a package |
-| `eos clean` | Remove build artifacts |
+| `eos clean` | Remove build artifacts (only a `workspace.build_dir` inside the project, relative to the config file's directory; an absolute or `..` path is refused) |
 | `eos info` | Show project details |
 
 ## Cross-Compilation

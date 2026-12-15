@@ -33,6 +33,8 @@ static ipi_slot_t ipi_handlers[4]; /* one per eos_ipi_type_t */
 #define MAX_SHMEM 8
 static eos_shmem_region_t shmem_regions[MAX_SHMEM];
 static eos_shmem_config_t shmem_configs[MAX_SHMEM];
+/* The registry's own copy of each name; shmem_configs[i].name points here. */
+static char shmem_names[MAX_SHMEM][EOS_SHMEM_NAME_MAX];
 static int shmem_count = 0;
 
 #define MAX_RPROC 4
@@ -194,8 +196,24 @@ int eos_shmem_create(const eos_shmem_config_t *cfg, eos_shmem_region_t *region)
     if (!mc_initialized || !cfg || !region) return -1;
     if (shmem_count >= MAX_SHMEM) return -1;
 
+    /* The config used to be stored as given, keeping the caller's name
+     * pointer: shmget() and shm_open() pass a name on their stack, so every
+     * later eos_shmem_open() compared against a dead frame. Copy the name,
+     * and refuse one that would not fit rather than store a prefix that
+     * eos_shmem_open() would then match. Scans at most the field's size. */
+    size_t name_len = 0;
+    if (cfg->name) {
+        while (name_len < EOS_SHMEM_NAME_MAX && cfg->name[name_len] != '\0')
+            name_len++;
+        if (name_len == EOS_SHMEM_NAME_MAX) return -1;
+    }
+
     int id = shmem_count;
     memcpy(&shmem_configs[id], cfg, sizeof(*cfg));
+    if (cfg->name) {
+        memcpy(shmem_names[id], cfg->name, name_len + 1);
+        shmem_configs[id].name = shmem_names[id];
+    }
     region->addr = cfg->base;
     region->size = cfg->size;
     region->id = id;

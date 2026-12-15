@@ -85,6 +85,15 @@ int  eos_ota_set_source(EosOtaUpdate *ota, const char *url,
                         const char *expected_hash);
 int  eos_ota_download(EosOtaUpdate *ota);
 int  eos_ota_update_verify(EosOtaUpdate *ota);
+/* Installs local_path at target_path only if the bytes read hash to
+ * expected_hash: install checks the digest itself rather than relying on
+ * an earlier eos_ota_update_verify(). local_path is read once, into a
+ * private temporary copy, and target_path is written from that copy only
+ * after the digest matches, so a mismatch leaves target_path untouched.
+ * Returns -1 with no expected_hash.
+ *
+ * On POSIX, eos_ota_download() stores the image under a fresh
+ * /tmp/eos_ota_XXXXXX name each time; remove local_path when done with it. */
 int  eos_ota_install(EosOtaUpdate *ota, const char *target_path);
 int  eos_ota_update_rollback(EosOtaUpdate *ota);
 void eos_ota_dump(const EosOtaUpdate *ota);

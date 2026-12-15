@@ -103,6 +103,14 @@ int  eos_ipi_register_handler(eos_ipi_type_t type, eos_ipi_handler_t handler,
  * Shared Memory Regions
  * ============================================================ */
 
+/** Longest region name eos_shmem_create() accepts, counting the NUL. */
+#define EOS_SHMEM_NAME_MAX 64
+
+/**
+ * name is copied by eos_shmem_create(), so the caller's string need not
+ * outlive the call. NULL creates a region eos_shmem_open() cannot find; a
+ * name that does not fit EOS_SHMEM_NAME_MAX is refused.
+ */
 typedef struct {
     const char *name;
     void       *base;

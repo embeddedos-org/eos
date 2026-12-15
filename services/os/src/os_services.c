@@ -290,23 +290,75 @@ static FILE *create_private(const char *dst) {
 #endif
 }
 
-/* Copy src to dst byte for byte. 0 on success; dst is not left half-written
- * on a read or write error only in the sense that the error is reported. */
-static int copy_file(const char *src, const char *dst) {
-    FILE *in = fopen(src, "rb");
+/* Copy all of in to out. 0 on success. */
+static int copy_stream(FILE *in, FILE *out) {
+    unsigned char buf[8192];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) return -1;
+    }
+    return ferror(in) ? -1 : 0;
+}
+
+/* Install src at dst only if its bytes hash to expected_hex.
+ *
+ * Verify and install used to open the downloaded file once each, by name:
+ * whatever was at local_path when install ran was copied, whether or not it
+ * was the file verify had hashed, and install did not need verify to have
+ * run at all. Here src is read once, and the digest is taken over exactly
+ * the bytes read, as they are copied into an anonymous temporary file --
+ * tmpfile() has no name anyone else can open, swap or link, and is deleted
+ * on close. Only once that digest matches is the private copy written to
+ * dst, so a mismatching image, or one swapped after verify, never reaches
+ * dst at all.
+ *
+ * dst is then written in place, as before: a device node, a symlinked slot,
+ * or an existing file's mode and owner are treated exactly as they were.
+ * As before, a write that fails partway leaves dst partly written.
+ *
+ * computed_hex receives the digest of what was read (65 bytes). */
+static int install_verified(const char *src, const char *dst,
+                            const char *expected_hex, char *computed_hex) {
+    FILE *in;
+    FILE *tmp;
     FILE *out;
+    EosSha256 ctx;
+    uint8_t digest[EOS_SHA256_DIGEST_SIZE];
     unsigned char buf[8192];
     size_t n;
     int ok = 1;
+
+    computed_hex[0] = '\0';
+    in = fopen(src, "rb");
     if (!in) return -1;
-    out = create_private(dst);
-    if (!out) { fclose(in); return -1; }
+    tmp = tmpfile();
+    if (!tmp) { fclose(in); return -1; }
+
+    eos_sha256_init(&ctx);
     while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
-        if (fwrite(buf, 1, n, out) != n) { ok = 0; break; }
+        eos_sha256_update(&ctx, buf, n);
+        if (fwrite(buf, 1, n, tmp) != n) { ok = 0; break; }
     }
     if (ferror(in)) ok = 0;
-    if (fclose(out) != 0) ok = 0;
     fclose(in);
+    if (ok && fflush(tmp) != 0) ok = 0;
+
+    if (ok) {
+        eos_sha256_final(&ctx, digest);
+        eos_sha256_hex(digest, computed_hex);
+        ok = (strcmp(computed_hex, expected_hex) == 0);
+    }
+    if (ok) {
+        rewind(tmp);
+        out = create_private(dst);
+        if (!out) {
+            ok = 0;
+        } else {
+            if (copy_stream(tmp, out) != 0) ok = 0;
+            if (fclose(out) != 0) ok = 0;
+        }
+    }
+    fclose(tmp);
     return ok ? 0 : -1;
 }
 
@@ -324,10 +376,25 @@ int eos_ota_download(EosOtaUpdate *ota) {
         if (run_argv(argv) != 0) { ota->state = EOS_OTA_FAILED; return -1; }
     }
 #else
-    snprintf(ota->local_path, sizeof(ota->local_path), "/tmp/eos_ota_update.bin");
+    /* A fixed name in /tmp let any local user get there first: a symlink
+     * planted at it sent the download wherever it pointed, and a file of
+     * their own planted there stayed theirs to rewrite after verify. mkstemp
+     * makes a fresh, unguessable name, created 0600 by this process, which
+     * the downloader then writes in place. */
+    {
+        int fd;
+        snprintf(ota->local_path, sizeof(ota->local_path), "/tmp/eos_ota_XXXXXX");
+        fd = mkstemp(ota->local_path);
+        if (fd < 0) { ota->state = EOS_OTA_FAILED; return -1; }
+        close(fd);
+    }
     {
         char *const argv[] = { "wget", "-q", "-O", ota->local_path, ota->url, NULL };
-        if (run_argv(argv) != 0) { ota->state = EOS_OTA_FAILED; return -1; }
+        if (run_argv(argv) != 0) {
+            remove(ota->local_path);
+            ota->state = EOS_OTA_FAILED;
+            return -1;
+        }
     }
 #endif
     ota->state = EOS_OTA_VERIFYING;
@@ -354,14 +421,19 @@ int eos_ota_update_verify(EosOtaUpdate *ota) {
     return 0;
 }
 
+/* Install checks the digest itself, over the bytes it installs, rather than
+ * trusting that verify was called and that local_path still holds what it
+ * hashed. With no expected digest there is nothing to install against. */
 int eos_ota_install(EosOtaUpdate *ota, const char *target_path) {
     if (!ota) return -1;
-    if (!target_path || !target_path[0] || !ota->local_path[0]) {
+    if (!target_path || !target_path[0] || !ota->local_path[0] ||
+        !ota->expected_hash[0]) {
         ota->state = EOS_OTA_FAILED;
         return -1;
     }
     ota->state = EOS_OTA_INSTALLING;
-    if (copy_file(ota->local_path, target_path) != 0) {
+    if (install_verified(ota->local_path, target_path, ota->expected_hash,
+                         ota->computed_hash) != 0) {
         ota->state = EOS_OTA_FAILED;
         return -1;
     }
@@ -507,6 +579,10 @@ int eos_storage_delete(EosSecureStorage *ss, const char *key) {
             memmove(&ss->items[i], &ss->items[i+1],
                     sizeof(EosStorageItem) * (size_t)(ss->count - i - 1));
             ss->count--;
+            /* The shift leaves a copy of the last item in the vacated
+             * slot: a deleted secret would still be in memory, and in the
+             * next save of a struct dumped whole. Clear it. */
+            memset(&ss->items[ss->count], 0, sizeof(EosStorageItem));
             return 0;
         }
     }
@@ -515,14 +591,28 @@ int eos_storage_delete(EosSecureStorage *ss, const char *key) {
 
 int eos_storage_save(const EosSecureStorage *ss) {
     if (!ss->store_path[0]) return -1;
-    FILE *fp = fopen(ss->store_path, "wb");
+    /* The store holds secret values as written, so it is created owner
+     * read/write only rather than 0666 & ~umask, which on the usual 022
+     * umask left every stored value readable by every local user. */
+    FILE *fp = create_private(ss->store_path);
     if (!fp) return -1;
-    fwrite(&ss->count, sizeof(int), 1, fp);
-    for (int i = 0; i < ss->count; i++) {
-        fwrite(&ss->items[i], sizeof(EosStorageItem), 1, fp);
+#ifndef _WIN32
+    /* The open's mode applies only when it creates the file: a store an
+     * earlier version left 0644 would stay 0644. Tighten it before any
+     * secret is written to it. */
+    if (fchmod(fileno(fp), S_IRUSR | S_IWUSR) != 0) {
+        fclose(fp);
+        return -1;
     }
-    fclose(fp);
-    return 0;
+#endif
+    int ok = (fwrite(&ss->count, sizeof(int), 1, fp) == 1);
+    for (int i = 0; ok && i < ss->count; i++) {
+        ok = (fwrite(&ss->items[i], sizeof(EosStorageItem), 1, fp) == 1);
+    }
+    /* A short write or a failed flush left a truncated store behind while
+     * returning 0, and the next load then rejected the whole file. */
+    if (fclose(fp) != 0) ok = 0;
+    return ok ? 0 : -1;
 }
 
 int eos_storage_load(EosSecureStorage *ss) {

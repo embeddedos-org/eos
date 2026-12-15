@@ -112,6 +112,11 @@ int raise(int sig) {
     if (!is_supported_signal(sig)) return -1;
 
     uint8_t tid = eos_task_get_current();
+    /* No current task -- before the scheduler starts, eos_task_get_current()
+     * returns 0xFF -- indexed sig_state far past its end and called
+     * whatever was there as a handler. kill(), signal(), sigaction() and
+     * alarm() already refuse such an id. */
+    if (tid >= EOS_MAX_TASKS) return -1;
     deliver_signal(tid, sig);
     return 0;
 }

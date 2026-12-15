@@ -178,11 +178,41 @@ void eos_rtos_acl_init(EosRtosAcl *acl, int default_deny) {
     acl->default_deny = default_deny;
 }
 
+/* s terminates within cap bytes. Scans no further, so an oversized field
+ * is refused without reading all of it. */
+static int acl_field_fits(const char *s, size_t cap) {
+    for (size_t i = 0; i < cap; i++)
+        if (s[i] == '\0') return 1;
+    return 0;
+}
+
+static const char *res_type_name(EosRtosResourceType t) {
+    static const char *const names[] = {
+        "PERIPHERAL","MEMORY","IRQ","GPIO","DMA","TIMER","QUEUE","SEMAPHORE","MUTEX"
+    };
+    return ((unsigned)t < sizeof(names) / sizeof(names[0])) ? names[t] : "?";
+}
+
+static const char *log_level_name(unsigned level) {
+    static const char *const names[] = {"TRACE","DEBUG","INFO","WARN","ERROR","FAULT"};
+    return (level < sizeof(names) / sizeof(names[0])) ? names[level] : "?";
+}
+
 int eos_rtos_acl_add(EosRtosAcl *acl, const char *task,
                      EosRtosResourceType res_type, const char *res_id,
                      EosMpuPermission perm, int allowed) {
+    if (!acl || !task || !res_id) return -1;
     if (acl->count >= EOS_RTOS_ACL_MAX_RULES) return -1;
+    if ((unsigned)res_type > (unsigned)EOS_RTOS_RES_MUTEX) return -1;
     EosRtosAclRule *r = &acl->rules[acl->count];
+    /* Refuse, never truncate -- the defect #298 fixed in eos_acl_add_rule().
+     * eos_rtos_acl_check() compares whole strings, so a shortened field
+     * names a different task or resource: an ALLOW on a 64-character task
+     * granted its 63-character prefix, and a DENY on it matched nothing
+     * while the call reported success. */
+    if (!acl_field_fits(task, sizeof(r->task)) ||
+        !acl_field_fits(res_id, sizeof(r->resource_id)))
+        return -1;
     strncpy(r->task, task, sizeof(r->task) - 1);
     r->resource_type = res_type;
     strncpy(r->resource_id, res_id, sizeof(r->resource_id) - 1);
@@ -211,9 +241,6 @@ int eos_rtos_acl_generate_header(const EosRtosAcl *acl, const char *output_path)
     FILE *fp = fopen(output_path, "w");
     if (!fp) return -1;
 
-    const char *res_types[] = {
-        "PERIPHERAL","MEMORY","IRQ","GPIO","DMA","TIMER","QUEUE","SEMAPHORE","MUTEX"
-    };
 
     fprintf(fp, "/* EoS auto-generated RTOS access-control policy */\n");
     fprintf(fp, "#ifndef EOS_RTOS_ACL_POLICY_H\n#define EOS_RTOS_ACL_POLICY_H\n\n");
@@ -225,7 +252,7 @@ int eos_rtos_acl_generate_header(const EosRtosAcl *acl, const char *output_path)
         const EosRtosAclRule *r = &acl->rules[i];
         fprintf(fp, "/* Rule %d: %s task=%s res=%s:%s perm=0x%x */\n",
                 i, r->allowed ? "ALLOW" : "DENY",
-                r->task, res_types[r->resource_type],
+                r->task, res_type_name(r->resource_type),
                 r->resource_id, r->permissions);
     }
 
@@ -235,16 +262,13 @@ int eos_rtos_acl_generate_header(const EosRtosAcl *acl, const char *output_path)
 }
 
 void eos_rtos_acl_dump(const EosRtosAcl *acl) {
-    const char *res_types[] = {
-        "PERIPHERAL","MEMORY","IRQ","GPIO","DMA","TIMER","QUEUE","SEMAPHORE","MUTEX"
-    };
     printf("RTOS Access Control (%d rules, default=%s):\n",
            acl->count, acl->default_deny ? "DENY" : "ALLOW");
     for (int i = 0; i < acl->count; i++) {
         const EosRtosAclRule *r = &acl->rules[i];
         printf("  [%s] task=%-16s %s:%-12s perm=0x%x\n",
                r->allowed ? "ALLOW" : "DENY ",
-               r->task, res_types[r->resource_type],
+               r->task, res_type_name(r->resource_type),
                r->resource_id, r->permissions);
     }
 }
@@ -260,6 +284,7 @@ void eos_rtos_log_init(EosRtosLog *log, EosRtosLogLevel min_level) {
 
 int eos_rtos_log_record(EosRtosLog *log, uint32_t tick, uint8_t task_id,
                         EosRtosLogLevel level, uint16_t code, const char *msg) {
+    if ((unsigned)level > (unsigned)EOS_RTOS_LOG_FAULT) return -1;
     if (level < log->min_level) return 0;
 
     int idx;
@@ -289,25 +314,23 @@ int eos_rtos_log_fault(EosRtosLog *log, uint32_t tick, uint8_t task_id,
 }
 
 void eos_rtos_log_dump(const EosRtosLog *log, int last_n) {
-    const char *lvl_str[] = {"TRACE","DEBUG","INFO","WARN","ERROR","FAULT"};
     int start = (last_n > 0 && last_n < log->count) ? log->count - last_n : 0;
-    printf("RTOS Log (%d entries, min=%s):\n", log->count, lvl_str[log->min_level]);
+    printf("RTOS Log (%d entries, min=%s):\n", log->count, log_level_name((unsigned)log->min_level));
     for (int i = start; i < log->count; i++) {
         const EosRtosLogEntry *e = &log->entries[i % log->capacity];
         printf("  [%u] T%d %-5s 0x%04x %s\n",
-               e->tick, e->task_id, lvl_str[e->level], e->code, e->message);
+               e->tick, e->task_id, log_level_name(e->level), e->code, e->message);
     }
 }
 
 int eos_rtos_log_export(const EosRtosLog *log, const char *output_path) {
     FILE *fp = fopen(output_path, "w");
     if (!fp) return -1;
-    const char *lvl_str[] = {"TRACE","DEBUG","INFO","WARN","ERROR","FAULT"};
     fprintf(fp, "# EoS RTOS audit log\n");
     for (int i = 0; i < log->count; i++) {
         const EosRtosLogEntry *e = &log->entries[i % log->capacity];
         fprintf(fp, "%u,%d,%s,0x%04x,%s\n",
-                e->tick, e->task_id, lvl_str[e->level], e->code, e->message);
+                e->tick, e->task_id, log_level_name(e->level), e->code, e->message);
     }
     fclose(fp);
     return 0;

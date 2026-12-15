@@ -546,6 +546,27 @@ add_executable(test_exec_argv test_exec_argv.c ../cmd/eos/exec_argv.c)
 target_include_directories(test_exec_argv PRIVATE ../cmd/eos)
 add_test(NAME test_exec_argv COMMAND test_exec_argv)
 
+# --- test_clean_path: `eos clean` deletes only a build_dir inside the project ---
+add_executable(test_clean_path test_clean_path.c ../cmd/eos/clean_path.c)
+target_include_directories(test_clean_path PRIVATE ../cmd/eos)
+add_test(NAME test_clean_path COMMAND test_clean_path)
+
+# --- test_rtos_acl: RTOS ACL refuses fields it cannot store whole ---
+add_executable(test_rtos_acl test_rtos_acl.c)
+target_link_libraries(test_rtos_acl PRIVATE eos_rtos_security)
+add_test(NAME test_rtos_acl COMMAND test_rtos_acl)
+
+# --- test_posix_signals: raise() with no current task ---
+# #includes services/posix/src/posix_signals.c with signal/raise/kill/...
+# renamed, as test_posix_io does for posix_io.c, so eos_posix (off by
+# default) is not needed and the host C library's own are not replaced.
+add_executable(test_posix_signals test_posix_signals.c)
+target_include_directories(test_posix_signals PRIVATE
+    ${EoS_SOURCE_DIR}/services/posix/include
+    ${EoS_SOURCE_DIR}/kernel/include
+    ${EoS_SOURCE_DIR}/hal/include)
+add_test(NAME test_posix_signals COMMAND test_posix_signals)
+
 # --- test_posix_io: POSIX file layer flags, lseek and stat over the RAM fs ---
 # #includes services/posix/src/posix_io.c with its POSIX names renamed (it
 # defines open/read/write/... which would otherwise replace the host libc's),

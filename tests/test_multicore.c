@@ -166,6 +166,44 @@ static void test_shmem_open(void) {
     PASS("shmem open");
 }
 
+/* shmget() and shm_open() build the name on their stack. The registry kept
+ * that pointer, so once the caller returned, eos_shmem_open() compared
+ * against whatever the frame held next. Reusing the buffer stands in for
+ * the dead frame: the region must still be found by its original name,
+ * and not by the bytes that replaced it. */
+static void test_shmem_name_outlives_the_callers_buffer(void) {
+    eos_multicore_init(EOS_MP_SMP);
+    static char buf[64];
+    char name[32];
+    eos_shmem_region_t r, found;
+    snprintf(name, sizeof(name), "sysv_shm_%d", 3);
+    eos_shmem_config_t cfg = { .name = name, .base = buf, .size = sizeof(buf), .cached = false };
+    assert(eos_shmem_create(&cfg, &r) == 0);
+    snprintf(name, sizeof(name), "%s", "clobbered");
+    assert(eos_shmem_open("sysv_shm_3", &found) == 0);
+    assert(found.id == r.id);
+    assert(eos_shmem_open("clobbered", &found) == -1);
+    eos_multicore_deinit();
+    PASS("shmem name copied at create");
+}
+
+/* A name that does not fit is refused, not stored as a prefix. */
+static void test_shmem_rejects_an_overlong_name(void) {
+    eos_multicore_init(EOS_MP_SMP);
+    static char buf[64];
+    char name[EOS_SHMEM_NAME_MAX + 1];
+    eos_shmem_region_t r;
+    memset(name, 'n', sizeof(name) - 1);
+    name[sizeof(name) - 1] = '\0';
+    eos_shmem_config_t cfg = { .name = name, .base = buf, .size = sizeof(buf), .cached = false };
+    assert(eos_shmem_create(&cfg, &r) == -1);
+    name[EOS_SHMEM_NAME_MAX - 1] = '\0';           /* longest that fits */
+    assert(eos_shmem_create(&cfg, &r) == 0);
+    assert(eos_shmem_open(name, &r) == 0);
+    eos_multicore_deinit();
+    PASS("shmem overlong name refused");
+}
+
 static void test_shmem_flush_invalidate(void) {
     eos_multicore_init(EOS_MP_SMP);
     static char buf[64];
@@ -283,6 +321,8 @@ int main(void) {
     test_ipi_register_handler();
     test_shmem_create_close();
     test_shmem_open();
+    test_shmem_name_outlives_the_callers_buffer();
+    test_shmem_rejects_an_overlong_name();
     test_shmem_flush_invalidate();
     test_task_affinity();
     test_task_migrate();
