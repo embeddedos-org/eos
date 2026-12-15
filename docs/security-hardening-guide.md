@@ -83,8 +83,31 @@ Requirements:
 - **stage0** must be in OTP/ROM — cannot be field-updated.
 - **stage1** signature is verified by stage0 using the root public key burned into OTP.
 - **Kernel image** signature is verified by stage1 before jump.
-- **Rollback protection**: maintain a monotonic counter in OTP/secure storage; reject images with version ≤ current.
+- **Rollback protection**: maintain the monotonic counter in **OTP or a hardware monotonic counter**. A rollback counter is non-secret, so confidentiality is not what it needs — it needs **integrity *and* freshness**, and `EosSecureStorage` provides neither (see the warning below). An attacker who can write the store file can lower the counter and re-install a revoked image. Note that signing the stored record is *not* a substitute: a signature proves the value is authentic, not that it is current, so an attacker can keep an authentically signed `counter = 1` record, wait for the device to advance to `2`, and restore the old one — the signature still verifies. If the counter cannot live in hardware, the signed record must be bound to an independently protected monotonic value (a secure-element counter, a replay-protected memory block) and rejected when that value is older than the device's current one.
 - **Key revocation**: support at least 2 key slots so a compromised key can be revoked without bricking devices.
+
+> **Warning — secure storage is neither encrypted nor authenticated.**
+> `EosSecureStorage` stores values in cleartext: `eos_storage_set_encryption()`
+> is unimplemented and fails closed (it returns `-1` *and* blocks any further
+> `eos_storage_save()`), and no value is ever encrypted at rest.
+>
+> It also provides **no integrity protection**. `eos_storage_load()` validates
+> only the structure of the file — item count, value lengths, key termination
+> — and there is no MAC or signature over the contents, so anyone who can
+> write the store file can change any value and it will load as valid. Treat
+> everything read back from it as untrusted input.
+>
+> It provides **no replay protection** either. The store is a plain file with
+> no version, counter or nonce in it, so restoring an older copy of the whole
+> file silently rolls every value in it back.
+>
+> Therefore: do not store **secrets** (private keys, passwords, tokens) in
+> secure storage until at-rest encryption lands, and do not rely on it alone
+> for values whose **authenticity** is security-relevant — CA bundles, trust
+> anchors — which need their own signature check after loading. Values that
+> additionally need **freshness**, such as rollback counters, cannot be made
+> safe here by signing alone and belong in OTP or a hardware monotonic
+> counter (see §5). Non-secret, non-trust-bearing configuration is fine.
 
 ---
 
@@ -145,7 +168,7 @@ Configuration:
 ```
 
 - Disable SSLv3, TLS 1.0, TLS 1.1.
-- Pin certificates or use a trusted CA bundle stored in secure storage.
+- Pin certificates or use a trusted CA bundle (public certificates only — never private keys or other secrets). If the bundle is held in secure storage, verify its authenticity after loading: secure storage is unauthenticated, so an attacker who can write the store file can substitute their own CA and redirect TLS trust (see the warning in §5).
 - Log TLS handshake failures for security monitoring.
 
 ---
