@@ -329,7 +329,6 @@ screen /dev/tty.usbserial-* 115200
 [  0.010] NET   : Network stack initialized
 [  0.012] KERN  : Scheduler started — 3 tasks ready
 [  0.500] APP   : LED blink task running (LD3=orange, 500 ms period)
-[  1.000] APP   : Sensor read — temp=23.4°C, humidity=48.2%
 [  1.001] APP   : ADC ch0 = 2048 (1.65 V)
 ```
 
@@ -344,13 +343,10 @@ On the STM32F407 Discovery board, the default EoS blink example toggles LD3
 
 ### Sensor Read Verification
 
-If you have a BME280 sensor connected to I2C1 (PB8=SCL, PB9=SDA), the periodic
-sensor task will output readings every second:
-
-```
-[  5.000] SENSOR: BME280 — temp=23.6°C, pressure=1013.2 hPa, humidity=47.8%
-[ 10.000] SENSOR: BME280 — temp=23.5°C, pressure=1013.3 hPa, humidity=48.1%
-```
+> **Note:** BME280 sensor support is not implemented in this tree yet.
+> There is no BME280 driver, no BME280 periodic sensor task, and no `SENSOR: BME280` log line in the current code. The existing sensor service accepts a registered `read_fn`, but no BME280 `read_fn` is registered yet. Note: `examples/ble-sensor/main.c` does have a periodic task for TMP102/LM75, not for BME280.
+> If you connect a BME280 to I2C1 (PB8=SCL, PB9=SDA), no readings will appear.
+> To add support, a BME280 driver and a sensor task would need to be implemented first.
 
 ---
 
