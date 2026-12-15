@@ -42,8 +42,11 @@ extern "C" {
 #define EOS_UNIX_SOCKET_MSG_SIZE    256
 #endif
 
+/* A kernel queue stores its items inline, in 1024 bytes (kernel/src/ipc.c).
+ * MSG_SIZE * QUEUE_DEPTH has to fit there with room for a small per-message
+ * header, or eos_unix_socket() and eos_unix_accept() always fail. */
 #ifndef EOS_UNIX_SOCKET_QUEUE_DEPTH
-#define EOS_UNIX_SOCKET_QUEUE_DEPTH 16
+#define EOS_UNIX_SOCKET_QUEUE_DEPTH 3
 #endif
 
 #ifndef EOS_EPOLL_MAX_EVENTS
