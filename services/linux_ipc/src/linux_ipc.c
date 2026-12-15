@@ -209,6 +209,13 @@ typedef struct {
     char bound_name[EOS_UNIX_SOCKET_NAME_MAX];
 } linux_ipc_fd_entry_t;
 
+/* One socket queue item. Kernel queue items are fixed-size, so the length
+ * sent travels with the data for eos_unix_recv() to return. */
+typedef struct {
+    uint16_t len;
+    uint8_t  data[EOS_UNIX_SOCKET_MSG_SIZE];
+} unix_msg_t;
+
 static linux_ipc_fd_entry_t fd_table[EOS_LINUX_IPC_MAX_FDS];
 static unix_bind_entry_t    bind_table[EOS_UNIX_BIND_TABLE_MAX];
 static eos_epoll_set_t      epoll_sets[EOS_LINUX_IPC_MAX_FDS];
@@ -337,7 +344,7 @@ int eos_unix_socket(int domain, int type, int protocol) {
     e->state     = SOCK_STATE_INIT;
     e->peer_fd   = -1;
 
-    if (eos_queue_create(&e->queue, EOS_UNIX_SOCKET_MSG_SIZE,
+    if (eos_queue_create(&e->queue, sizeof(unix_msg_t),
                          EOS_UNIX_SOCKET_QUEUE_DEPTH) == EOS_KERN_OK) {
         e->queue_valid = true;
     } else {
@@ -423,7 +430,7 @@ int eos_unix_accept(int fd, eos_sockaddr_un_t *addr) {
     ae->state     = SOCK_STATE_ACCEPTED;
     ae->peer_fd   = client_fd;
 
-    if (eos_queue_create(&ae->queue, EOS_UNIX_SOCKET_MSG_SIZE,
+    if (eos_queue_create(&ae->queue, sizeof(unix_msg_t),
                          EOS_UNIX_SOCKET_QUEUE_DEPTH) == EOS_KERN_OK) {
         ae->queue_valid = true;
     } else {
@@ -476,15 +483,16 @@ int eos_unix_send(int fd, const void *buf, size_t len, int flags) {
     int peer = fd_table[fd].peer_fd;
     if (!valid_fd(peer) || !fd_table[peer].queue_valid) return -1;
 
-    uint8_t msg[EOS_UNIX_SOCKET_MSG_SIZE];
+    unix_msg_t msg;
     size_t send_len = len < EOS_UNIX_SOCKET_MSG_SIZE ? len : EOS_UNIX_SOCKET_MSG_SIZE;
-    memset(msg, 0, sizeof(msg));
-    memcpy(msg, buf, send_len);
+    memset(&msg, 0, sizeof(msg));
+    msg.len = (uint16_t)send_len;
+    memcpy(msg.data, buf, send_len);
 
     uint32_t timeout = (fd_table[fd].flags & EOS_O_NONBLOCK) ?
                        EOS_NO_WAIT : EOS_WAIT_FOREVER;
 
-    if (eos_queue_send(fd_table[peer].queue, msg, timeout) != EOS_KERN_OK) {
+    if (eos_queue_send(fd_table[peer].queue, &msg, timeout) != EOS_KERN_OK) {
         return -1;
     }
     return (int)send_len;
@@ -496,16 +504,17 @@ int eos_unix_recv(int fd, void *buf, size_t len, int flags) {
     if (fd_table[fd].type != FD_TYPE_UNIX_SOCK) return -1;
     if (!fd_table[fd].queue_valid) return -1;
 
-    uint8_t msg[EOS_UNIX_SOCKET_MSG_SIZE];
+    unix_msg_t msg;
     uint32_t timeout = (fd_table[fd].flags & EOS_O_NONBLOCK) ?
                        EOS_NO_WAIT : EOS_WAIT_FOREVER;
 
-    if (eos_queue_receive(fd_table[fd].queue, msg, timeout) != EOS_KERN_OK) {
+    if (eos_queue_receive(fd_table[fd].queue, &msg, timeout) != EOS_KERN_OK) {
         return -1;
     }
 
-    size_t copy_len = len < EOS_UNIX_SOCKET_MSG_SIZE ? len : EOS_UNIX_SOCKET_MSG_SIZE;
-    memcpy(buf, msg, copy_len);
+    /* Only what was sent: the rest of the item is padding. */
+    size_t copy_len = len < msg.len ? len : msg.len;
+    memcpy(buf, msg.data, copy_len);
     return (int)copy_len;
 }
 
