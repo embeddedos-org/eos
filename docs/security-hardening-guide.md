@@ -83,7 +83,7 @@ Requirements:
 - **stage0** must be in OTP/ROM — cannot be field-updated.
 - **stage1** signature is verified by stage0 using the root public key burned into OTP.
 - **Kernel image** signature is verified by stage1 before jump.
-- **Rollback protection**: maintain a monotonic counter in **OTP**, or in storage whose authenticity you verify. A rollback counter is non-secret, so confidentiality is not what it needs — **integrity** is, and `EosSecureStorage` does not provide it (see the warning below). An attacker who can write the store file can lower the counter and re-install a revoked image.
+- **Rollback protection**: maintain the monotonic counter in **OTP or a hardware monotonic counter**. A rollback counter is non-secret, so confidentiality is not what it needs — it needs **integrity *and* freshness**, and `EosSecureStorage` provides neither (see the warning below). An attacker who can write the store file can lower the counter and re-install a revoked image. Note that signing the stored record is *not* a substitute: a signature proves the value is authentic, not that it is current, so an attacker can keep an authentically signed `counter = 1` record, wait for the device to advance to `2`, and restore the old one — the signature still verifies. If the counter cannot live in hardware, the signed record must be bound to an independently protected monotonic value (a secure-element counter, a replay-protected memory block) and rejected when that value is older than the device's current one.
 - **Key revocation**: support at least 2 key slots so a compromised key can be revoked without bricking devices.
 
 > **Warning — secure storage is neither encrypted nor authenticated.**
@@ -97,11 +97,17 @@ Requirements:
 > write the store file can change any value and it will load as valid. Treat
 > everything read back from it as untrusted input.
 >
+> It provides **no replay protection** either. The store is a plain file with
+> no version, counter or nonce in it, so restoring an older copy of the whole
+> file silently rolls every value in it back.
+>
 > Therefore: do not store **secrets** (private keys, passwords, tokens) in
 > secure storage until at-rest encryption lands, and do not rely on it alone
-> for values whose **authenticity** is security-relevant — rollback counters,
-> CA bundles, trust anchors. Those belong in OTP, or need their own signature
-> check after loading. Non-secret, non-trust-bearing configuration is fine.
+> for values whose **authenticity** is security-relevant — CA bundles, trust
+> anchors — which need their own signature check after loading. Values that
+> additionally need **freshness**, such as rollback counters, cannot be made
+> safe here by signing alone and belong in OTP or a hardware monotonic
+> counter (see §5). Non-secret, non-trust-bearing configuration is fine.
 
 ---
 
