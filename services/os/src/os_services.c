@@ -502,8 +502,8 @@ int eos_storage_save(const EosSecureStorage *ss) {
     if (!ss->store_path[0]) return -1;
     /* Fail closed: if encryption was ever requested, refuse to write
      * cleartext to disk rather than persist values under a false
-     * guarantee. eos_storage_set_encryption() can no longer set this
-     * flag; the check guards direct struct writes and old callers. */
+     * guarantee. eos_storage_set_encryption() sets this flag precisely so
+     * that a caller which ignores its -1 still cannot persist cleartext. */
     if (ss->encryption_enabled) return -1;
     FILE *fp = fopen(ss->store_path, "wb");
     if (!fp) return -1;
@@ -544,12 +544,20 @@ int eos_storage_load(EosSecureStorage *ss) {
 /* Encryption is NOT implemented: there is no cipher behind this API and
  * the key was never read anywhere, so enabling it used to report success
  * while values were stored -- and dumped as "(encrypted)" -- in cleartext.
- * Fail closed instead: return -1 and enable nothing. The key is not
+ * Fail closed instead: record that encryption was requested, seal the
+ * store against further writes to disk, and return -1. The key is NOT
  * copied: keeping a key that protects nothing would only preserve the
- * illusion. (eos #351) */
+ * illusion.
+ *
+ * Recording the request is what makes this fail CLOSED. Returning -1
+ * alone does not: a caller that ignores the return value would go on to
+ * set() and save(), and eos_storage_save()'s guard -- which reads this
+ * very flag -- would never fire, putting the cleartext on disk under a
+ * request for encryption. (eos #351) */
 int eos_storage_set_encryption(EosSecureStorage *ss, const uint8_t key[32]) {
-    (void)ss;
     (void)key;
+    if (!ss) return -1;
+    ss->encryption_enabled = 1;
     return -1;
 }
 

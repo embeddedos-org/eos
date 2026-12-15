@@ -591,7 +591,30 @@ TEST(test_storage_set_encryption_fails_closed) {
     memset(key, 0x5a, sizeof(key));
     eos_storage_init(&ss, NULL);
     ASSERT(eos_storage_set_encryption(&ss, key) == -1);
-    ASSERT(ss.encryption_enabled == 0);
+    /* The request is recorded so that save() refuses; see
+     * test_storage_request_without_checking_the_return_cannot_persist. */
+    ASSERT(ss.encryption_enabled == 1);
+    /* The key is never retained. */
+    ASSERT(memcmp(ss.encryption_key, key, sizeof(key)) != 0);
+}
+
+/* The whole point of failing closed: a caller that requests encryption and
+ * does NOT check the return value must still be unable to put cleartext on
+ * disk. Returning -1 without recording the request left save()'s guard
+ * unreachable through the public API. */
+TEST(test_storage_request_without_checking_the_return_cannot_persist) {
+    EosSecureStorage ss;
+    uint8_t key[32];
+    const char *secret = "TOPSECRET-PASSWORD";
+    memset(key, 0xab, sizeof(key));
+    remove(STORE_FIXTURE);
+    eos_storage_init(&ss, STORE_FIXTURE);
+    /* Return value deliberately ignored, as a careless caller would. */
+    (void)eos_storage_set_encryption(&ss, key);
+    ASSERT(eos_storage_set(&ss, "pw", secret, strlen(secret)) == 0);
+    ASSERT(eos_storage_save(&ss) == -1);
+    ASSERT(!file_exists(STORE_FIXTURE));
+    remove(STORE_FIXTURE);
 }
 
 TEST(test_storage_save_refuses_when_encryption_was_requested) {
@@ -599,8 +622,8 @@ TEST(test_storage_save_refuses_when_encryption_was_requested) {
     int v = 7;
     remove(STORE_FIXTURE);
     eos_storage_init(&ss, STORE_FIXTURE);
-    /* encryption_enabled can only be set by direct struct access now
-     * that set_encryption() fails; save() must still refuse. */
+    /* Set directly here to pin save()'s guard on its own, independently of
+     * how eos_storage_set_encryption() records a request. */
     ss.encryption_enabled = 1;
     ASSERT(eos_storage_set(&ss, "k", &v, sizeof(v)) == 0);
     ASSERT(eos_storage_save(&ss) == -1);
@@ -623,6 +646,17 @@ TEST(test_storage_never_stamps_items_encrypted) {
     ss.encryption_enabled = 1;
     ASSERT(eos_storage_set(&ss, "k", &v, sizeof(v)) == 0);
     ASSERT(ss.items[0].encrypted == 0);
+
+    /* The UPDATE branch of set() is a separate path from the insert above.
+     * An existing item already carrying the false flag must have it
+     * cleared when its value is updated, not left as it was. */
+    ss.items[0].encrypted = 1;
+    v = 2;
+    ASSERT(eos_storage_set(&ss, "k", &v, sizeof(v)) == 0);
+    ASSERT(ss.count == 1);
+    ASSERT(ss.items[0].encrypted == 0);
+    v = 1;
+    ASSERT(eos_storage_set(&ss, "k", &v, sizeof(v)) == 0);
 
     /* An old store file carrying the false flag loads with it cleared. */
     memset(&item, 0, sizeof(item));
@@ -748,6 +782,7 @@ int main(void) {
     run_test_storage_load_rejects_bad_items();
     run_test_storage_save_load_round_trips();
     run_test_storage_set_encryption_fails_closed();
+    run_test_storage_request_without_checking_the_return_cannot_persist();
     run_test_storage_save_refuses_when_encryption_was_requested();
     run_test_storage_never_stamps_items_encrypted();
     run_test_ota_verify_refuses_without_an_expected_hash();

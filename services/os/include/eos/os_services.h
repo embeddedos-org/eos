@@ -146,8 +146,11 @@ typedef struct {
     EosStorageItem items[EOS_STORAGE_MAX_ITEMS];
     int count;
     char store_path[512];
-    /* Reserved, always 0: encryption is not implemented (see
-     * eos_storage_set_encryption). Retained for ABI compatibility. */
+    /* 0 normally. Set to 1 by eos_storage_set_encryption() to record that
+     * encryption was requested and is unavailable; while it is set,
+     * eos_storage_save() refuses to write. It never means "values are
+     * encrypted" -- no value is ever encrypted (see
+     * eos_storage_set_encryption). */
     int encryption_enabled;
     /* Reserved, unused: no key is ever stored. Retained for ABI
      * compatibility. */
@@ -162,11 +165,40 @@ int  eos_storage_get(const EosSecureStorage *ss, const char *key,
 int  eos_storage_delete(EosSecureStorage *ss, const char *key);
 int  eos_storage_save(const EosSecureStorage *ss);
 int  eos_storage_load(EosSecureStorage *ss);
-/* Request encryption of stored values. NOT IMPLEMENTED: secure storage
- * currently stores values in cleartext, so this always returns -1 and
- * enables nothing, rather than report success for encryption that never
- * happens. Do not store secrets in secure storage until a real
- * implementation lands. (eos #351) */
+/**
+ * @brief Request encryption of stored values. NOT IMPLEMENTED -- fails closed.
+ *
+ * Secure storage stores values in cleartext; there is no cipher behind this
+ * API. Rather than report success for encryption that never happens, this
+ * call always fails AND seals the store: it sets @c ss->encryption_enabled,
+ * after which eos_storage_save() returns -1 and writes nothing. A caller
+ * that ignores the return value therefore still cannot put cleartext on disk
+ * under a request for encryption. @p key is never copied or stored.
+ *
+ * To use the store for non-secret data after a failed request, clear
+ * @c ss->encryption_enabled yourself -- an explicit acknowledgement that the
+ * values are not protected. Do not store secrets in secure storage until
+ * at-rest encryption lands. (eos #351)
+ *
+ * @param ss  Storage handle, initialised by eos_storage_init(). NULL is
+ *            rejected.
+ * @param key 32-byte key. Ignored: not read, not copied, not retained.
+ * @return Always -1 (encryption unimplemented). Never returns 0.
+ *
+ * Example (run against this header; output shown below):
+ * @code
+ * EosSecureStorage ss;
+ * uint8_t key[32];
+ * memset(key, 0xAB, sizeof key);
+ * eos_storage_init(&ss, "/tmp/store.bin");
+ *
+ * int rc = eos_storage_set_encryption(&ss, key);   // rc  == -1
+ * eos_storage_set(&ss, "pw", "s3cret", 6);         //     ==  0 (in memory)
+ * int saved = eos_storage_save(&ss);               // saved == -1, no file
+ *
+ * printf("rc=%d saved=%d\n", rc, saved);           // prints: rc=-1 saved=-1
+ * @endcode
+ */
 int  eos_storage_set_encryption(EosSecureStorage *ss,
                                 const uint8_t key[32]);
 void eos_storage_dump(const EosSecureStorage *ss);
