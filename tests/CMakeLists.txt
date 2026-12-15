@@ -54,6 +54,16 @@ target_include_directories(test_toolchain_path_overflow PRIVATE
 target_link_libraries(test_toolchain_path_overflow PRIVATE eos_toolchains)
 add_test(NAME test_toolchain_path_overflow COMMAND test_toolchain_path_overflow)
 
+# --- test_text_loaders: config/lockfile/toolchain parsing contract ---
+add_executable(test_text_loaders test_text_loaders.c)
+target_link_libraries(test_text_loaders PRIVATE eos_core eos_toolchains)
+add_test(NAME test_text_loaders COMMAND test_text_loaders)
+
+# --- test_strutil: shared text-loader string helpers ---
+add_executable(test_strutil test_strutil.c)
+target_link_libraries(test_strutil PRIVATE eos_core)
+add_test(NAME test_strutil COMMAND test_strutil)
+
 # --- test_esp32_adc_cal: ESP32 ADC eFuse calibration against ESP-IDF's values ---
 add_executable(test_esp32_adc_cal test_esp32_adc_cal.c)
 target_include_directories(test_esp32_adc_cal PRIVATE
