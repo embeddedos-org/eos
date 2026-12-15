@@ -563,6 +563,46 @@ static void test_config_load_option_overflow(void) {
     remove("test_eos_opt_overflow.yaml");
 }
 
+/* Write "project:\n  name: good\n", then `lead`, then filler up to `column`
+ * characters on that line, then `tail` and a newline. */
+static int write_long_line(const char *path, const char *lead, int column,
+                           const char *tail) {
+    FILE *fp = create_test_config_file(path);
+    if (!fp) return -1;
+    fprintf(fp, "project:\n  name: good\n%s", lead);
+    for (int i = (int)strlen(lead); i < column; i++) fputc('x', fp);
+    fprintf(fp, "%s\n", tail);
+    return fclose(fp);
+}
+
+/* A line over 1023 characters was read in pieces, and each later piece parsed
+ * as a line: text past that column of a comment changed the configuration. */
+static void test_config_long_lines(void) {
+    printf("test_config_long_lines:\n");
+    static EosConfig cfg;
+    const char *path = "test_eos_long_line.yaml";
+
+    ASSERT(write_long_line(path, "# ", 1023, "  name: evil") == 0, "fixture");
+    ASSERT(eos_config_load(&cfg, path) == EOS_OK, "a long comment is accepted");
+    ASSERT(strcmp(cfg.project.name, "good") == 0, "its tail is not a setting");
+    eos_config_dispose(&cfg);
+
+    ASSERT(write_long_line(path, "  version: ", 1023, "  name: evil") == 0, "fixture");
+    ASSERT(eos_config_load(&cfg, path) == EOS_ERR_OVERFLOW, "a long setting is refused");
+    ASSERT(strcmp(cfg.project.name, "evil") != 0, "its tail is not a setting");
+
+    /* The longest line that fits, with and without more lines after it. */
+    ASSERT(write_long_line(path, "  # ", 1023, "\n  version: 2.0") == 0, "fixture");
+    ASSERT(eos_config_load(&cfg, path) == EOS_OK, "1023 characters are accepted");
+    ASSERT(strcmp(cfg.project.version, "2.0") == 0, "the next line is read");
+    eos_config_dispose(&cfg);
+    ASSERT(write_long_line(path, "  version: ", 1023, "") == 0, "fixture");
+    ASSERT(eos_config_load(&cfg, path) == EOS_OK, "1023 characters at the end");
+    eos_config_dispose(&cfg);
+
+    remove(path);
+}
+
 int main(void) {
     eos_log_set_level(EOS_LOG_ERROR);
 
@@ -578,6 +618,7 @@ int main(void) {
     test_package_option_accessors();
     test_config_load_option_overflow();
     test_lockfile_freshness();
+    test_config_long_lines();
 
     printf("\n=== Results: %d/%d passed ===\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
