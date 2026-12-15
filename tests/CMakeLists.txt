@@ -160,6 +160,17 @@ add_executable(test_crypto test_crypto.c)
 target_link_libraries(test_crypto PRIVATE eos_crypto)
 add_test(NAME test_crypto COMMAND test_crypto)
 
+# --- test_linux_ipc_epoll: closed descriptors leave epoll sets ---
+# #includes the emulation source: eos_linux_ipc is off by default. Not MSVC:
+# nothing builds this layer there yet.
+if(NOT MSVC)
+    add_executable(test_linux_ipc_epoll test_linux_ipc_epoll.c)
+    target_include_directories(test_linux_ipc_epoll PRIVATE
+        ${EoS_SOURCE_DIR}/services/linux_ipc/include)
+    target_link_libraries(test_linux_ipc_epoll PRIVATE eos_kernel eos_hal)
+    add_test(NAME test_linux_ipc_epoll COMMAND test_linux_ipc_epoll)
+endif()
+
 # --- test_crypto_aes: AES-128/192/256 ECB + CBC, NIST FIPS-197 / SP 800-38A ---
 add_executable(test_crypto_aes test_crypto_aes.c)
 target_link_libraries(test_crypto_aes PRIVATE eos_crypto)
