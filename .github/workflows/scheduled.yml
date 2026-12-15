@@ -73,7 +73,7 @@ jobs:
     if: >-
       ((github.event_name == 'schedule' && github.event.schedule == '0 2 * * *') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","nightly"]'), inputs.only)))
     concurrency:
-      group: nightly-native-build-${{ github.ref }}
+      group: nightly-native-build-${{ github.ref }}-${{ strategy.job-index }}
       cancel-in-progress: false
     runs-on: ${{ matrix.os }}
     strategy:
@@ -98,7 +98,7 @@ jobs:
     if: >-
       ((github.event_name == 'schedule' && github.event.schedule == '0 2 * * *') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","nightly"]'), inputs.only)))
     concurrency:
-      group: nightly-product-builds-${{ github.ref }}
+      group: nightly-product-builds-${{ github.ref }}-${{ strategy.job-index }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     strategy:
@@ -118,7 +118,7 @@ jobs:
     if: >-
       ((github.event_name == 'schedule' && github.event.schedule == '0 2 * * *') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","nightly"]'), inputs.only)))
     concurrency:
-      group: nightly-cross-compile-${{ github.ref }}
+      group: nightly-cross-compile-${{ github.ref }}-${{ strategy.job-index }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     strategy:
@@ -226,7 +226,7 @@ jobs:
     if: >-
       ((github.event_name == 'schedule' && github.event.schedule == '0 6 * * 1') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","weekly"]'), inputs.only)))
     concurrency:
-      group: weekly-full-build-${{ github.ref }}
+      group: weekly-full-build-${{ github.ref }}-${{ strategy.job-index }}
       cancel-in-progress: false
     runs-on: ${{ matrix.os }}
     strategy:
@@ -259,7 +259,7 @@ jobs:
     if: >-
       ((github.event_name == 'schedule' && github.event.schedule == '0 6 * * 1') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","weekly"]'), inputs.only)))
     concurrency:
-      group: weekly-weekly-product-builds-${{ github.ref }}
+      group: weekly-weekly-product-builds-${{ github.ref }}-${{ strategy.job-index }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     strategy:
@@ -279,7 +279,7 @@ jobs:
     if: >-
       ((github.event_name == 'schedule' && github.event.schedule == '0 6 * * 1') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","weekly"]'), inputs.only)))
     concurrency:
-      group: weekly-weekly-cross-compile-${{ github.ref }}
+      group: weekly-weekly-cross-compile-${{ github.ref }}-${{ strategy.job-index }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     strategy:

@@ -321,7 +321,7 @@ jobs:
       needs.approval.outputs.approved == 'true'
       && (github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["master","main"]'), github.event.pull_request.base.ref)))
     concurrency:
-      group: ci-optional-features-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      group: ci-optional-features-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}-${{ strategy.job-index }}
       cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
     env: *ci-env
     runs-on: ubuntu-22.04
@@ -1454,7 +1454,7 @@ jobs:
     permissions:
       contents: read
     concurrency:
-      group: eosim-sanity-install-validate-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      group: eosim-sanity-install-validate-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}-${{ strategy.job-index }}
       cancel-in-progress: false
     env: &eosim-sanity-env
       # Was eosim-sanity.yml's workflow-level env; every job from that
@@ -1539,7 +1539,7 @@ jobs:
     permissions:
       contents: read
     concurrency:
-      group: eosim-sanity-nested-simulation-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      group: eosim-sanity-nested-simulation-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}-${{ strategy.job-index }}
       cancel-in-progress: false
     env: *eosim-sanity-env
     runs-on: ubuntu-latest
@@ -1579,7 +1579,7 @@ jobs:
     permissions:
       contents: read
     concurrency:
-      group: eosim-sanity-nested-guest-install-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      group: eosim-sanity-nested-guest-install-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}-${{ strategy.job-index }}
       cancel-in-progress: false
     env: *eosim-sanity-env
     runs-on: ubuntu-latest
@@ -1763,7 +1763,7 @@ jobs:
     permissions:
       contents: read
     concurrency:
-      group: simulation-test-simulate-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      group: simulation-test-simulate-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}-${{ strategy.job-index }}
       cancel-in-progress: false
     env: &simulation-test-env
       # Was simulation-test.yml's workflow-level env; every job from that
@@ -1826,7 +1826,7 @@ jobs:
     permissions:
       contents: read
     concurrency:
-      group: simulation-test-cross-platform-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      group: simulation-test-cross-platform-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}-${{ strategy.job-index }}
       cancel-in-progress: false
     env: *simulation-test-env
     runs-on: ${{ matrix.os }}
