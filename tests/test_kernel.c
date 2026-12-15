@@ -314,6 +314,51 @@ static void test_queue_send_waiter_overflow(void) {
     printf("[PASS] queue send waiter overflow\n");
 }
 
+/* ---- Blocked receiver whose queue is deleted and re-created larger ---- */
+
+static eos_queue_handle_t qrx_q;
+static int qrx_recreated;
+
+static void qrx_hook(void)
+{
+    if (qrx_recreated) return;
+    qrx_recreated = 1;
+    eos_queue_handle_t again;
+    uint8_t big[64];
+    assert(eos_queue_delete(qrx_q) == EOS_KERN_OK);   /* wakes the receiver */
+    assert(eos_queue_create(&again, sizeof(big), 1) == EOS_KERN_OK);
+    assert(again == qrx_q);                          /* same slot, 64-byte items */
+    memset(big, 0xEE, sizeof(big));
+    assert(eos_queue_send(again, big, EOS_NO_WAIT) == EOS_KERN_OK);
+}
+
+/* A woken receiver copied the re-created queue's 64-byte item into a buffer
+ * sized for the 16-byte queue it blocked on -- through mq_receive() or
+ * msgQReceive(), a stack overflow with another task's bytes. It now fails
+ * with EOS_KERN_INVALID, writes nothing, and leaves the new queue's item. */
+static void test_queue_receive_after_delete_and_recreate(void) {
+    struct { uint8_t item[16]; uint8_t guard[48]; } rx;
+    eos_kernel_init();
+    assert(eos_queue_create(&qrx_q, sizeof(rx.item), 1) == EOS_KERN_OK);
+
+    int receiver = eos_task_create("qrx", test_entry, NULL, 10, 512);
+    assert(receiver >= 0);
+    eos_task_set_current_internal((eos_task_handle_t)receiver);
+    memset(&rx, 0x11, sizeof(rx));
+    qrx_recreated = 0;
+    q7_yield_hook = qrx_hook;
+    int rc = eos_queue_receive(qrx_q, rx.item, EOS_WAIT_FOREVER);
+    q7_yield_hook = NULL;
+
+    assert(qrx_recreated);
+    assert(rc == EOS_KERN_INVALID);
+    for (size_t i = 0; i < sizeof(rx.guard); i++) assert(rx.guard[i] == 0x11);
+    for (size_t i = 0; i < sizeof(rx.item); i++) assert(rx.item[i] == 0x11);
+    assert(eos_queue_count(qrx_q) == 1);
+    assert(eos_queue_delete(qrx_q) == EOS_KERN_OK);
+    printf("[PASS] blocked receiver re-validates a re-created queue\n");
+}
+
 /* ---- Stale send-waiter after a timeout/wakeup race ---- */
 
 static eos_queue_handle_t q8_q;
@@ -838,6 +883,7 @@ int main(void) {
     RUN(test_queue_full);
     RUN(test_queue_send_waiter_overflow);
     RUN(test_queue_no_stale_send_waiter);
+    RUN(test_queue_receive_after_delete_and_recreate);
     RUN(test_wait_forever_survives_a_stolen_wakeup);
     RUN(test_task_stats);
     RUN(test_tick_64bit_boundary);

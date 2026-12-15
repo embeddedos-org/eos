@@ -26,6 +26,12 @@ typedef struct {
     /* Receive waiters (blocked because queue is empty) */
     uint8_t  recv_waiters[Q_MAX_WAITERS];
     uint8_t  recv_waiter_count;
+    /* Bumped by every create and delete of this slot, and kept across the
+     * memset in create. A task that blocks on the queue compares it on
+     * waking: a handle is only a slot index, so the queue it blocked on may
+     * have been deleted and the slot re-created -- with another item_size --
+     * before it runs again. */
+    uint32_t gen;
 } queue_t;
 
 static queue_t g_q[EOS_MAX_QUEUES];
@@ -70,7 +76,9 @@ int eos_queue_create(eos_queue_handle_t *out, size_t item_size, uint32_t capacit
     uint32_t crit = eos_port_enter_critical();
     for (int i = 0; i < EOS_MAX_QUEUES; i++) {
         if (!g_q[i].in_use) {
+            uint32_t gen = g_q[i].gen;
             memset(&g_q[i], 0, sizeof(queue_t));
+            g_q[i].gen = gen + 1;
             g_q[i].in_use = 1;
             g_q[i].item_size = item_size;
             g_q[i].capacity = capacity;
@@ -152,9 +160,15 @@ int eos_queue_send(eos_queue_handle_t h, const void *item, uint32_t timeout_ms)
 
 int eos_queue_receive(eos_queue_handle_t h, void *item, uint32_t timeout_ms)
 {
-    if (h >= EOS_MAX_QUEUES || !g_q[h].in_use || !item) return EOS_KERN_INVALID;
+    if (h >= EOS_MAX_QUEUES || !item) return EOS_KERN_INVALID;
 
     uint32_t crit = eos_port_enter_critical();
+    if (!g_q[h].in_use) {
+        eos_port_exit_critical(crit);
+        return EOS_KERN_INVALID;
+    }
+    /* The caller's buffer is sized for this queue's items; see queue_t.gen. */
+    const uint32_t gen = g_q[h].gen;
 
     if (g_q[h].count > 0) {
         memcpy(item, g_q[h].buf + g_q[h].tail * g_q[h].item_size, g_q[h].item_size);
@@ -198,6 +212,13 @@ int eos_queue_receive(eos_queue_handle_t h, void *item, uint32_t timeout_ms)
         eos_port_yield();
 
         crit = eos_port_enter_critical();
+        /* Deleted while this task was blocked, and perhaps re-created with
+         * a larger item_size: copying one of its items would overrun the
+         * caller's buffer. The waiter list went with the old queue. */
+        if (!g_q[h].in_use || g_q[h].gen != gen) {
+            eos_port_exit_critical(crit);
+            return EOS_KERN_INVALID;
+        }
         int still_queued = q_remove_waiter(g_q[h].recv_waiters,
                                            &g_q[h].recv_waiter_count, caller);
         if (g_q[h].count > 0) {
@@ -247,6 +268,7 @@ int eos_queue_delete(eos_queue_handle_t h)
     for (int i = 0; i < g_q[h].recv_waiter_count; i++)
         eos_task_unblock(g_q[h].recv_waiters[i]);
     g_q[h].in_use = 0;
+    g_q[h].gen++;
     eos_port_exit_critical(crit);
     return EOS_KERN_OK;
 }
