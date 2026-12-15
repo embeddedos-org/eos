@@ -165,6 +165,17 @@ add_executable(test_crypto_aes test_crypto_aes.c)
 target_link_libraries(test_crypto_aes PRIVATE eos_crypto)
 add_test(NAME test_crypto_aes COMMAND test_crypto_aes)
 
+# --- test_linux_ipc_accept: accept skips a client that has gone ---
+# #includes the emulation source: eos_linux_ipc is off by default. Not MSVC:
+# nothing builds this layer there yet.
+if(NOT MSVC)
+    add_executable(test_linux_ipc_accept test_linux_ipc_accept.c)
+    target_include_directories(test_linux_ipc_accept PRIVATE
+        ${EoS_SOURCE_DIR}/services/linux_ipc/include)
+    target_link_libraries(test_linux_ipc_accept PRIVATE eos_kernel eos_hal)
+    add_test(NAME test_linux_ipc_accept COMMAND test_linux_ipc_accept)
+endif()
+
 # --- test_crypto_ecc: ECC point arithmetic and ECDSA ---
 add_executable(test_crypto_ecc test_crypto_ecc.c)
 target_link_libraries(test_crypto_ecc PRIVATE eos_crypto)
