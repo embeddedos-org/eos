@@ -7,7 +7,8 @@
 # The core runs in secure state. The kernel needs nothing from TrustZone.
 #
 # Consumed by `ebuild sim --platform qemu_cortex_m33` and by
-# .github/workflows/build.yml. Paths are relative to the eos repository root.
+# .github/workflows/ci.yml (was build.yml). Paths are relative to the eos
+# repository root.
 schema: 1
 qemu:
   binary: qemu-system-arm
