@@ -618,38 +618,34 @@ static int cmd_clean(const CliArgs *args) {
     EosResult res = eos_config_load(&cfg, args->config_path);
 
     /* Copied so trailing separators can be dropped: "out/" would make rm
-       follow a symlink named out that "out" removes as a link. The string
-       checked below is the one the delete is given. */
+       follow a symlink named out that "out" removes as a link. */
     static char build_dir[EOS_MAX_PATH];
     snprintf(build_dir, sizeof(build_dir), "%s",
              (res == EOS_OK && cfg.workspace.build_dir[0])
                  ? cfg.workspace.build_dir : ".eos/build");
     size_t bd_len = strlen(build_dir);
-    while (bd_len > 1 && (build_dir[bd_len - 1] == '/' || build_dir[bd_len - 1] == '\\'))
+    while (bd_len > 1 && eos_clean_is_sep(build_dir[bd_len - 1]))
         build_dir[--bd_len] = '\0';
 
-    /* The project root is the config file's directory. */
+    /* The project root is the config file's directory, and build_dir is
+       relative to it. */
     static char root_dir[EOS_MAX_PATH];
-    snprintf(root_dir, sizeof(root_dir), "%s", args->config_path);
-    size_t rd_len = strlen(root_dir);
-    while (rd_len > 0 && root_dir[rd_len - 1] != '/' && root_dir[rd_len - 1] != '\\')
-        rd_len--;
-    if (rd_len == 0) {
-        snprintf(root_dir, sizeof(root_dir), "%s", ".");
-    } else {
-        root_dir[rd_len > 1 ? rd_len - 1 : rd_len] = '\0';   /* keep "/" */
+    if (eos_clean_root_dir(args->config_path, root_dir, sizeof(root_dir)) != 0) {
+        EOS_ERROR("Refusing to clean: config path is too long (%u bytes or more)",
+                  (unsigned)sizeof(root_dir));
+        return 1;
     }
-
-    EOS_INFO("Cleaning build artifacts: %s", build_dir);
 
     /* build_dir comes from the project's eos.yaml, so it is the project's
        author, not the user, who picks what this deletes. Delete only a
-       directory inside the project; see clean_path.h. */
-    switch (eos_clean_path_check(build_dir, root_dir)) {
+       directory inside the project; see clean_path.h. The path removed is
+       the one the check returns. */
+    static char target[EOS_MAX_PATH];
+    switch (eos_clean_path_check(build_dir, root_dir, target, sizeof(target))) {
     case EOS_CLEAN_OK:
         break;
     case EOS_CLEAN_ABSENT:
-        EOS_INFO("Nothing to clean");
+        EOS_INFO("Nothing to clean: %s", target);
         return 0;
     default:
         EOS_ERROR("Refusing to remove '%s': workspace.build_dir must be a "
@@ -658,8 +654,10 @@ static int cmd_clean(const CliArgs *args) {
         return 1;
     }
 
+    EOS_INFO("Cleaning build artifacts: %s", target);
+
     if (args->dry_run) {
-        EOS_INFO("  (dry-run) Would remove: %s", build_dir);
+        EOS_INFO("  (dry-run) Would remove: %s", target);
         return 0;
     }
 
@@ -669,10 +667,10 @@ static int cmd_clean(const CliArgs *args) {
        mistaken for flags. */
 #ifdef _WIN32
     /* No shell on Windows either: remove the tree in-process via Win32. */
-    int rc = eos_rmtree_win32(build_dir);
+    int rc = eos_rmtree_win32(target);
 #else
     char *const rm_argv[] = { "rm", "-rf", "--",
-                              (char *)build_dir, NULL };
+                              target, NULL };
     int rc = eos_exec_argv("rm", rm_argv);
 #endif
     if (rc == 0) {

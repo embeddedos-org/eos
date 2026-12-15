@@ -4,6 +4,7 @@
 #include "clean_path.h"
 
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -15,13 +16,24 @@
 
 #define CLEAN_PATH_MAX 4096
 
-static int is_sep(char c) {
+int eos_clean_is_sep(char c) {
+#ifdef _WIN32
     return c == '/' || c == '\\';
+#else
+    /* On POSIX a backslash is an ordinary filename character. Treating it
+     * as a separator here while rm treats it as part of a name would make
+     * the check and the delete name different files. */
+    return c == '/';
+#endif
 }
 
-/* Relative, no component is "." or "..", and no trailing separator. Both
- * separators are treated as separators on every host so a Windows-style
- * config cannot slip a "..\\" past a POSIX check, or the other way round.
+#define is_sep eos_clean_is_sep
+
+/* Relative, no component is "." or "..", and no trailing separator.
+ *
+ * On POSIX a backslash is refused outright: "foo\victim" is one file name
+ * there, and a config written for Windows should fail loudly rather than
+ * name something else.
  *
  * A trailing separator matters because the final component is removed as a
  * link, not followed -- but "link/" makes rm follow it: rm -rf out/ with
@@ -30,6 +42,9 @@ static int is_sep(char c) {
 static int lexically_contained(const char *p) {
     int components = 0;
     if (!p || !p[0]) return 0;
+#ifndef _WIN32
+    if (strchr(p, '\\')) return 0;                    /* foo\victim */
+#endif
     if (is_sep(p[0])) return 0;                       /* /x, \x, \\server */
     if (((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) &&
         p[1] == ':')
@@ -108,19 +123,60 @@ static int is_within(const char *root, const char *child) {
     return child[i] == '\0' || root_ends_sep || is_sep(child[i]);
 }
 
-int eos_clean_path_check(const char *build_dir, const char *root_dir) {
+int eos_clean_root_dir(const char *config_path, char *out, size_t out_sz) {
+    size_t len;
+    if (!config_path || !out || out_sz < 2) return -1;
+    len = strlen(config_path);
+    /* A config path cut short would leave a shorter root -- possibly an
+     * ancestor of the project -- and widen what counts as inside it. */
+    if (len >= out_sz) return -1;
+    memcpy(out, config_path, len + 1);
+    while (len > 0 && !is_sep(out[len - 1])) len--;
+    if (len == 0) {
+        out[0] = '.';
+        out[1] = '\0';
+        return 0;
+    }
+    /* Drop the separator before the file name, but keep a root of "/". */
+    if (len > 1) len--;
+    out[len] = '\0';
+    return 0;
+}
+
+int eos_clean_path_check(const char *build_dir, const char *root_dir,
+                         char *target, size_t target_sz) {
     char parent[CLEAN_PATH_MAX];
     char root_real[CLEAN_PATH_MAX];
     char parent_real[CLEAN_PATH_MAX];
     size_t len;
+    int n;
 
+    if (!target || target_sz == 0) return EOS_CLEAN_REFUSED;
+    target[0] = '\0';
     if (!lexically_contained(build_dir)) return EOS_CLEAN_REFUSED;
+    if (!root_dir || !root_dir[0]) return EOS_CLEAN_REFUSED;
+
+    /* build_dir is relative to the project root, wherever eos was run
+     * from: `eos clean -c proj/eos.yaml` cleans proj/<build_dir>. */
+    if (strcmp(root_dir, ".") == 0)
+        n = snprintf(target, target_sz, "%s", build_dir);
+    else
+        n = snprintf(target, target_sz, "%s%s%s", root_dir,
+                     is_sep(root_dir[strlen(root_dir) - 1]) ? "" : "/",
+                     build_dir);
+    if (n < 0 || (size_t)n >= target_sz) {
+        target[0] = '\0';
+        return EOS_CLEAN_REFUSED;
+    }
 
     /* The parent is what decides where the final component lives: drop
      * the last component (there is no trailing separator by now). */
-    len = strlen(build_dir);
-    if (len >= sizeof(parent)) return EOS_CLEAN_REFUSED;
-    memcpy(parent, build_dir, len + 1);
+    len = strlen(target);
+    if (len >= sizeof(parent)) {
+        target[0] = '\0';
+        return EOS_CLEAN_REFUSED;
+    }
+    memcpy(parent, target, len + 1);
     while (len > 0 && !is_sep(parent[len - 1])) len--;
     while (len > 0 && is_sep(parent[len - 1])) len--;
     if (len == 0) {
@@ -130,9 +186,18 @@ int eos_clean_path_check(const char *build_dir, const char *root_dir) {
         parent[len] = '\0';
     }
 
-    if (!root_dir || !root_dir[0]) return EOS_CLEAN_REFUSED;
-    if (resolve(root_dir, root_real, sizeof(root_real)) != 0) return EOS_CLEAN_REFUSED;
-    if (resolve(parent, parent_real, sizeof(parent_real)) != 0)
-        return (errno == ENOENT) ? EOS_CLEAN_ABSENT : EOS_CLEAN_REFUSED;
-    return is_within(root_real, parent_real) ? EOS_CLEAN_OK : EOS_CLEAN_REFUSED;
+    if (resolve(root_dir, root_real, sizeof(root_real)) != 0) {
+        target[0] = '\0';
+        return EOS_CLEAN_REFUSED;
+    }
+    if (resolve(parent, parent_real, sizeof(parent_real)) != 0) {
+        if (errno == ENOENT) return EOS_CLEAN_ABSENT;
+        target[0] = '\0';
+        return EOS_CLEAN_REFUSED;
+    }
+    if (!is_within(root_real, parent_real)) {
+        target[0] = '\0';
+        return EOS_CLEAN_REFUSED;
+    }
+    return EOS_CLEAN_OK;
 }
