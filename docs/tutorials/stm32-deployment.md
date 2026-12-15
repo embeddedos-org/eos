@@ -329,7 +329,6 @@ screen /dev/tty.usbserial-* 115200
 [  0.010] NET   : Network stack initialized
 [  0.012] KERN  : Scheduler started — 3 tasks ready
 [  0.500] APP   : LED blink task running (LD3=orange, 500 ms period)
-
 [  1.001] APP   : ADC ch0 = 2048 (1.65 V)
 ```
 
