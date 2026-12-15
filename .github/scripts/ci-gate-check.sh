@@ -26,6 +26,13 @@ if [ -z "$results" ] || [ "$results" = "null" ]; then
     exit 1
 fi
 
+# `{}` and `[]` are JSON with no job in them: nothing below would find a
+# failure, and the gate would pass having checked nothing.
+if ! printf '%s' "$results" | jq -e 'type == "object" and length > 0' >/dev/null; then
+    echo "::error::${gate} received no job results; refusing to pass." >&2
+    exit 1
+fi
+
 printf '%s\n' "$results"
 
 bad=$(printf '%s' "$results" | jq -r '

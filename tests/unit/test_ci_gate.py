@@ -349,9 +349,14 @@ def test_gate_script_accepts_only_all_success(results, expected):
     assert _run_gate(json.dumps(results)) == expected
 
 
-@pytest.mark.parametrize("payload", ["", "null"])
+@pytest.mark.parametrize("payload", ["", "null", "{}", "[]"])
 def test_gate_script_refuses_an_empty_context(payload):
-    """No results is not the same as no failures."""
+    """No results is not the same as no failures.
+
+    `{}` and `[]` are valid JSON with no job in them: the script found no
+    job that failed, printed "All jobs succeeded." and passed, having
+    checked nothing.
+    """
     assert _run_gate(payload) == 1
 
 
