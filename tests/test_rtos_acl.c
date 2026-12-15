@@ -91,7 +91,25 @@ static void test_log_refuses_an_unknown_level(void) {
     CHECK(log.count == 0);
     CHECK(eos_rtos_log_record(&log, 1, 0, EOS_RTOS_LOG_FAULT, 1, "x") == 0);
     CHECK(log.count == 1);
-    /* An unchecked min_level from init no longer indexes past the table. */
+    /* An entry whose level is out of range -- record() now refuses one,
+     * but a log restored from memory or built by other code can hold it --
+     * is written as "?", not as whatever lies past the name table. */
+    log.entries[0].level = 9;
+    {
+        const char *path = "test_rtos_acl_log.csv";
+        char line[256] = {0};
+        FILE *f;
+        CHECK(eos_rtos_log_export(&log, path) == 0);
+        f = fopen(path, "r");
+        CHECK(f != NULL);
+        CHECK(fgets(line, sizeof(line), f) != NULL);     /* header */
+        CHECK(fgets(line, sizeof(line), f) != NULL);
+        fclose(f);
+        remove(path);
+        CHECK(strncmp(line, "1,0,?,", 6) == 0);
+    }
+    /* An unchecked min_level from init no longer indexes past the table;
+     * dump goes through the same lookup. */
     eos_rtos_log_init(&log, (EosRtosLogLevel)9);
     eos_rtos_log_dump(&log, 0);
     printf("PASS: unknown log level refused\n");
