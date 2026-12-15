@@ -160,6 +160,12 @@ typedef struct {
     bool               region_valid;
 } sysv_shm_entry_t;
 
+/* A message queue item: mtype, the data, then the length that was sent.
+ * Kernel queue items are fixed-size, so the length has to travel with the
+ * data for eos_msgrcv() to return it. */
+#define SYSV_MSG_LEN_OFFSET (sizeof(long) + EOS_SYSV_MSG_SIZE_MAX)
+#define SYSV_MSG_ITEM_SIZE  (SYSV_MSG_LEN_OFFSET + sizeof(uint32_t))
+
 typedef struct {
     bool               used;
     eos_key_t          key;
@@ -377,8 +383,7 @@ int eos_msgget(eos_key_t key, int msgflg) {
     e->key  = effective_key;
     e->perm = (uint16_t)(msgflg & 0x1FF);
 
-    size_t item_size = sizeof(long) + EOS_SYSV_MSG_SIZE_MAX;
-    if (eos_queue_create(&e->queue, item_size,
+    if (eos_queue_create(&e->queue, SYSV_MSG_ITEM_SIZE,
                          EOS_SYSV_MSG_QUEUE_DEPTH) == EOS_KERN_OK) {
         e->queue_valid = true;
     } else {
@@ -395,9 +400,11 @@ int eos_msgsnd(int msqid, const void *msgp, size_t msgsz, int msgflg) {
     if (!msgp) return -1;
     if (msgsz > EOS_SYSV_MSG_SIZE_MAX) return -1;
 
-    uint8_t buf[sizeof(long) + EOS_SYSV_MSG_SIZE_MAX];
+    uint8_t buf[SYSV_MSG_ITEM_SIZE];
+    uint32_t sent = (uint32_t)msgsz;
     memset(buf, 0, sizeof(buf));
     memcpy(buf, msgp, sizeof(long) + msgsz);
+    memcpy(buf + SYSV_MSG_LEN_OFFSET, &sent, sizeof(sent));
 
     uint32_t timeout = (msgflg & EOS_IPC_NOWAIT) ? EOS_NO_WAIT : EOS_WAIT_FOREVER;
 
@@ -412,7 +419,7 @@ int eos_msgrcv(int msqid, void *msgp, size_t msgsz, long msgtyp, int msgflg) {
     if (!msg_table[msqid].used || !msg_table[msqid].queue_valid) return -1;
     if (!msgp) return -1;
 
-    uint8_t buf[sizeof(long) + EOS_SYSV_MSG_SIZE_MAX];
+    uint8_t buf[SYSV_MSG_ITEM_SIZE];
     uint32_t timeout = (msgflg & EOS_IPC_NOWAIT) ? EOS_NO_WAIT : EOS_WAIT_FOREVER;
 
     if (msgtyp == 0) {
@@ -452,7 +459,10 @@ int eos_msgrcv(int msqid, void *msgp, size_t msgsz, long msgtyp, int msgflg) {
         }
     }
 
-    size_t copy_sz = msgsz < EOS_SYSV_MSG_SIZE_MAX ? msgsz : EOS_SYSV_MSG_SIZE_MAX;
+    /* Only what was sent: the rest of the item is padding. */
+    uint32_t sent;
+    memcpy(&sent, buf + SYSV_MSG_LEN_OFFSET, sizeof(sent));
+    size_t copy_sz = msgsz < sent ? msgsz : sent;
     memcpy(msgp, buf, sizeof(long) + copy_sz);
     return (int)copy_sz;
 }
