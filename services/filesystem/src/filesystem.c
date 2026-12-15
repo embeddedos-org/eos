@@ -21,7 +21,7 @@
  * still points at it. */
 typedef struct { char name[EOS_PATH_MAX]; uint8_t data[BLOCK_SIZE]; uint32_t size, cap; uint8_t in_use, is_dir, unlinked, open_count; } inode_t;
 typedef struct { uint8_t in_use, inode; uint32_t pos, flags; } fd_t;
-typedef struct { uint8_t in_use; int idx; } dir_ctx_t;
+typedef struct { uint8_t in_use; int idx; char path[EOS_PATH_MAX]; } dir_ctx_t;
 
 static inode_t g_inodes[MAX_INODES];
 static fd_t g_fds[EOS_FILE_MAX];
@@ -200,15 +200,36 @@ int eos_fs_mkdir(const char *path) {
 
 eos_dir_t eos_fs_opendir(const char *path) {
     if (!g_init || eos_fs_validate_path(path) != 0) return EOS_DIR_INVALID;
-    for (int i = 0; i < 4; i++) if (!g_dirs[i].in_use) { g_dirs[i].in_use = 1; g_dirs[i].idx = 0; return i; }
+    int n = find_inode(path);
+    if (n < 0 || !g_inodes[n].is_dir) return EOS_DIR_INVALID;
+    for (int i = 0; i < 4; i++) if (!g_dirs[i].in_use) {
+        g_dirs[i].in_use = 1; g_dirs[i].idx = 0;
+        strncpy(g_dirs[i].path, path, EOS_PATH_MAX - 1);
+        g_dirs[i].path[EOS_PATH_MAX - 1] = '\0';
+        return i;
+    }
     return EOS_DIR_INVALID;
+}
+
+/* Is `name` directly inside the directory `dir`? Inodes hold full paths. "/"
+ * also lists itself, as it always has, and names with no leading slash. */
+static int in_directory(const char *dir, const char *name) {
+    if (strcmp(dir, "/") == 0) {
+        if (*name == '/') name++;
+    } else {
+        size_t len = strlen(dir);
+        if (strncmp(name, dir, len) != 0 || name[len] != '/') return 0;
+        name += len + 1;
+    }
+    return strchr(name, '/') == NULL;
 }
 
 int eos_fs_readdir(eos_dir_t d, eos_dirent_t *e) {
     if (d < 0 || d >= 4 || !g_dirs[d].in_use || !e) return -1;
     while (g_dirs[d].idx < MAX_INODES) {
         int i = g_dirs[d].idx++;
-        if (g_inodes[i].in_use && !g_inodes[i].unlinked) {
+        if (g_inodes[i].in_use && !g_inodes[i].unlinked &&
+            in_directory(g_dirs[d].path, g_inodes[i].name)) {
             strncpy(e->name, g_inodes[i].name, EOS_PATH_MAX - 1);
             e->name[EOS_PATH_MAX - 1] = '\0';
             e->size = g_inodes[i].size; e->is_dir = g_inodes[i].is_dir; return 0;
