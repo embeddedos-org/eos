@@ -8,6 +8,7 @@
  */
 
 #include "eos/vxworks_task.h"
+#include "vxworks_ticks.h"
 #include "eos/kernel.h"
 #include "eos/hal.h"
 #include <string.h>
@@ -54,8 +55,7 @@ static uint8_t vxw_priority_to_eos(int vxw_prio)
 
 static uint32_t vxw_ticks_to_ms(int ticks)
 {
-    if (ticks <= 0) return 0;
-    return (uint32_t)ticks * EOS_VXWORKS_TICK_PERIOD_MS;
+    return vxw_ticks_to_ms_sat(ticks);
 }
 
 /* ----------------------------------------------------------------

@@ -8,6 +8,7 @@
  */
 
 #include "eos/vxworks_wd.h"
+#include "vxworks_ticks.h"
 #include "eos/kernel.h"
 #include "eos/hal.h"
 
@@ -124,7 +125,7 @@ STATUS wdStart(WDOG_ID wdId, int delay_ticks,
      */
     eos_swtimer_delete(e->eos_handle);
 
-    uint32_t period_ms = (uint32_t)delay_ticks * EOS_VXWORKS_TICK_PERIOD_MS;
+    uint32_t period_ms = vxw_ticks_to_ms_sat(delay_ticks);
     if (period_ms == 0) period_ms = 1;
 
     eos_swtimer_handle_t th;
