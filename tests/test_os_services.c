@@ -18,6 +18,8 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <signal.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -766,7 +768,9 @@ TEST(test_storage_save_is_owner_only) {
         ASSERT((st.st_mode & 077) == 0);
     }
 #endif
-    /* Save reports a store it could not write. */
+    /* Save reports a store it could not open. A failed write after a
+     * successful open is covered by
+     * test_storage_save_reports_a_failed_write (POSIX). */
     snprintf(ss.store_path, sizeof(ss.store_path), "%s",
              "eos_no_such_dir/eos_storage_test.bin");
     ASSERT(eos_storage_save(&ss) == -1);
@@ -844,6 +848,31 @@ TEST(test_storage_save_tightens_an_existing_store) {
     ASSERT(fstat(fileno(f), &st) == 0);
     fclose(f);
     ASSERT((st.st_mode & 077) == 0);
+    remove(STORE_FIXTURE);
+}
+
+/* save() returned 0 whatever fwrite() and fclose() reported, leaving a
+ * truncated store the next load rejected whole. RLIMIT_FSIZE makes the
+ * write fail after the open succeeds, without needing a full disk. */
+TEST(test_storage_save_reports_a_failed_write) {
+    EosSecureStorage ss;
+    struct rlimit old_lim, lim;
+    void (*old_xfsz)(int);
+    int rc;
+    remove(STORE_FIXTURE);
+    eos_storage_init(&ss, STORE_FIXTURE);
+    ASSERT(eos_storage_set(&ss, "pw", "s3cret", 6) == 0);
+
+    ASSERT(getrlimit(RLIMIT_FSIZE, &old_lim) == 0);
+    lim = old_lim;
+    lim.rlim_cur = 16;                  /* smaller than one stored item */
+    old_xfsz = signal(SIGXFSZ, SIG_IGN); /* fail with EFBIG, do not kill */
+    ASSERT(setrlimit(RLIMIT_FSIZE, &lim) == 0);
+    rc = eos_storage_save(&ss);
+    ASSERT(setrlimit(RLIMIT_FSIZE, &old_lim) == 0);
+    signal(SIGXFSZ, old_xfsz);
+
+    ASSERT(rc == -1);
     remove(STORE_FIXTURE);
 }
 #endif
@@ -957,6 +986,7 @@ int main(void) {
     run_test_ota_download_uses_a_fresh_private_path();
     run_test_ota_install_writes_through_a_symlinked_target();
     run_test_storage_save_tightens_an_existing_store();
+    run_test_storage_save_reports_a_failed_write();
 #endif
     run_test_storage_load_rejects_a_negative_count();
     run_test_storage_load_rejects_bad_items();
