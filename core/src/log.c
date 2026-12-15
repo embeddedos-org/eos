@@ -164,7 +164,35 @@ void eos_log_ring_clear(void) {
     g_ring_count = 0;
 }
 
-static void emit(EosLogLevel level, const char *module, const char *formatted) {
+/* Copy a message for output so that nothing in it can pass for another record
+ * or drive the terminal. Messages carry URLs, paths and peer data. A line
+ * break is kept, since some messages have several lines, but the next line is
+ * indented and so cannot begin with a record's "[". A trailing one is dropped:
+ * the record adds its own. Other control characters become '?'. */
+static void clean_message(char *out, size_t size, const char *in) {
+    size_t len = strlen(in);
+    while (len > 0 && in[len - 1] == '\n') len--;
+
+    size_t n = 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)in[i];
+        if (c == '\n') {
+            if (n + 3 >= size) break;
+            out[n++] = '\n';
+            out[n++] = ' ';
+            out[n++] = ' ';
+            continue;
+        }
+        if (n + 1 >= size) break;
+        out[n++] = ((c < 0x20 && c != '\t') || c == 0x7f) ? '?' : (char)c;
+    }
+    out[n] = '\0';
+}
+
+static void emit(EosLogLevel level, const char *module, const char *raw) {
+    char formatted[256];
+    clean_message(formatted, sizeof(formatted), raw);
+
     char line[256];
     time_t now = time(NULL);
     struct tm *tm_info = localtime(&now);
