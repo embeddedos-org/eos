@@ -88,7 +88,18 @@ void eos_keystore_init(EosKeyStore *ks, const char *path);
 int  eos_keystore_add(EosKeyStore *ks, const char *id, EosKeyType type,
                       const uint8_t *data, size_t len);
 const EosKeyEntry *eos_keystore_find(const EosKeyStore *ks, const char *id);
+/* Persist the store to ks->store_path in the v1 text format, including the
+ * key bytes (hex-encoded on a "data:" line). Returns 0 on success, -1 on a
+ * NULL store, an empty path, an open failure, or any write failure. A torn
+ * write is rejected by eos_keystore_load() rather than read back as a
+ * partial store. */
 int  eos_keystore_save(const EosKeyStore *ks);
+/* Load the store from ks->store_path, replacing any in-memory keys. The
+ * file is parsed strictly: a wrong version header, count mismatch,
+ * malformed line, len/data mismatch, bad hex, out-of-range type, or
+ * duplicate id returns -1 and leaves the store EMPTY -- never half-loaded
+ * and never holding keys from before a failed reload. Returns -1 on a
+ * NULL store, an empty path, or a missing file. */
 int  eos_keystore_load(EosKeyStore *ks);
 void eos_keystore_dump(const EosKeyStore *ks);
 
