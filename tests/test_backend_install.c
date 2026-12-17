@@ -351,6 +351,59 @@ static void test_freertos_install_copies_images(void) {
     assert(file_exists(expected));
 }
 
+/* The callers create the install directory first. On Windows the install line
+ * was "if not exist D mkdir D && copy ...", which cmd.exe reads as
+ * "if not exist D (mkdir D && copy ...)": with D present nothing was copied
+ * and the install still reported EOS_OK. */
+static void check_install_into_existing_dir(void (*init)(EosBackend *),
+                                            const char *name,
+                                            const char *artifact_rel,
+                                            const char *inst_rel,
+                                            const char *installed_rel) {
+    EosBackend b;
+    char build[1024], inst[1024], artifact[2100], existing[2100], expected[2100];
+    char leaf[64];
+    init(&b);
+    snprintf(leaf, sizeof(leaf), "%s-exist-b", name);
+    join(build, sizeof(build), g_root, leaf);
+    snprintf(leaf, sizeof(leaf), "%s-exist-i", name);
+    join(inst, sizeof(inst), g_root, leaf);
+    join(existing, sizeof(existing), inst, inst_rel);
+    make_dirs(existing);
+
+    /* Nothing built: an error, whether or not the directory exists. */
+    make_dirs(build);
+    assert(b.install(&b, build, inst) != EOS_OK);
+
+    join(artifact, sizeof(artifact), build, artifact_rel);
+    write_file(artifact, "artifact");
+    assert(b.install(&b, build, inst) == EOS_OK);
+    join(expected, sizeof(expected), inst, installed_rel);
+    assert(file_exists(expected));
+}
+
+static void test_install_into_an_existing_directory(void) {
+#ifdef _WIN32
+    check_install_into_existing_dir(eos_backend_zephyr_init, "zephyr",
+        "zephyr\\zephyr.bin", ".", "firmware.bin");
+    check_install_into_existing_dir(eos_backend_nuttx_init, "nuttx",
+        "nuttx.bin", ".", "firmware.bin");
+    check_install_into_existing_dir(eos_backend_buildroot_init, "br",
+        "images\\rootfs.bin", ".", "rootfs.bin");
+    check_install_into_existing_dir(eos_backend_cargo_init, "cargo",
+        "target\\release\\app.exe", "bin", "bin\\app.exe");
+#else
+    check_install_into_existing_dir(eos_backend_zephyr_init, "zephyr",
+        "zephyr/zephyr.elf", ".", "firmware.elf");
+    check_install_into_existing_dir(eos_backend_nuttx_init, "nuttx",
+        "nuttx", ".", "firmware.elf");
+    check_install_into_existing_dir(eos_backend_buildroot_init, "br",
+        "images/rootfs.bin", ".", "rootfs.bin");
+    check_install_into_existing_dir(eos_backend_cargo_init, "cargo",
+        "target/release/app", "bin", "bin/app");
+#endif
+}
+
 int main(void) {
     snprintf(g_root, sizeof(g_root), "test_backend_install_tmp_%ld", (long)getpid());
     make_dirs(g_root);
@@ -358,6 +411,7 @@ int main(void) {
 
     TEST(test_cargo_install_missing_artifacts);
     TEST(test_cargo_install_copies_executables);
+    TEST(test_install_into_an_existing_directory);
     TEST(test_zephyr_install_missing_artifacts);
     TEST(test_zephyr_install_copies_elf_fallback);
 #ifndef _WIN32
