@@ -154,6 +154,8 @@ int eos_ota_set_source(EosOtaUpdate *ota, const char *url,
     if (expected_hash != NULL) {
         memcpy(ota->expected_hash, expected_hash, hash_len);
         ota->expected_hash[hash_len] = '\0';
+    } else {
+        ota->expected_hash[0] = '\0';  /* the old digest was the old image's */
     }
     return 0;
 }
