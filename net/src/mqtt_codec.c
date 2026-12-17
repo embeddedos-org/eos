@@ -223,11 +223,24 @@ int eos_mqtt_encode_puback(uint8_t *buf, size_t cap, uint16_t packet_id)
     return total;
 }
 
+/* '#' must be the last character and a level of its own (MQTT-4.7.1-2);
+ * '+' must be a level of its own (MQTT-4.7.1-3). */
+static bool topic_filter_valid(const char *filter)
+{
+    for (const char *p = filter; *p != '\0'; p++) {
+        if (*p != '#' && *p != '+') continue;
+        if (p != filter && p[-1] != '/') return false;
+        if (p[1] != '\0' && (*p == '#' || p[1] != '/')) return false;
+    }
+    return true;
+}
+
 int eos_mqtt_encode_subscribe(uint8_t *buf, size_t cap, uint16_t packet_id,
                               const char *topic, uint8_t qos)
 {
     if (buf == NULL || packet_id == 0) return -1;
     if (topic == NULL || topic[0] == '\0') return -1;
+    if (!topic_filter_valid(topic)) return -1;
     if (qos > 1) return -1;
     size_t topic_field = string_field_size(topic);
     if (topic_field == 0) return -1;
@@ -248,6 +261,7 @@ int eos_mqtt_encode_unsubscribe(uint8_t *buf, size_t cap, uint16_t packet_id,
 {
     if (buf == NULL || packet_id == 0) return -1;
     if (topic == NULL || topic[0] == '\0') return -1;
+    if (!topic_filter_valid(topic)) return -1;
     size_t topic_field = string_field_size(topic);
     if (topic_field == 0) return -1;
     uint32_t body_len = (uint32_t)(2 + topic_field);
