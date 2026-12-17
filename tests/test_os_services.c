@@ -467,6 +467,18 @@ TEST(test_ota_set_source_rejects_a_url_that_does_not_fit) {
     ASSERT(strcmp(ota.url, url) == 0);
 }
 
+/* A digest belongs to the image it was given with. A new source without one
+ * must leave nothing to verify against, so that verify refuses. */
+TEST(test_ota_set_source_without_a_hash_drops_the_old_one) {
+    EosOtaUpdate ota;
+    eos_ota_update_init(&ota);
+    ASSERT(eos_ota_set_source(&ota, "https://example.invalid/a.bin", "aa11") == 0);
+    ASSERT(strcmp(ota.expected_hash, "aa11") == 0);
+    ASSERT(eos_ota_set_source(&ota, "https://example.invalid/b.bin", NULL) == 0);
+    ASSERT(strcmp(ota.url, "https://example.invalid/b.bin") == 0);
+    ASSERT(ota.expected_hash[0] == '\0');
+}
+
 TEST(test_ota_set_source_rejects_a_hash_that_does_not_fit) {
     EosOtaUpdate ota;
     const char *url = "https://example.invalid/fw.bin";
@@ -827,6 +839,7 @@ int main(void) {
     run_test_ota_url_check_accepts_url_characters();
     run_test_ota_set_source_rejects_a_url_that_does_not_fit();
     run_test_ota_set_source_rejects_a_hash_that_does_not_fit();
+    run_test_ota_set_source_without_a_hash_drops_the_old_one();
     run_test_ota_install_copies_the_file_and_runs_nothing();
     run_test_ota_install_refuses_a_missing_source_or_target();
     run_test_storage_load_rejects_a_negative_count();
