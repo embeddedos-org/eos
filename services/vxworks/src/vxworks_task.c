@@ -195,8 +195,20 @@ STATUS taskDelete(TASK_ID tid)
     int slot = vxw_resolve_tid(tid, &h);
     if (slot == -1 && tid != 0) return ERROR;
 
+    /* A task deleting itself (taskDelete(0) or its own id) never comes back
+     * from eos_task_delete(), so its slot has to be released before the
+     * call, as vxw_task_wrapper() does; afterwards is never reached. */
+    bool self = slot >= 0 && s_task_table[slot].eos_handle == h &&
+                h == eos_task_get_current();
+    if (self) {
+        s_task_table[slot].in_use = false;
+    }
+
     int rc = eos_task_delete(h);
-    if (rc != EOS_KERN_OK) return ERROR;
+    if (rc != EOS_KERN_OK) {
+        if (self) s_task_table[slot].in_use = true;
+        return ERROR;
+    }
 
     if (slot >= 0) {
         s_task_table[slot].in_use = false;
