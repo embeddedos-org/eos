@@ -219,10 +219,20 @@ int eos_fs_readdir(eos_dir_t d, eos_dirent_t *e) {
 
 int eos_fs_closedir(eos_dir_t d) { if (d < 0 || d >= 4 || !g_dirs[d].in_use) return -1; g_dirs[d].in_use = 0; return 0; }
 
+/* Inodes carry full paths, so a directory's entries are the names below it. */
+static int dir_has_entries(const char *path) {
+    size_t n = strlen(path);
+    for (int i = 0; i < MAX_INODES; i++)
+        if (g_inodes[i].in_use && !g_inodes[i].unlinked &&
+            strncmp(g_inodes[i].name, path, n) == 0 && g_inodes[i].name[n] == '/') return 1;
+    return 0;
+}
+
 int eos_fs_remove(const char *path) {
     if (!g_init || eos_fs_validate_path(path) != 0) return -1;
     int i = find_inode(path); if (i < 0) return -1;
     if (i == ROOT_INODE) return -1;
+    if (g_inodes[i].is_dir && dir_has_entries(path)) return -1;
     unlink_inode(i); return 0;
 }
 
