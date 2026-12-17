@@ -182,6 +182,28 @@ static void test_config_load_hybrid(void) {
     assert(strcmp(cfg.toolchain.rtos_target, "arm-none-eabi") == 0);
 }
 
+/* A QCOW2 image comes from qemu-img. When qemu-img could not create it,
+ * eos_system_build_image() logged "creating placeholder", created nothing
+ * and returned EOS_OK, so the build reported an image that does not exist.
+ * Success must mean the image is there; without qemu-img it is an error. */
+static void test_qcow2_success_means_an_image(void) {
+    const char *out = "test_qcow2_image.qcow2";
+    EosSystem sys;
+    memset(&sys, 0, sizeof(sys));
+    sys.image_format = EOS_IMG_QCOW2;
+    sys.image_size_mb = 1;
+    strncpy(sys.image_output, out, EOS_MAX_PATH - 1);
+    remove(out);
+
+    EosResult res = eos_system_build_image(&sys);
+    FILE *fp = fopen(out, "rb");
+    int exists = fp != NULL;
+    if (fp) fclose(fp);
+    remove(out);
+
+    assert(res != EOS_OK || exists);
+}
+
 int main(void) {
     printf("\n=== EoS Firmware Tests ===\n\n");
 
@@ -196,6 +218,7 @@ int main(void) {
     TEST(test_firmware_graph_node);
     TEST(test_config_load_rtos);
     TEST(test_config_load_hybrid);
+    TEST(test_qcow2_success_means_an_image);
 
     printf("\n=== Results: %d/%d passed ===\n\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
