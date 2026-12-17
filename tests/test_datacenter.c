@@ -26,6 +26,27 @@ static int tests_passed = 0;
         }                                                         \
     } while (0)
 
+/* Removing a backend shifts the table down but leaves the last slot's bytes.
+ * The next backend added there must not start with the old one's load. */
+static void test_lb_added_backend_has_no_inherited_load(void)
+{
+    printf("test_lb_added_backend_has_no_inherited_load:\n");
+    static EosLoadBalancer lb;
+    eos_lb_init(&lb, EOS_LB_LEAST_CONNECTIONS);
+    eos_lb_add_backend(&lb, "a", 80, 1);
+    int b = eos_lb_add_backend(&lb, "b.example.internal", 80, 1);
+    lb.backends[b].active_conns = 7;
+    lb.backends[b].total_requests = 9;
+    ASSERT(eos_lb_remove_backend(&lb, "b.example.internal") == 0, "backend b removed");
+
+    int c = eos_lb_add_backend(&lb, "c", 81, 2);
+    ASSERT(c == 1, "backend c takes the freed slot");
+    ASSERT(lb.backends[c].active_conns == 0, "new backend has no connections");
+    ASSERT(lb.backends[c].total_requests == 0, "new backend has no requests");
+    ASSERT(strcmp(lb.backends[c].addr, "c") == 0 && lb.backends[c].port == 81 &&
+           lb.backends[c].weight == 2 && lb.backends[c].healthy, "new backend is configured");
+}
+
 /* eos_raid_rebuild() indexed disks[] with ids it had only checked for < 0,
  * so an id past the array wrote outside it. The array is allocated to its
  * exact size so a sanitizer build reports any stray write precisely. */
@@ -74,6 +95,7 @@ static void test_raid6_capacity_small_array(void)
 int main(void)
 {
     printf("=== EoS Datacenter Tests ===\n\n");
+    test_lb_added_backend_has_no_inherited_load();
     test_raid_rebuild_rejects_bad_ids();
     test_raid6_capacity_small_array();
     printf("\n%d/%d assertions passed\n", tests_passed, tests_run);
