@@ -175,6 +175,26 @@ static void test_fs_remove_rename(void) {
     printf("[PASS] fs remove/rename\n");
 }
 
+/* Removing a directory must not orphan what is inside it. */
+static void test_fs_remove_refuses_non_empty_dir(void) {
+    eos_fs_init(NULL);
+    assert(eos_fs_mkdir("/d") == 0);
+    eos_file_t fd = eos_fs_open("/d/f", EOS_O_CREATE | EOS_O_WRITE);
+    assert(fd != EOS_FILE_INVALID);
+    eos_fs_close(fd);
+    /* A sibling whose name merely starts with the directory's is not in it. */
+    assert(eos_fs_mkdir("/dd") == 0);
+
+    assert(eos_fs_remove("/d") == -1);
+    assert(eos_fs_exists("/d") && eos_fs_exists("/d/f"));
+
+    assert(eos_fs_remove("/d/f") == 0);
+    assert(eos_fs_remove("/d") == 0);
+    assert(!eos_fs_exists("/d") && eos_fs_exists("/dd"));
+    eos_fs_deinit();
+    printf("[PASS] fs remove refuses a non-empty directory\n");
+}
+
 static void test_fs_format(void) {
     eos_fs_init(NULL);
     eos_fs_open("/f.txt", EOS_O_CREATE | EOS_O_WRITE);
@@ -482,6 +502,7 @@ int main(void) {
     test_fs_sparse_write_zero_fills_gap();
     test_fs_dir();
     test_fs_remove_rename();
+    test_fs_remove_refuses_non_empty_dir();
     test_fs_format();
     test_fs_remove_with_open_fd_does_not_alias();
     test_fs_unlinked_inode_is_reclaimed_on_close();
@@ -493,6 +514,6 @@ int main(void) {
     test_fs_open_does_not_leak_inode_when_fds_exhausted();
     test_fs_readdir_terminates_longest_name();
     test_fs_access_flags_enforced();
-    printf("=== ALL FS TESTS PASSED (19/19) ===\n");
+    printf("=== ALL FS TESTS PASSED (20/20) ===\n");
     return 0;
 }
