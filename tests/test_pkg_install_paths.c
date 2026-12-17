@@ -487,6 +487,42 @@ TEST(test_install_fails_cleanly_when_the_binary_cannot_be_created)
     ASSERT(eos_test_rmdir(APPS_DIR "/" GOOD_ID "/" GOOD_NAME) == 0);
 }
 
+/* An administrator disables a package so that it cannot be run. update()
+ * replaced the package by remove() + install(), and install() records every
+ * package as INSTALLED, so updating a disabled package silently re-enabled
+ * it: run() then launched the new version. The disabled state belongs to the
+ * package_id, not to one version of it, and must survive the update -- in
+ * memory and in the database a later invocation loads. */
+TEST(test_update_keeps_a_disabled_package_disabled)
+{
+    eapp_db_t db;
+    eapp_db_t reloaded;
+    eapp_package_t *pkg;
+    fresh_db(&db);
+    write_eapp_with_strings(GOOD_NAME, GOOD_ID);
+
+    ASSERT(eos_pkg_install(&db, EAPP_PATH) == 0);
+    ASSERT(eos_pkg_disable(&db, GOOD_ID) == 0);
+
+    ASSERT(eos_pkg_update(&db, EAPP_PATH) == 0);
+    pkg = eos_pkg_find(&db, GOOD_ID);
+    ASSERT(pkg != NULL);
+    ASSERT(pkg->state == EAPP_STATE_DISABLED);
+    ASSERT(eos_pkg_run(&db, GOOD_ID, 0, NULL) != 0);
+
+    ASSERT(eos_pkg_init(&reloaded, APPS_DIR) == 0);
+    pkg = eos_pkg_find(&reloaded, GOOD_ID);
+    ASSERT(pkg != NULL);
+    ASSERT(pkg->state == EAPP_STATE_DISABLED);
+
+    /* An enabled package is still INSTALLED after an update. */
+    ASSERT(eos_pkg_enable(&db, GOOD_ID) == 0);
+    ASSERT(eos_pkg_update(&db, EAPP_PATH) == 0);
+    pkg = eos_pkg_find(&db, GOOD_ID);
+    ASSERT(pkg != NULL);
+    ASSERT(pkg->state == EAPP_STATE_INSTALLED);
+}
+
 /* The control: the same signed payload under a plain reverse-DNS id and a
  * name with every allowed punctuation character installs where it should. */
 TEST(test_install_accepts_a_plain_name)
@@ -517,6 +553,7 @@ int main(void)
     run_test_load_db_drops_a_record_that_would_reach_a_shell();
     run_test_remove_deletes_the_package_tree_and_nothing_else();
     run_test_install_fails_cleanly_when_the_binary_cannot_be_created();
+    run_test_update_keeps_a_disabled_package_disabled();
     run_test_install_accepts_a_plain_name();
     clean_fixture();
     printf("%d/%d tests passed\n", tests_passed, tests_run);

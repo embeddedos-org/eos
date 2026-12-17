@@ -1006,6 +1006,11 @@ int eos_pkg_update(eapp_db_t *db, const char *eapp_path)
         return -1;
     }
 
+    /* install() records the new version as INSTALLED. A package the
+     * administrator disabled must not come back enabled because a newer
+     * version of it was installed, so carry the state across. */
+    bool was_disabled = (existing->state == EAPP_STATE_DISABLED);
+
     existing->state = EAPP_STATE_UPDATING;
     eos_pkg_save_db(db);
 
@@ -1021,6 +1026,16 @@ int eos_pkg_update(eapp_db_t *db, const char *eapp_path)
     if (eos_pkg_install(db, eapp_path) != 0) {
         fprintf(stderr, "eos-pkg: failed to install new version — CRITICAL: old version removed\n");
         return -1;
+    }
+
+    if (was_disabled) {
+        eapp_package_t *updated = eos_pkg_find(db, hdr.package_id);
+        if (updated) {
+            updated->state = EAPP_STATE_DISABLED;
+            if (eos_pkg_save_db(db) != 0) {
+                fprintf(stderr, "eos-pkg: warning — failed to save database\n");
+            }
+        }
     }
 
     printf("eos-pkg: updated '%s' from v%u.%u.%u to v%u.%u.%u\n",
