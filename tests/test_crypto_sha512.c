@@ -129,7 +129,7 @@ TEST(test_hex_encoders_match_printf) {
         eos_sha512_hex(d512, hex512);
         ASSERT(hex512[128] == '\0' && hex512[129] == 'X');
         for (int i = 0; i < EOS_SHA512_DIGEST_SIZE; i++) {
-            snprintf(want, sizeof(want), "%02x", d512[i]);
+            snprintf(want, sizeof(want), "%02x", (unsigned int)d512[i]);
             ASSERT(hex512[i * 2] == want[0] && hex512[i * 2 + 1] == want[1]);
         }
     }
@@ -140,7 +140,7 @@ TEST(test_hex_encoders_match_printf) {
         eos_sha256_hex(d256, hex256);
         ASSERT(hex256[64] == '\0' && hex256[65] == 'X');
         for (int i = 0; i < EOS_SHA256_DIGEST_SIZE; i++) {
-            snprintf(want, sizeof(want), "%02x", d256[i]);
+            snprintf(want, sizeof(want), "%02x", (unsigned int)d256[i]);
             ASSERT(hex256[i * 2] == want[0] && hex256[i * 2 + 1] == want[1]);
         }
     }
