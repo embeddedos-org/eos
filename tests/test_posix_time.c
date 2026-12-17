@@ -297,6 +297,33 @@ static void test_sleep_and_timer_take_64bit_timespec(void) {
     printf("[PASS] sleep and timers take the 64-bit timespec\n");
 }
 
+/* POSIX disarms a timer only for an it_value of zero. Half a millisecond is
+ * below the tick, so it rounds up to one, as nanosleep() and usleep() do. */
+static void test_timer_below_a_millisecond_is_armed(void) {
+    timer_t id;
+    assert(timer_create(CLOCK_MONOTONIC, NULL, &id) == 0);
+    struct itimerspec spec = { .it_value = { 0, 500000 } };
+    stub_last_period_ms = 0;
+    assert(timer_settime(id, 0, &spec, NULL) == 0);
+    assert(stub_last_period_ms == 1);
+    assert(!stub_last_auto_reload);
+
+    /* The interval rounds the same way, so the timer stays periodic. */
+    spec.it_interval.tv_nsec = 500000;
+    stub_last_period_ms = 0;
+    assert(timer_settime(id, 0, &spec, NULL) == 0);
+    assert(stub_last_period_ms == 1);
+    assert(stub_last_auto_reload);
+
+    /* Zero still disarms: no new timer is created. */
+    struct itimerspec off = { .it_value = { 0, 0 } };
+    stub_last_period_ms = 0;
+    assert(timer_settime(id, 0, &off, NULL) == 0);
+    assert(stub_last_period_ms == 0);
+    assert(timer_delete(id) == 0);
+    printf("[PASS] a timer below a millisecond is armed\n");
+}
+
 int main(void) {
     test_timespec_is_64_bit();
     test_rtc_2038_boundary();
@@ -306,6 +333,7 @@ int main(void) {
     test_clock_gettime_full_tick_range();
     test_timespec_beyond_tick_range();
     test_sleep_and_timer_take_64bit_timespec();
+    test_timer_below_a_millisecond_is_armed();
     printf("All test_posix_time tests passed.\n");
     return 0;
 }
