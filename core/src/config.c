@@ -44,6 +44,18 @@ static int indent_level(const char *line) {
  * exceeding EOS_MAX_PACKAGES, so both ends have to be checked. */
 #define PKG_IDX_VALID(i) ((i) >= 0 && (i) < EOS_MAX_PACKAGES)
 
+/* A YAML scalar may be written in quotes -- version: "1.0.0", provider:
+ * 'zephyr' -- and the quotes are YAML syntax, not part of the value. Strip
+ * one matching pair in place. Escape sequences inside the quotes are not
+ * interpreted; none of the values eos.yaml carries need them. */
+static void unquote(char *s) {
+    size_t n = strlen(s);
+    if (n >= 2 && (s[0] == '"' || s[0] == '\'') && s[n - 1] == s[0]) {
+        memmove(s, s + 1, n - 2);
+        s[n - 2] = '\0';
+    }
+}
+
 static int parse_kv(const char *line, char *key, size_t ksz, char *val, size_t vsz) {
     const char *colon = strchr(line, ':');
     if (!colon) return -1;
@@ -57,6 +69,7 @@ static int parse_kv(const char *line, char *key, size_t ksz, char *val, size_t v
     while (*v && isspace((unsigned char)*v)) v++;
     strncpy(val, v, vsz - 1);
     val[vsz - 1] = '\0';
+    unquote(val);
 
     char *t = trim(key);
     if (t != key) memmove(key, t, strlen(t) + 1);
@@ -163,6 +176,7 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
             char *item = trim(trimmed + 1);
 
             if (section == SEC_LAYERS) {
+                unquote(item);
                 if (cfg->layer_count < EOS_MAX_LAYERS) {
                     strncpy(cfg->layers[cfg->layer_count], item, EOS_MAX_PATH - 1);
                     cfg->layer_count++;
@@ -196,6 +210,7 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
                     }
                 } else if (section == SEC_PKG_DEPS &&
                            pkg_idx >= 0 && pkg_idx < EOS_MAX_PACKAGES) {
+                    unquote(item);
                     if (cfg->packages[pkg_idx].dep_count < EOS_MAX_DEPS) {
                         strncpy(cfg->packages[pkg_idx].deps[cfg->packages[pkg_idx].dep_count],
                                 item, EOS_MAX_NAME - 1);

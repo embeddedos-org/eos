@@ -563,6 +563,78 @@ static void test_config_load_option_overflow(void) {
     remove("test_eos_opt_overflow.yaml");
 }
 
+/* YAML lets any scalar be quoted, and the quotes are syntax, not part of
+ * the value. The parser kept them: provider: "zephyr" did not name Zephyr
+ * (the unknown-name fallback picked FreeRTOS), image_format: "qcow2" left
+ * the image raw, and a quoted version or option value carried literal
+ * quote characters into paths and command lines. */
+static void test_config_quoted_scalars(void) {
+    printf("test_config_quoted_scalars:\n");
+    static EosConfig cfg;
+
+    FILE *fp = create_test_config_file("test_eos_quoted.yaml");
+    if (!fp) {
+        printf("  SKIP: cannot create test config file\n");
+        return;
+    }
+    fprintf(fp, "project:\n");
+    fprintf(fp, "  name: \"quoted-project\"\n");
+    fprintf(fp, "  version: '1.2.3'\n");
+    fprintf(fp, "layers:\n");
+    fprintf(fp, "  - \"layers/core\"\n");
+    fprintf(fp, "packages:\n");
+    fprintf(fp, "  - name: \"zlib\"\n");
+    fprintf(fp, "    version: \"1.3\"\n");
+    fprintf(fp, "    build:\n");
+    fprintf(fp, "      type: \"make\"\n");
+    fprintf(fp, "    deps:\n");
+    fprintf(fp, "      - 'libc'\n");
+    fprintf(fp, "    options:\n");
+    fprintf(fp, "      BUILD_TESTS: \"OFF\"\n");
+    fprintf(fp, "system:\n");
+    fprintf(fp, "  kind: \"hybrid\"\n");
+    fprintf(fp, "  image_format: \"qcow2\"\n");
+    fprintf(fp, "  rtos:\n");
+    fprintf(fp, "    - provider: \"zephyr\"\n");
+    fprintf(fp, "      board: 'nrf52840dk'\n");
+    fprintf(fp, "  rootfs:\n");
+    fprintf(fp, "    hostname: \"gw\"\n");
+    fclose(fp);
+
+    EosResult res = eos_config_load(&cfg, "test_eos_quoted.yaml");
+    ASSERT(res == EOS_OK, "config with quoted scalars loads");
+    ASSERT(strcmp(cfg.project.name, "quoted-project") == 0,
+           "double quotes are not part of the project name");
+    ASSERT(strcmp(cfg.project.version, "1.2.3") == 0,
+           "single quotes are not part of the version");
+    ASSERT(cfg.layer_count == 1 && strcmp(cfg.layers[0], "layers/core") == 0,
+           "a quoted list item is unquoted");
+    ASSERT(cfg.package_count == 1 && strcmp(cfg.packages[0].name, "zlib") == 0,
+           "a quoted package name is unquoted");
+    ASSERT(strcmp(cfg.packages[0].version, "1.3") == 0,
+           "a quoted package version is unquoted");
+    ASSERT(cfg.packages[0].build_type == EOS_BUILD_MAKE,
+           "a quoted build type is recognised");
+    ASSERT(cfg.packages[0].dep_count == 1 &&
+           strcmp(cfg.packages[0].deps[0], "libc") == 0,
+           "a quoted dependency is unquoted");
+    const char *opt = eos_package_option_get(&cfg.packages[0], "BUILD_TESTS");
+    ASSERT(opt && strcmp(opt, "OFF") == 0, "a quoted option value is unquoted");
+    ASSERT(cfg.system.kind == EOS_SYSTEM_HYBRID, "a quoted system kind is recognised");
+    ASSERT(cfg.system.image_format == EOS_IMG_QCOW2,
+           "a quoted image format is recognised");
+    ASSERT(cfg.system.rtos_count == 1 &&
+           cfg.system.rtos[0].provider == EOS_RTOS_ZEPHYR,
+           "a quoted RTOS provider is recognised");
+    ASSERT(strcmp(cfg.system.rtos[0].board, "nrf52840dk") == 0,
+           "a quoted board is unquoted");
+    ASSERT(strcmp(cfg.system.rootfs.hostname, "gw") == 0,
+           "a quoted hostname is unquoted");
+
+    eos_config_dispose(&cfg);
+    remove("test_eos_quoted.yaml");
+}
+
 int main(void) {
     eos_log_set_level(EOS_LOG_ERROR);
 
@@ -578,6 +650,7 @@ int main(void) {
     test_package_option_accessors();
     test_config_load_option_overflow();
     test_lockfile_freshness();
+    test_config_quoted_scalars();
 
     printf("\n=== Results: %d/%d passed ===\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
