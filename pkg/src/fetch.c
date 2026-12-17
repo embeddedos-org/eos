@@ -134,9 +134,33 @@ static EosResult compute_file_sha256(const char *path, char *hex_out) {
  * the tarball digest check entirely. Anchor it: a git URL ends in ".git", or
  * has ".git" immediately before the fragment or query, or carries a git
  * scheme. */
+static int ends_with(const char *s, size_t len, const char *suffix) {
+    size_t n = strlen(suffix);
+    return len >= n && memcmp(s + len - n, suffix, n) == 0;
+}
+
+/* True when the last path component of url -- before any query or
+ * fragment -- is an archive this file knows how to extract. */
+static int url_names_archive(const char *url) {
+    size_t len = strcspn(url, "?#");
+    const char *base = url;
+    for (size_t i = 0; i < len; i++)
+        if (url[i] == '/') base = url + i + 1;
+    len -= (size_t)(base - url);
+    return ends_with(base, len, ".tar.gz") || ends_with(base, len, ".tgz") ||
+           ends_with(base, len, ".tar.xz") || ends_with(base, len, ".tar.bz2") ||
+           ends_with(base, len, ".zip");
+}
+
 static int is_git_url(const char *url) {
     if (strncmp(url, "git://", 6) == 0 || strncmp(url, "git@", 4) == 0)
         return 1;
+
+    /* cgit serves release archives under the repository path,
+     * .../linux.git/snapshot/linux-6.8.tar.gz: ".git/" there names the
+     * repository the archive came from, and the URL is an archive. */
+    if (url_names_archive(url))
+        return 0;
 
     const char *dotgit = strstr(url, ".git");
     while (dotgit) {
