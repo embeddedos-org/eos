@@ -206,6 +206,54 @@ static void test_pkg_option_add_size_limits(void) {
     PASS("pkg option_add size limits");
 }
 
+/* eos_pkg_option_get() walks the key\0value\0 pairs once. It must still
+ * agree with eos_pkg_option_at() for every key, return the first of
+ * duplicate keys, honour options_off into a shared table, and treat an
+ * empty value as present. */
+static void test_pkg_option_get_matches_option_at(void) {
+    EosPackage pkg;
+    memset(&pkg, 0, sizeof(pkg));
+    char key[EOS_MAX_NAME], value[EOS_MAX_NAME];
+    for (int i = 0; i < EOS_MAX_OPTIONS - 3; i++) {
+        snprintf(key, sizeof(key), "key_%d", i);
+        snprintf(value, sizeof(value), "value-%d-%s", i, i % 2 ? "odd" : "even");
+        assert(eos_pkg_option_add(&pkg, key, value) == EOS_OK);
+    }
+    assert(eos_pkg_option_add(&pkg, "key_3", "shadowed") == EOS_OK);
+    assert(eos_pkg_option_add(&pkg, "empty", "") == EOS_OK);
+    assert(eos_pkg_option_add(&pkg, "", "empty-key") == EOS_OK);
+
+    for (int i = 0; i < eos_pkg_option_count(&pkg); i++) {
+        const EosKeyValue *kv = eos_pkg_option_at(&pkg, i);
+        char k[EOS_MAX_NAME], v[EOS_MAX_PATH];
+        snprintf(k, sizeof(k), "%s", kv->key);
+        snprintf(v, sizeof(v), "%s", kv->value);
+        const char *got = eos_pkg_option_get(&pkg, k);
+        assert(got);
+        if (strcmp(k, "key_3") != 0) assert(strcmp(got, v) == 0);
+    }
+    assert(strcmp(eos_pkg_option_get(&pkg, "key_3"), "value-3-odd") == 0);
+    assert(strcmp(eos_pkg_option_get(&pkg, "empty"), "") == 0);
+    assert(strcmp(eos_pkg_option_get(&pkg, ""), "empty-key") == 0);
+    assert(eos_pkg_option_get(&pkg, "key_") == NULL);
+    assert(eos_pkg_option_get(&pkg, "key_00") == NULL);
+    assert(eos_pkg_option_get(&pkg, NULL) == NULL);
+    assert(eos_pkg_option_get(NULL, "key_0") == NULL);
+    eos_pkg_options_dispose(&pkg);
+    assert(eos_pkg_option_get(&pkg, "key_0") == NULL);
+
+    /* A borrowed table: this package's pairs start at options_off. */
+    static const char table[] = "a\0one\0b\0two\0a\0three\0c\0four\0";
+    memset(&pkg, 0, sizeof(pkg));
+    pkg.options_table = table;
+    pkg.options_off = 12; /* past "a\0one\0b\0two\0" */
+    pkg.option_count = 2;
+    assert(strcmp(eos_pkg_option_get(&pkg, "a"), "three") == 0);
+    assert(strcmp(eos_pkg_option_get(&pkg, "c"), "four") == 0);
+    assert(eos_pkg_option_get(&pkg, "b") == NULL);
+    PASS("pkg option_get matches option_at");
+}
+
 /* #148 Step 2b size guard: the set must stay within the measured
  * post-2b size. Ratchet down only, in the commit that shrinks it
  * (the test_config_size.c rule, applied to EosPackageSet). */
@@ -226,6 +274,7 @@ int main(void) {
     test_package_from_config_carries_options();
     test_pkg_option_add_cap();
     test_pkg_option_add_size_limits();
+    test_pkg_option_get_matches_option_at();
     test_package_set_size_guard();
     printf("\n=== ALL %d PACKAGE TESTS PASSED ===\n", passed);
     return 0;
