@@ -182,12 +182,12 @@ static int16_t scale(int16_t v)
     return (int16_t)((int32_t)v * s_volume / 100);
 }
 
-/* Time for @p words FIFO words at the current rate, doubled, plus 10 ms. */
-static uint32_t i2s_timeout_cycles(size_t words)
+/* Time for @p words FIFO words at the current rate, doubled, plus 10 ms.
+ * 64-bit: a buffer of more than about 9 s needs more than 2^32 cycles. */
+static uint64_t i2s_timeout_cycles(size_t words)
 {
     uint64_t us = (uint64_t)words * 1000000U / (2U * s_rate) * 2U + 10000U;
-    return us * (ESP32_CPU_HZ / 1000000U) > UINT32_MAX ? UINT32_MAX
-                                                       : (uint32_t)(us * (ESP32_CPU_HZ / 1000000U));
+    return us * (ESP32_CPU_HZ / 1000000U);
 }
 
 int eos_audio_play(uint8_t id, const uint8_t *data, size_t len)
@@ -196,15 +196,22 @@ int eos_audio_play(uint8_t id, const uint8_t *data, size_t len)
     size_t samples = len / 2U;
     size_t words = samples * (s_channels == 1U ? 2U : 1U);
     size_t total = words + 2U;                 /* + the closing zero frame */
-    uint32_t limit = i2s_timeout_cycles(total);
-    uint32_t t0 = eos_esp32_ccount();
+    /* Elapsed cycles are summed from wrap-safe deltas, as in
+     * eos_audio_record(): CCOUNT wraps every 17.9 s at 240 MHz, and a single
+     * now - t0 compared against a limit clamped to UINT32_MAX could never
+     * expire, so a stalled transmitter hung a long play forever. */
+    uint64_t limit = i2s_timeout_cycles(total), elapsed = 0;
+    uint32_t last = eos_esp32_ccount();
     size_t w = 0;
     while (w < total) {
         /* TX_PUT_DATA: fewer than FIFO_DATA_NUM words queued, so at least
          * 64 - 32 = 32 fit. */
         REG32(I2S_INT_CLR) = INT_TX_PUT_DATA;
         if ((REG32(I2S_INT_RAW) & INT_TX_PUT_DATA) == 0U) {
-            if (eos_esp32_ccount() - t0 > limit) return -1;
+            uint32_t now = eos_esp32_ccount();
+            elapsed += now - last;
+            last = now;
+            if (elapsed > limit) return -1;
             continue;
         }
         for (uint32_t k = 0; k < FIFO_DATA_NUM && w < total; k++, w++) {

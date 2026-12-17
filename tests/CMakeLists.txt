@@ -61,6 +61,13 @@ target_include_directories(test_esp32_adc_cal PRIVATE
     ${EoS_SOURCE_DIR}/hal/include)
 add_test(NAME test_esp32_adc_cal COMMAND test_esp32_adc_cal)
 
+# --- test_esp32_i2s: ESP32 audio play gives up on a stalled transmitter ---
+add_executable(test_esp32_i2s test_esp32_i2s.c)
+target_include_directories(test_esp32_i2s PRIVATE
+    ${EoS_SOURCE_DIR}/boards/esp32 ${EoS_SOURCE_DIR}/hal/src/hal_esp32
+    ${EoS_SOURCE_DIR}/hal/include)
+add_test(NAME test_esp32_i2s COMMAND test_esp32_i2s)
+
 # --- test_board_configs: Board YAML schema shape ---
 add_executable(test_board_configs test_board_configs.c)
 add_test(NAME test_board_configs COMMAND test_board_configs boards)
