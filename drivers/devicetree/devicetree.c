@@ -3,6 +3,7 @@
 // ISO/IEC 25000 | ISO/IEC/IEEE 15288:2023
 
 #include "devicetree.h"
+#include <stddef.h>
 #include <string.h>
 #include <stdio.h>
 
@@ -74,7 +75,11 @@ static void dt_cache_string_prop(char *dst, uint32_t dst_sz,
 int eos_dt_parse(EosDeviceTree *dt, const uint8_t *dtb, uint32_t size)
 {
     if (!dt || !dtb || size < EOS_DT_HEADER_SIZE) return -1;
-    memset(dt, 0, sizeof(*dt));
+    /* Clear the tree's own fields but not the node array: that is
+     * EOS_DT_MAX_NODES full nodes (several hundred KiB), and the walk zeroes
+     * each node as it claims it, so only nodes[0..node_count) are ever read. */
+    memset((char *)dt + offsetof(EosDeviceTree, node_count), 0,
+           sizeof(*dt) - offsetof(EosDeviceTree, node_count));
 
     if (be32(dtb) != EOS_DT_MAGIC) return -1;
 
