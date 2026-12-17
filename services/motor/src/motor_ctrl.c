@@ -110,10 +110,11 @@ int eos_motor_ctrl_get_status(uint8_t id, eos_motor_ctrl_status_t *st) {
 }
 
 void eos_motor_ctrl_update(void) {
-    float dt = 1.0f / 1000.0f;
     for (int i = 0; i < EOS_MOTOR_CTRL_MAX; i++) {
         if (!g_m[i].in_use || !g_m[i].status.in_motion) continue;
         motor_t *m = &g_m[i];
+        /* Called at the motor's control rate; 1 kHz when none is set. */
+        float dt = 1.0f / (float)(m->cfg.control_rate_hz ? m->cfg.control_rate_hz : 1000u);
         float speed_err = (float)(m->status.target_speed - m->status.current_speed);
         float out = pid_compute(&m->cfg.pid_speed, speed_err, &m->pid_integral_s, &m->pid_prev_err_s, dt);
         m->status.pid_output = out;

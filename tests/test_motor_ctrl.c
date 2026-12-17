@@ -246,6 +246,35 @@ static void test_motor_trajectory(void) {
     eos_motor_ctrl_deinit();
     PASS("motor trajectory");
 }
+/* Position after one second at a constant 100 steps/s, updating at hz. The
+ * PID output is pinned to 0 after the first tick sets the speed. */
+static int32_t position_after_one_second(uint32_t hz) {
+    eos_motor_ctrl_init();
+    eos_motor_ctrl_config_t cfg = {0};
+    cfg.motor_id = 0;
+    cfg.pid_speed.kp = 10.0f;
+    cfg.pid_speed.output_min = -1000.0f;
+    cfg.pid_speed.output_max = 1000.0f;
+    cfg.encoder_cpr = 1024;
+    cfg.control_rate_hz = hz;
+    assert(eos_motor_ctrl_configure(&cfg) == 0);
+    assert(eos_motor_ctrl_set_speed(0, 100) == 0);
+    for (uint32_t i = 0; i < hz; i++) eos_motor_ctrl_update();
+    eos_motor_ctrl_status_t st;
+    assert(eos_motor_ctrl_get_status(0, &st) == 0);
+    assert(st.current_speed == 100);
+    eos_motor_ctrl_deinit();
+    return st.current_position;
+}
+
+/* The same second of motion covers the same distance at any control rate. */
+static void test_motor_update_uses_control_rate(void) {
+    int32_t fast = position_after_one_second(1000);
+    int32_t slow = position_after_one_second(100);
+    assert(fast >= 99 && fast <= 101);
+    assert(slow >= 99 && slow <= 101);
+    PASS("motor update uses control_rate_hz");
+}
 int main(void) {
     printf("=== EoS Motor Control Tests ===\n");
     test_motor_init();
@@ -262,6 +291,7 @@ int main(void) {
     test_motor_remove();
     test_motor_update();
     test_motor_update_moves_slow_motor();
+    test_motor_update_uses_control_rate();
     test_motor_set_pid();
     test_motor_trajectory();
     printf("\n=== ALL %d MOTOR TESTS PASSED ===\n", passed);
