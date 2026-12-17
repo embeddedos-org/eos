@@ -331,6 +331,7 @@ int eos_lb_init(EosLoadBalancer *lb, EosLbAlgorithm algo) {
 int eos_lb_add_backend(EosLoadBalancer *lb, const char *addr, uint16_t port, uint32_t weight) {
     if (lb->count >= EOS_LB_MAX_BACKENDS) return -1;
     EosLbBackend *b = &lb->backends[lb->count];
+    memset(b, 0, sizeof(*b));  /* the slot may have held a removed backend */
     strncpy(b->addr, addr, 63);
     b->port = port; b->weight = weight; b->healthy = 1;
     return lb->count++;
