@@ -207,6 +207,19 @@ static bool eos_pkg_field_is_component(const char *field, size_t field_sz)
     return true;
 }
 
+/* apps_dir/.eapp_db is the package database, so it cannot also be an install
+ * directory. Case is ignored because some filesystems ignore it. */
+static bool eos_pkg_is_db_file_name(const char *id)
+{
+    static const char db_name[] = ".eapp_db";
+    for (size_t i = 0; i < sizeof(db_name); i++) {
+        char c = id[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        if (c != db_name[i]) return false;
+    }
+    return true;
+}
+
 /* Refuse a header whose name or package_id is not a usable path component.
  * Called before either field is printed, looked up, or joined into a path. */
 static int eos_pkg_check_header_names(const eapp_header_t *hdr)
@@ -214,6 +227,11 @@ static int eos_pkg_check_header_names(const eapp_header_t *hdr)
     if (!eos_pkg_field_is_component(hdr->package_id, sizeof(hdr->package_id))) {
         fprintf(stderr, "eos-pkg: package_id is not a valid name "
                         "(one path component of [A-Za-z0-9._-], terminated)\n");
+        return -1;
+    }
+    if (eos_pkg_is_db_file_name(hdr->package_id)) {
+        fprintf(stderr, "eos-pkg: package_id '.eapp_db' is reserved for the "
+                        "package database\n");
         return -1;
     }
     if (!eos_pkg_field_is_component(hdr->name, sizeof(hdr->name))) {
