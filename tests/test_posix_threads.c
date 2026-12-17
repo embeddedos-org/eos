@@ -274,6 +274,24 @@ static void test_thread_that_runs_before_create_returns_knows_itself(void) {
  * 0 (first use of the table) or the previous occupant's handle, whichever
  * task owns that handle would be identified as this thread by
  * pthread_self() and would have its retval written by pthread_exit(). */
+static void test_a_thread_is_not_taken_for_a_finished_one(void) {
+    reset();
+    stub_task_create_rc = 5;
+    stub_current = 2;
+    stub_preempt_on_create = true;
+
+    /* The first thread runs to completion and is never joined, so its entry
+     * stays active. The kernel then gives its freed task slot to the second. */
+    pthread_t done = 0, th = 0;
+    assert(pthread_create(&done, NULL, dummy_routine, NULL) == 0);
+    stub_current = 2;
+    seen_self = 0xFF;
+    assert(pthread_create(&th, NULL, self_routine, &routine_arg) == 0);
+    assert(done != th);
+    assert(seen_self == th);               /* not the finished thread's id */
+    PASS("a thread that reuses a finished thread's task is not taken for it");
+}
+
 static void test_an_unstarted_slot_identifies_no_task(void) {
     reset();
     /* Occupy slot 0 so the new thread lands in slot 1: pthread_self()
@@ -386,6 +404,7 @@ int main(void) {
     test_wrapper_records_retval_and_signals_the_joiner();
     test_wrapper_frees_a_detached_slot();
     test_thread_that_runs_before_create_returns_knows_itself();
+    test_a_thread_is_not_taken_for_a_finished_one();
     test_an_unstarted_slot_identifies_no_task();
     test_an_unstarted_slot_drops_the_previous_handle();
     test_create_reports_eagain_when_the_kernel_refuses();
