@@ -112,10 +112,62 @@ static void test_file_legacy_unchanged(void) {
     printf("[PASS] crc32_file keeps its old behaviour\n");
 }
 
+/* The bit-at-a-time definitions the table-driven functions replaced. */
+static uint32_t ref_crc32(uint32_t crc, const uint8_t *p, size_t len) {
+    crc = ~crc;
+    for (size_t i = 0; i < len; i++) {
+        crc ^= p[i];
+        for (int j = 0; j < 8; j++)
+            crc = (crc >> 1) ^ ((crc & 1) ? 0xEDB88320u : 0);
+    }
+    return ~crc;
+}
+
+static uint64_t ref_crc64(uint64_t crc, const uint8_t *p, size_t len) {
+    crc = ~crc;
+    for (size_t i = 0; i < len; i++) {
+        crc ^= (uint64_t)p[i];
+        for (int j = 0; j < 8; j++)
+            crc = (crc >> 1) ^ ((crc & 1) ? 0xC96C5795D7870F42ULL : 0);
+    }
+    return ~crc;
+}
+
+static void test_tables_match_bitwise_definition(void) {
+    /* Every single byte value exercises every table entry; then random
+     * buffers of every length up to 300 with random seeds, and the same
+     * buffer fed in two chunks, which must chain to the one-shot value. */
+    uint8_t b;
+    for (unsigned v = 0; v < 256; v++) {
+        b = (uint8_t)v;
+        assert(eos_crc32(0, &b, 1) == ref_crc32(0, &b, 1));
+        assert(eos_crc64(0, &b, 1) == ref_crc64(0, &b, 1));
+    }
+    uint8_t buf[300];
+    uint32_t x = 0x12345678u;
+    for (size_t len = 0; len <= sizeof(buf); len++) {
+        for (size_t i = 0; i < len; i++) {
+            x = x * 1103515245u + 12345u;
+            buf[i] = (uint8_t)(x >> 16);
+        }
+        uint32_t seed32 = x;
+        uint64_t seed64 = ((uint64_t)x << 32) | (x ^ 0xA5A5A5A5u);
+        assert(eos_crc32(seed32, buf, len) == ref_crc32(seed32, buf, len));
+        assert(eos_crc64(seed64, buf, len) == ref_crc64(seed64, buf, len));
+        size_t half = len / 3;
+        assert(eos_crc32(eos_crc32(0, buf, half), buf + half, len - half) ==
+               ref_crc32(0, buf, len));
+        assert(eos_crc64(eos_crc64(0, buf, half), buf + half, len - half) ==
+               ref_crc64(0, buf, len));
+    }
+    printf("[PASS] table-driven crc32/crc64 match the bitwise definition\n");
+}
+
 int main(void) {
     printf("=== CRC tests ===\n");
     test_crc32_check_value();
     test_crc64_check_value();
+    test_tables_match_bitwise_definition();
     test_file_ex_missing();
     test_file_ex_null_args();
     test_file_ex_empty();
