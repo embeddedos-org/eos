@@ -283,9 +283,10 @@ int eos_ima_generate_kernel_params(const EosIma *ima, char *params, size_t param
         return 0;
     }
     const char *mode_str[] = {"off", "fix", "log", "enforce"};
-    snprintf(params, params_sz, "ima_policy=tcb ima_appraise=%s ima_hash=%s",
-             mode_str[ima->mode], ima->algo);
-    return 0;
+    int n = snprintf(params, params_sz,
+                     "ima_policy=tcb ima_appraise=%s ima_hash=%s",
+                     mode_str[ima->mode], ima->algo);
+    return (n < 0 || (size_t)n >= params_sz) ? -1 : 0;
 }
 
 void eos_ima_dump(const EosIma *ima) {
@@ -360,28 +361,28 @@ int eos_dmverity_create(EosDmVerity *dv, const char *image_path,
 }
 
 int eos_dmverity_generate_table(const EosDmVerity *dv, char *table, size_t table_sz) {
-    snprintf(table, table_sz,
-             "0 %llu verity 1 %s %s %u %u %llu 0 %s %s %s",
-             (unsigned long long)(dv->data_blocks * dv->data_block_size / 512),
-             dv->data_device, dv->hash_device,
-             dv->data_block_size, dv->hash_block_size,
-             (unsigned long long)dv->data_blocks,
-             dv->hash_algo, dv->root_hash,
-             dv->salt[0] ? dv->salt : "-");
-    return 0;
+    int n = snprintf(table, table_sz,
+                     "0 %llu verity 1 %s %s %u %u %llu 0 %s %s %s",
+                     (unsigned long long)(dv->data_blocks * dv->data_block_size / 512),
+                     dv->data_device, dv->hash_device,
+                     dv->data_block_size, dv->hash_block_size,
+                     (unsigned long long)dv->data_blocks,
+                     dv->hash_algo, dv->root_hash,
+                     dv->salt[0] ? dv->salt : "-");
+    return (n < 0 || (size_t)n >= table_sz) ? -1 : 0;
 }
 
 int eos_dmverity_generate_kernel_params(const EosDmVerity *dv,
                                         char *params, size_t params_sz) {
-    snprintf(params, params_sz,
-             "dm-mod.create=\"verity,,,ro,0 %llu verity 1 %s %s %u %u %llu 0 %s %s %s\"",
-             (unsigned long long)(dv->data_blocks * dv->data_block_size / 512),
-             dv->data_device, dv->hash_device,
-             dv->data_block_size, dv->hash_block_size,
-             (unsigned long long)dv->data_blocks,
-             dv->hash_algo, dv->root_hash,
-             dv->salt[0] ? dv->salt : "-");
-    return 0;
+    int n = snprintf(params, params_sz,
+                     "dm-mod.create=\"verity,,,ro,0 %llu verity 1 %s %s %u %u %llu 0 %s %s %s\"",
+                     (unsigned long long)(dv->data_blocks * dv->data_block_size / 512),
+                     dv->data_device, dv->hash_device,
+                     dv->data_block_size, dv->hash_block_size,
+                     (unsigned long long)dv->data_blocks,
+                     dv->hash_algo, dv->root_hash,
+                     dv->salt[0] ? dv->salt : "-");
+    return (n < 0 || (size_t)n >= params_sz) ? -1 : 0;
 }
 
 int eos_dmverity_verify(EosDmVerity *dv, const char *image_path) {
