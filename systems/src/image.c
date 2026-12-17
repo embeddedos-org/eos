@@ -117,7 +117,11 @@ EosResult eos_system_build_image(EosSystem *sys) {
                 return result;
             }
             if (result != EOS_OK) {
-                EOS_WARN("  qemu-img not available, creating placeholder");
+                /* No placeholder is written, so nothing exists at
+                 * image_output: report the failure, as TAR does, rather
+                 * than an image that was never created. */
+                EOS_ERROR("  qemu-img failed; no QCOW2 image was created");
+                return EOS_ERR_SYSTEM;
             }
         }
         break;
