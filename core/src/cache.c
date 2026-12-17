@@ -4,6 +4,7 @@
 
 #include "eos/cache.h"
 #include "eos/log.h"
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -23,10 +24,16 @@ void eos_cache_init(EosCache *cache, const char *dir) {
     strncpy(cache->cache_dir, dir, EOS_MAX_PATH - 1);
 }
 
-/* Simple DJB2-based hash for cache keys (not cryptographic — for build cache only) */
+/* Simple DJB2-based hash for cache keys (not cryptographic — for build cache only).
+ *
+ * The digest also fills a lockfile's hash field, and lockfiles are committed
+ * and compared on other hosts, so it must come out the same everywhere. The
+ * state used to be unsigned long: 64 bits on Linux and macOS, 32 on Windows,
+ * and the words built from bits above 31 differed. It is a fixed 64 bits,
+ * which keeps the digests the 64-bit hosts have always produced. */
 void eos_cache_compute_hash(const char *input, size_t len, char *out, size_t out_size) {
-    unsigned long h1 = 5381;
-    unsigned long h2 = 0x9e3779b9;
+    uint64_t h1 = 5381;
+    uint64_t h2 = 0x9e3779b9;
 
     for (size_t i = 0; i < len; i++) {
         h1 = ((h1 << 5) + h1) ^ (unsigned char)input[i];
@@ -34,10 +41,13 @@ void eos_cache_compute_hash(const char *input, size_t len, char *out, size_t out
     }
 
     snprintf(out, out_size, "%08lx%08lx%08lx%08lx%08lx%08lx%08lx%08lx",
-             h1 & 0xFFFFFFFF, h2 & 0xFFFFFFFF,
-             (h1 >> 4) & 0xFFFFFFFF, (h2 >> 4) & 0xFFFFFFFF,
-             (h1 ^ h2) & 0xFFFFFFFF, (h2 ^ h1 >> 8) & 0xFFFFFFFF,
-             (h1 + h2) & 0xFFFFFFFF, (h1 * h2) & 0xFFFFFFFF);
+             (unsigned long)(h1 & 0xFFFFFFFF), (unsigned long)(h2 & 0xFFFFFFFF),
+             (unsigned long)((h1 >> 4) & 0xFFFFFFFF),
+             (unsigned long)((h2 >> 4) & 0xFFFFFFFF),
+             (unsigned long)((h1 ^ h2) & 0xFFFFFFFF),
+             (unsigned long)((h2 ^ h1 >> 8) & 0xFFFFFFFF),
+             (unsigned long)((h1 + h2) & 0xFFFFFFFF),
+             (unsigned long)((h1 * h2) & 0xFFFFFFFF));
 }
 
 static void cache_path(const EosCache *cache, const char *key, char *path, size_t sz) {
