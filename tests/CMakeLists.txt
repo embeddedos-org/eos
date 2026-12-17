@@ -618,6 +618,18 @@ target_include_directories(test_posix_threads PRIVATE
     ${EoS_SOURCE_DIR}/hal/include)
 add_test(NAME test_posix_threads COMMAND test_posix_threads)
 
+# --- test_sysv_msgrcv_type: msgrcv by type finds a later match, keeps order ---
+# #includes the System V emulation source: eos_linux_ipc
+# (EOS_ENABLE_LINUX_IPC) is off by default. Not MSVC: nothing builds this
+# layer there yet.
+if(NOT MSVC)
+    add_executable(test_sysv_msgrcv_type test_sysv_msgrcv_type.c)
+    target_include_directories(test_sysv_msgrcv_type PRIVATE
+        ${EoS_SOURCE_DIR}/services/linux_ipc/include)
+    target_link_libraries(test_sysv_msgrcv_type PRIVATE eos_kernel eos_hal)
+    add_test(NAME test_sysv_msgrcv_type COMMAND test_sysv_msgrcv_type)
+endif()
+
 # --- example_secure_ota: examples/secure-ota must keep compiling ---
 # It includes eos/ota.h and eos/os_services.h together, which failed while
 # both declared eos_ota_init/verify/rollback with different signatures. It
