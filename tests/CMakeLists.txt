@@ -643,6 +643,15 @@ if(TARGET eos)
     set_tests_properties(eos_cli_version PROPERTIES
         PASS_REGULAR_EXPRESSION "EoS v${_eos_version_re} "
     )
+
+    # `eos add` on a config that does not exist yet used to write the bare
+    # package entry with no `project:` or `packages:` key, so eos loaded
+    # zero packages from it. The scratch file lives in the build tree.
+    add_test(NAME eos_cli_add_new_config
+        COMMAND ${CMAKE_COMMAND}
+            -DEOS=$<TARGET_FILE:eos>
+            -DCONFIG=${CMAKE_CURRENT_BINARY_DIR}/eos_cli_add_new/eos.yaml
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/check_cli_add_new_config.cmake)
 endif()
 
 # --- eos_include_guards: no two headers share an include guard ---
