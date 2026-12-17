@@ -281,7 +281,11 @@ static void test_topological_sort_full_graph(void) {
         if (i >= 2 && added < EOS_MAX_EDGES &&
             eos_graph_add_edge(&g, i - 2, i) == EOS_OK) added++;
     }
-    ASSERT(g.edge_count == added, "graph holds the edges that fit");
+    /* Top up with i-3 -> i edges so the graph is at EOS_MAX_EDGES exactly. */
+    for (int i = EOS_MAX_NODES - 1; i >= 3 && added < EOS_MAX_EDGES; i--) {
+        if (eos_graph_add_edge(&g, i - 3, i) == EOS_OK) added++;
+    }
+    ASSERT(g.edge_count == EOS_MAX_EDGES, "graph is filled to EOS_MAX_EDGES");
     ASSERT(eos_graph_topological_sort(&g) == EOS_OK, "full graph sorts");
     int in_order = g.sorted_count == EOS_MAX_NODES;
     for (int i = 0; in_order && i < EOS_MAX_NODES; i++)
