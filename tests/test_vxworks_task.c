@@ -127,6 +127,60 @@ static void test_task_that_ends_inside_create_frees_its_slot(void) {
     PASS("a task that runs and ends inside eos_task_create() frees its slot");
 }
 
+/* taskDelete(0), or taskDelete() of the caller's own id, is how a VxWorks
+ * task ends itself. eos_task_delete() on the running task does not return,
+ * so a slot freed only after that call was never freed at all. */
+static int self_delete_by_zero(int a1, int a2, int a3, int a4, int a5,
+                               int a6, int a7, int a8, int a9, int a10) {
+    (void)a2; (void)a3; (void)a4; (void)a5; (void)a6;
+    (void)a7; (void)a8; (void)a9; (void)a10;
+    body_runs += a1;
+    taskDelete(0);
+    assert(!"taskDelete(0) returned to the task it deleted");
+    return 0;
+}
+
+static int self_delete_by_id(int a1, int a2, int a3, int a4, int a5,
+                             int a6, int a7, int a8, int a9, int a10) {
+    (void)a2; (void)a3; (void)a4; (void)a5; (void)a6;
+    (void)a7; (void)a8; (void)a9; (void)a10;
+    body_runs += a1;
+    taskDelete(taskIdSelf());
+    assert(!"taskDelete(taskIdSelf()) returned to the task it deleted");
+    return 0;
+}
+
+static void test_task_deleting_itself_frees_its_slot(void) {
+    reset();
+    TASK_ID t = taskSpawn("tSelf0", 100, 0, 1024, self_delete_by_zero,
+                          1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    assert(t != TASK_ID_ERROR);
+    eos_task_handle_t h = stub_current;
+    run_task();
+    assert(body_runs == 1);
+    assert(stub_deleted == h);
+    assert(!s_task_table[t - 1].in_use);
+
+    t = taskSpawn("tSelfId", 100, 0, 1024, self_delete_by_id,
+                  1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    assert(t != TASK_ID_ERROR);
+    h = stub_current;
+    run_task();
+    assert(body_runs == 2);
+    assert(stub_deleted == h);
+    assert(!s_task_table[t - 1].in_use);
+
+    /* And the table does not fill up with tasks that ended that way. */
+    for (int i = 0; i < 2 * EOS_VXWORKS_MAX_TASKS; i++) {
+        t = taskSpawn("tSelf", 100, 0, 1024, self_delete_by_zero,
+                      1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        assert(t != TASK_ID_ERROR);
+        run_task();
+    }
+    assert(body_runs == 2 + 2 * EOS_VXWORKS_MAX_TASKS);
+    PASS("a task that deletes itself frees its slot");
+}
+
 static void test_spawn_failure_releases_slot(void) {
     reset();
     TASK_ID t = taskSpawn("tBad", 100, 0, 0, body, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -154,6 +208,7 @@ int main(void) {
     test_returning_entry_ends_its_task();
     test_finished_tasks_do_not_use_up_the_table();
     test_task_that_ends_inside_create_frees_its_slot();
+    test_task_deleting_itself_frees_its_slot();
     test_spawn_failure_releases_slot();
     test_failed_task_creation_releases_slot();
     printf("=== %d passed ===\n", passed);
