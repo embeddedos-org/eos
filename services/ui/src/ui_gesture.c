@@ -227,6 +227,8 @@ void eos_ui_gesture_feed(const eos_touch_point_t *pts, uint8_t count)
                 s_gs.cur_x   = x;
                 s_gs.cur_y   = y;
                 s_gs.down_tick = now;
+                /* A second finger may join and make this a pinch. */
+                s_gs.pinch_id  = pts[0].id;
             }
             break;
 
