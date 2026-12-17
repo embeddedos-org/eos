@@ -89,11 +89,14 @@ int eos_driver_init_all(void)
         /* Only drivers not yet initialised, or whose init failed (a retry).
          * Calling it again on a READY/ACTIVE/SUSPENDED driver -- e.g. a second
          * init_all after a hot-plug register -- re-ran init under an open
-         * device and reset ACTIVE to READY, after which close refused it. */
-        if (driver_table[i] && driver_table[i]->ops->init &&
+         * device and reset ACTIVE to READY, after which close refused it.
+         * init is optional: a driver without one has nothing to set up and
+         * is ready. Skipping it left it UNINIT, so open refused it forever. */
+        if (driver_table[i] &&
             (driver_table[i]->state == EOS_DRV_STATE_UNINIT ||
              driver_table[i]->state == EOS_DRV_STATE_ERROR)) {
-            int rc = driver_table[i]->ops->init(driver_table[i]);
+            int rc = driver_table[i]->ops->init
+                         ? driver_table[i]->ops->init(driver_table[i]) : 0;
             if (rc == 0) {
                 driver_table[i]->state = EOS_DRV_STATE_READY;
             } else {
