@@ -85,15 +85,69 @@ static void test_exit_code_propagates(void) {
 }
 #endif /* _WIN32 */
 
-int main(void) {
 #ifdef _WIN32
+#include <windows.h>
+
+/* Arguments the child must receive exactly as the parent passed them. Each
+   one is split, merged or altered by the child's command-line parser unless
+   eos_exec_argv quotes it. */
+static const char *const verbatim_args[] = {
+    "two words",                 /* a space splits it in two */
+    "",                          /* an empty argument vanishes */
+    "say \"hi\"",                /* quotes are stripped */
+    "x\" \"--injected",          /* a quote can inject a second argument */
+    "C:\\dir with space\\",      /* a trailing backslash eats the quote */
+    "C:\\plain\\path",           /* backslashes not before a quote stay */
+    "tab\there",
+};
+#define N_VERBATIM (sizeof(verbatim_args) / sizeof(verbatim_args[0]))
+
+/* Child mode: exit 0 only if argv[2..] is exactly verbatim_args. */
+static int child_check_args(int argc, char **argv) {
+    if (argc != (int)N_VERBATIM + 2) {
+        printf("child: argc %d, expected %d\n", argc, (int)N_VERBATIM + 2);
+        return 1;
+    }
+    for (size_t i = 0; i < N_VERBATIM; i++) {
+        if (strcmp(argv[i + 2], verbatim_args[i]) != 0) {
+            printf("child: arg %u is [%s], expected [%s]\n",
+                   (unsigned)i, argv[i + 2], verbatim_args[i]);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void test_windows_args_reach_child_verbatim(void) {
+    char self[MAX_PATH];
+    DWORD n = GetModuleFileNameA(NULL, self, sizeof(self));
+    assert(n > 0 && n < sizeof(self));
+    char *argv[N_VERBATIM + 3];
+    argv[0] = self;
+    argv[1] = "--child-check-args";
+    for (size_t i = 0; i < N_VERBATIM; i++)
+        argv[i + 2] = (char *)verbatim_args[i];
+    argv[N_VERBATIM + 2] = NULL;
+    int rc = eos_exec_argv(self, argv);
+    assert(rc == 0 && "child did not receive the arguments verbatim");
+    printf("PASS: arguments reach the child verbatim\n");
+}
+#endif /* _WIN32 */
+
+int main(int argc, char **argv) {
+#ifdef _WIN32
+    if (argc > 1 && strcmp(argv[1], "--child-check-args") == 0)
+        return child_check_args(argc, argv);
+
     /* Windows: _spawnvp path. The no-shell property holds by construction
        (_spawnvp never invokes cmd.exe); POSIX-only probe tests are skipped. */
-    char *const argv[] = { "cmd", "/c", "exit", "0", NULL };
-    int rc = eos_exec_argv("cmd", argv);
+    char *const cmd_argv[] = { "cmd", "/c", "exit", "0", NULL };
+    int rc = eos_exec_argv("cmd", cmd_argv);
     assert(rc == 0);
     printf("PASS: windows spawn works\n");
+    test_windows_args_reach_child_verbatim();
 #else
+    (void)argc; (void)argv;
     test_hostile_arg_not_interpreted();
     test_dollar_paren_not_interpreted();
     test_rm_dashdash_hostile_dir();
