@@ -61,6 +61,13 @@ target_include_directories(test_esp32_adc_cal PRIVATE
     ${EoS_SOURCE_DIR}/hal/include)
 add_test(NAME test_esp32_adc_cal COMMAND test_esp32_adc_cal)
 
+# --- test_esp32_spi: ESP32 SPI master release after a stuck transfer ---
+add_executable(test_esp32_spi test_esp32_spi.c)
+target_include_directories(test_esp32_spi PRIVATE
+    ${EoS_SOURCE_DIR}/boards/esp32 ${EoS_SOURCE_DIR}/hal/src/hal_esp32
+    ${EoS_SOURCE_DIR}/hal/include)
+add_test(NAME test_esp32_spi COMMAND test_esp32_spi)
+
 # --- test_board_configs: Board YAML schema shape ---
 add_executable(test_board_configs test_board_configs.c)
 add_test(NAME test_board_configs COMMAND test_board_configs boards)

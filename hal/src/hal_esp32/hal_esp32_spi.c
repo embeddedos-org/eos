@@ -168,10 +168,20 @@ int esp32_spi_init(const eos_spi_config_t *cfg)
     return 0;
 }
 
+/* A chunk is at most 64 bytes, about 2 ms at the slowest clock this driver
+ * accepts above 1 kHz; a transaction that has not finished in 100 ms will
+ * not. */
+#define SPI_TIMEOUT_MS 100U
+
 void esp32_spi_deinit(uint8_t port)
 {
     if (!port_ok(port) || !s_spi[port].ready) return;
-    while (REG32(SPI_CMD(port)) & CMD_USR) {
+    /* Let a transaction in flight finish, but not forever: one that timed
+     * out in spi_chunk() left CMD_USR set, and an unbounded wait here hung
+     * this deinit and every esp32_spi_init() of the port after it. */
+    uint32_t t0 = eos_esp32_ccount();
+    while ((REG32(SPI_CMD(port)) & CMD_USR) &&
+           eos_esp32_ccount() - t0 <= SPI_TIMEOUT_MS * (ESP32_CPU_HZ / 1000U)) {
     }
     s_spi[port].ready = false;
 }
@@ -189,11 +199,6 @@ uint32_t eos_esp32_spi_get_hz(uint8_t port)
 {
     return port_ok(port) && s_spi[port].ready ? s_spi[port].hz : 0U;
 }
-
-/* A chunk is at most 64 bytes, about 2 ms at the slowest clock this driver
- * accepts above 1 kHz; a transaction that has not finished in 100 ms will
- * not. */
-#define SPI_TIMEOUT_MS 100U
 
 static int spi_chunk(uint8_t p, const uint8_t *tx, uint8_t *rx, size_t n)
 {
