@@ -122,6 +122,40 @@ static void test_config_load(void) {
     remove("test_eos.yaml");
 }
 
+/* Keys under a section the loader does not know used to be read as keys of
+ * the section before it. */
+static void test_config_unknown_section_is_ignored(void) {
+    printf("test_config_unknown_section_is_ignored:\n");
+    static EosConfig cfg;
+
+    FILE *fp = create_test_config_file("test_eos_unknown.yaml");
+    if (!fp) {
+        printf("  SKIP: cannot create test config file\n");
+        return;
+    }
+    fprintf(fp, "project:\n");
+    fprintf(fp, "  name: demo\n");
+    fprintf(fp, "  version: 1.0\n");
+    fprintf(fp, "vendor:\n");
+    fprintf(fp, "  name: acme\n");
+    fprintf(fp, "packages:\n");
+    fprintf(fp, "  - name: zlib\n");
+    fprintf(fp, "    version: 1.3\n");
+    fprintf(fp, "metadata:\n");
+    fprintf(fp, "  version: 9\n");
+    fprintf(fp, "workspace:\n");
+    fprintf(fp, "  backend: cmake\n");
+    fclose(fp);
+
+    ASSERT(eos_config_load(&cfg, "test_eos_unknown.yaml") == EOS_OK, "config loads");
+    ASSERT(strcmp(cfg.project.name, "demo") == 0, "vendor.name is not project.name");
+    ASSERT(cfg.package_count == 1, "one package parsed");
+    ASSERT(strcmp(cfg.packages[0].version, "1.3") == 0,
+           "metadata.version is not the package's version");
+    ASSERT(strcmp(cfg.workspace.backend, "cmake") == 0, "the next known section is read");
+    remove("test_eos_unknown.yaml");
+}
+
 static void test_config_missing_file(void) {
     printf("test_config_missing_file:\n");
     static EosConfig cfg;
@@ -573,6 +607,7 @@ int main(void) {
     test_package_after_dependencies();
     test_dependencies_after_build();
     test_package_keys_after_sub_blocks();
+    test_config_unknown_section_is_ignored();
     test_config_missing_file();
     test_config_load_package_overflow();
     test_package_option_accessors();

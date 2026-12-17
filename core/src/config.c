@@ -228,6 +228,10 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
             if (strcmp(key, "packages") == 0)       { section = SEC_PACKAGES; continue; }
             if (strcmp(key, "system") == 0)         { section = SEC_SYSTEM; continue; }
             if (strcmp(key, "docs") == 0)           { section = SEC_DOCS; continue; }
+            /* A section this loader does not know: its keys are not the
+             * previous section's. The column is checked because indent 0 also
+             * covers a one-space or tab indent. */
+            if (line[0] != ' ' && line[0] != '\t') { section = SEC_NONE; continue; }
         }
 
         /* A key at system's own child indent belongs to system, not to
