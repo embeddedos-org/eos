@@ -63,6 +63,13 @@ static void posix_thread_wrapper(void *arg) {
      * below hits handle 0 or the slot's previous task. The local copy
      * survives a detached slot being reused once it is freed. */
     eos_task_handle_t self = eos_task_get_current();
+
+    /* A finished thread nobody has joined yet keeps its entry, but its task
+     * is gone and the kernel may have given the handle to this thread. Only
+     * one entry may claim it, or the lookups find the finished one. */
+    for (int i = 0; i < EOS_MAX_TASKS; i++)
+        if (posix_thread_table[i].eos_handle == self)
+            posix_thread_table[i].eos_handle = EOS_POSIX_NO_HANDLE;
     entry->eos_handle = self;
 
     entry->retval = entry->start_routine(entry->arg);
