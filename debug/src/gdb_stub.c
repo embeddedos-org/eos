@@ -149,7 +149,7 @@ static void handle_query(EosGdbStub *stub, const char *pkt) {
         send_packet(stub, "m1");
     } else if (strncmp(pkt, "qsThreadInfo", 12) == 0) {
         send_packet(stub, "l");
-    } else if (strncmp(pkt, "qC", 2) == 0) {
+    } else if (strcmp(pkt, "qC") == 0) {
         send_packet(stub, "QC1");
     } else {
         send_packet(stub, "");

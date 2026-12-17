@@ -917,6 +917,25 @@ static void test_coredump_print_full_task_name_stays_in_bounds(void) {
     printf("[PASS] coredump print bounds a full-length task name\n");
 }
 
+/* qCRC:addr,length asks for a memory checksum. The stub does not implement
+ * it, so it gets the empty reply; only the whole packet "qC" asks for the
+ * current thread. */
+static void test_gdb_qcrc_is_not_answered_as_qc(void) {
+    gdb_reset();
+    gdb_push("qCRC:20000000,10");
+    gdb_push("D");
+    gdb_run_authed();
+    assert(!tx_has("QC1"));
+    assert(tx_has("$#00"));
+
+    gdb_reset();
+    gdb_push("qC");
+    gdb_push("D");
+    gdb_run_authed();
+    assert(tx_has("$QC1#"));
+    printf("[PASS] gdb qCRC is not answered as qC\n");
+}
+
 int main(void) {
     printf("=== EoS Debug Tests ===\n");
     test_gdb_init();
@@ -927,6 +946,7 @@ int main(void) {
     test_gdb_write_mem_non_hex_payload();
     test_gdb_write_mem_oversized_len();
     test_gdb_query_roundtrip();
+    test_gdb_qcrc_is_not_answered_as_qc();
     test_gdb_packet_of_the_advertised_size_is_accepted();
     test_gdb_packet_longer_than_advertised_does_not_desync();
     test_gdb_watchpoint_types_are_unsupported();
