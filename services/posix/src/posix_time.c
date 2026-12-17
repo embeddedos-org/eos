@@ -129,6 +129,13 @@ int timer_create(int clockid, struct sigevent *sevp, timer_t *timerid) {
     return 0;
 }
 
+/* Timer periods round up to the tick: only zero means "disarmed" or "not
+ * periodic", and a non-zero time under a millisecond is neither. */
+static uint32_t timer_spec_to_ms(const struct timespec *ts) {
+    uint32_t ms = timespec_to_ms(ts);
+    return (ms == 0 && ts->tv_sec == 0 && ts->tv_nsec > 0) ? 1 : ms;
+}
+
 int timer_settime(timer_t timerid, int flags,
                   const struct itimerspec *new_value,
                   struct itimerspec *old_value) {
@@ -149,8 +156,8 @@ int timer_settime(timer_t timerid, int flags,
 
     te->spec = *new_value;
 
-    uint32_t initial_ms  = timespec_to_ms(&new_value->it_value);
-    uint32_t interval_ms = timespec_to_ms(&new_value->it_interval);
+    uint32_t initial_ms  = timer_spec_to_ms(&new_value->it_value);
+    uint32_t interval_ms = timer_spec_to_ms(&new_value->it_interval);
 
     if (initial_ms == 0) {
         /* Disarm */
