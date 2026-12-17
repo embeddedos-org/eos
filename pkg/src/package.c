@@ -175,6 +175,33 @@ EosResult eos_package_resolve(EosPackageSet *set) {
     return EOS_OK;
 }
 
+/* Name index over the graph's nodes, sorted by (name, id), so each
+ * dependency is found by binary search instead of a strcmp() against every
+ * node. Ties sort by id and the search returns the leftmost match, so a
+ * duplicated name resolves to its first node, as eos_graph_find_node() does. */
+typedef struct {
+    const char *name;
+    int id;
+} NodeKey;
+
+static int node_key_cmp(const void *a, const void *b) {
+    const NodeKey *x = a;
+    const NodeKey *y = b;
+    int c = strcmp(x->name, y->name);
+    if (c != 0) return c;
+    return (x->id > y->id) - (x->id < y->id);
+}
+
+static int node_key_find(const NodeKey *keys, int n, const char *name) {
+    int lo = 0, hi = n;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (strcmp(keys[mid].name, name) < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    return (lo < n && strcmp(keys[lo].name, name) == 0) ? keys[lo].id : -1;
+}
+
 EosResult eos_package_build_graph(const EosPackageSet *set, EosGraph *graph) {
     eos_graph_init(graph);
 
@@ -186,13 +213,21 @@ EosResult eos_package_build_graph(const EosPackageSet *set, EosGraph *graph) {
                                           set->packages[i].build_type, &node_id));
     }
 
+    NodeKey keys[EOS_MAX_NODES];
+    int key_count = graph->node_count;
+    for (int i = 0; i < key_count; i++) {
+        keys[i].name = graph->nodes[i].name;
+        keys[i].id = i;
+    }
+    qsort(keys, (size_t)key_count, sizeof(keys[0]), node_key_cmp);
+
     /* Add dependency edges */
     for (int i = 0; i < set->count; i++) {
         const EosPackage *pkg = &set->packages[i];
-        int to_id = eos_graph_find_node(graph, pkg->name);
+        int to_id = node_key_find(keys, key_count, pkg->name);
 
         for (int d = 0; d < pkg->dep_count; d++) {
-            int from_id = eos_graph_find_node(graph, pkg->deps[d]);
+            int from_id = node_key_find(keys, key_count, pkg->deps[d]);
             if (from_id >= 0 && to_id >= 0) {
                 EOS_CHECK(eos_graph_add_edge(graph, from_id, to_id));
             }

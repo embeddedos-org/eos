@@ -109,6 +109,58 @@ static void test_package_build_type(void) {
     PASS("package build type");
 }
 
+/* eos_package_build_graph() resolves names through a sorted index. Its
+ * edges must be exactly the ones the per-name linear scan produced, in the
+ * same order: unknown deps skipped, a duplicated package name resolving to
+ * its first node. */
+static void test_package_build_graph_matches_linear_lookup(void) {
+    static EosPackageSet set;
+    static EosGraph got, want;
+    unsigned seed = 2026u;
+    for (int round = 0; round < 50; round++) {
+        memset(&set, 0, sizeof(set));
+        int n = 1 + (int)((seed = seed * 1103515245u + 12345u) >> 16) % EOS_MAX_PACKAGES;
+        for (int i = 0; i < n; i++) {
+            EosPackage *pkg = &set.packages[i];
+            /* Every 9th name repeats an earlier one. */
+            int name_id = (i % 9 == 8) ? i / 2 : i;
+            snprintf(pkg->name, sizeof(pkg->name), "pkg-%03d", name_id);
+            pkg->build_type = EOS_BUILD_CMAKE;
+            int deps = (int)((seed = seed * 1103515245u + 12345u) >> 16) % 5;
+            for (int d = 0; d < deps; d++) {
+                int target = (int)((seed = seed * 1103515245u + 12345u) >> 16) % (n + 3);
+                snprintf(pkg->deps[pkg->dep_count++], EOS_MAX_NAME, "pkg-%03d", target);
+            }
+            set.count++;
+        }
+
+        /* Too many edges: both sides must overflow at the same point. */
+        if (eos_package_build_graph(&set, &got) != EOS_OK) got.edge_count = -1;
+
+        eos_graph_init(&want);
+        int ok = 1;
+        for (int i = 0; i < n; i++)
+            eos_graph_add_node(&want, set.packages[i].name, EOS_NODE_PACKAGE,
+                               EOS_BUILD_CMAKE, NULL);
+        for (int i = 0; i < n && ok; i++) {
+            int to = eos_graph_find_node(&want, set.packages[i].name);
+            for (int d = 0; d < set.packages[i].dep_count && ok; d++) {
+                int from = eos_graph_find_node(&want, set.packages[i].deps[d]);
+                if (from >= 0 && to >= 0 && eos_graph_add_edge(&want, from, to) != EOS_OK)
+                    ok = 0;
+            }
+        }
+        if (!ok) want.edge_count = -1;
+
+        assert(got.node_count == want.node_count);
+        assert(got.edge_count == want.edge_count);
+        if (want.edge_count > 0)
+            assert(memcmp(got.edges, want.edges,
+                          sizeof(EosEdge) * (size_t)want.edge_count) == 0);
+    }
+    PASS("package build graph matches linear name lookup");
+}
+
 
 /* #148 Step 2b: conversion interns the config's options into the
  * set-owned string table; they read back through the pkg accessors,
@@ -223,6 +275,7 @@ int main(void) {
     test_package_register_multiple();
     test_package_init_all();
     test_package_build_type();
+    test_package_build_graph_matches_linear_lookup();
     test_package_from_config_carries_options();
     test_pkg_option_add_cap();
     test_pkg_option_add_size_limits();
