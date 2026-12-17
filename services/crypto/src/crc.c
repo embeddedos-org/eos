@@ -11,7 +11,12 @@
  * exactly what the bit-at-a-time loop computes for one input byte. One table
  * lookup replaces those eight shift/xor steps. tests/test_crc.c checks both
  * tables against the bitwise definition, so a mistyped entry fails there.
- * They are const, so on a microcontroller they live in flash (1 KiB + 2 KiB). */
+ * They are const, so on most microcontrollers they live in flash (1 KiB +
+ * 2 KiB). AVR is the exception: avr-gcc copies const data into RAM unless it
+ * is placed with PROGMEM and read with pgm_read_*, and 3 KiB is more RAM
+ * than an ATmega328P has, so AVR keeps the bit-at-a-time loops. */
+#if !defined(__AVR__)
+#define EOS_CRC_USE_TABLES 1
 static const uint32_t crc32_table[256] = {
     0x00000000u, 0x77073096u, 0xee0e612cu, 0x990951bau, 0x076dc419u, 0x706af48fu,
     0xe963a535u, 0x9e6495a3u, 0x0edb8832u, 0x79dcb8a4u, 0xe0d5e91eu, 0x97d2d988u,
@@ -146,13 +151,22 @@ static const uint64_t crc64_table[256] = {
     0xa707db9acf80c06dULL, 0x14299724cc279f02ULL, 0x5383edcd67c06036ULL,
     0xe0ada17364673f59ULL
 };
+#endif
 
 /* IEEE 802.3 CRC-32 with standard polynomial 0xEDB88320 */
 uint32_t eos_crc32(uint32_t crc, const void *data, size_t len) {
     const uint8_t *p = (const uint8_t *)data;
     crc = ~crc;
+#ifdef EOS_CRC_USE_TABLES
     for (size_t i = 0; i < len; i++)
         crc = (crc >> 8) ^ crc32_table[(crc ^ p[i]) & 0xFFu];
+#else
+    for (size_t i = 0; i < len; i++) {
+        crc ^= p[i];
+        for (int j = 0; j < 8; j++)
+            crc = (crc >> 1) ^ ((crc & 1) ? 0xEDB88320 : 0);
+    }
+#endif
     return ~crc;
 }
 
@@ -199,7 +213,15 @@ uint32_t eos_crc32_file(const char *path) {
 uint64_t eos_crc64(uint64_t crc, const void *data, size_t len) {
     const uint8_t *p = (const uint8_t *)data;
     crc = ~crc;
+#ifdef EOS_CRC_USE_TABLES
     for (size_t i = 0; i < len; i++)
         crc = (crc >> 8) ^ crc64_table[(crc ^ p[i]) & 0xFFu];
+#else
+    for (size_t i = 0; i < len; i++) {
+        crc ^= (uint64_t)p[i];
+        for (int j = 0; j < 8; j++)
+            crc = (crc >> 1) ^ ((crc & 1) ? 0xC96C5795D7870F42ULL : 0);
+    }
+#endif
     return ~crc;
 }
