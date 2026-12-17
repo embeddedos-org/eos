@@ -657,7 +657,8 @@ void eos_task_set_current_internal(eos_task_handle_t h)
 
 eos_task_state_t eos_task_get_state(eos_task_handle_t h)
 {
-    if (h >= EOS_MAX_TASKS) return EOS_TASK_DELETED;
+    /* A slot that never held a task is zeroed, which reads as READY. */
+    if (h >= EOS_MAX_TASKS || !g_tasks[h].entry) return EOS_TASK_DELETED;
     return g_tasks[h].state;
 }
 

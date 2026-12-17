@@ -33,6 +33,17 @@ static void test_task_create(void) {
     printf("[PASS] task create\n");
 }
 
+/* A zeroed slot reads as EOS_TASK_READY (0), but there is no task in it. */
+static void test_task_state_of_unused_slot(void) {
+    eos_kernel_init();
+    int h = eos_task_create("t1", test_entry, NULL, 5, 1024);
+    assert(h >= 0 && h + 1 < EOS_MAX_TASKS);
+    assert(eos_task_get_state((eos_task_handle_t)h) == EOS_TASK_READY);
+    assert(eos_task_get_state((eos_task_handle_t)(h + 1)) == EOS_TASK_DELETED);
+    assert(strcmp(eos_task_get_name((eos_task_handle_t)(h + 1)), "invalid") == 0);
+    printf("[PASS] an unused task slot is not READY\n");
+}
+
 static void test_task_create_invalid(void) {
     eos_kernel_init();
     assert(eos_task_create("t", NULL, NULL, 5, 1024) == EOS_KERN_INVALID);
@@ -827,6 +838,7 @@ int main(void) {
     RUN(test_idle_task_is_permanent);
     RUN(test_scheduler_selects_valid_task_and_tracks_stack);
     RUN(test_task_create);
+    RUN(test_task_state_of_unused_slot);
     RUN(test_task_create_invalid);
     RUN(test_task_delete);
     RUN(test_task_delete_frees_stack);
