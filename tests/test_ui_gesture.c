@@ -764,6 +764,33 @@ TEST(test_pinch_endpoint_follows_its_own_finger)
     ASSERT(captured[0].end_x == 100);
 }
 
+/* Fingers rarely land in the same sample. When the second joins the first,
+ * the pinch belongs to the finger that was already down. */
+TEST(test_pinch_joined_by_second_finger_follows_the_first)
+{
+    reset();
+    eos_ui_on_gesture(0xFFFFFFFF, capture_cb, NULL);
+
+    eos_touch_point_t pts[2];
+    s_mock_tick = 10;
+    pts[0] = pt(100, 100, true); pts[0].id = 5;
+    eos_ui_gesture_feed(pts, 1);
+
+    s_mock_tick = 50;
+    pts[1] = pt(200, 100, true); pts[1].id = 6;
+    eos_ui_gesture_feed(pts, 2);
+
+    s_mock_tick = 100;
+    pts[0] = pt(50, 100, true);  pts[0].id = 5;
+    pts[1] = pt(250, 100, true); pts[1].id = 6;
+    eos_ui_gesture_feed(pts, 2);
+
+    ASSERT(capture_count == 1);
+    ASSERT(captured[0].type    == EOS_GESTURE_PINCH_OUT);
+    ASSERT(captured[0].start_x == 100);
+    ASSERT(captured[0].end_x   == 50);
+}
+
 /* ---- pinch_ratio_pct is a change in distance ------------------------ */
 
 /* ui.h documents pinch_ratio_pct as "% distance change". It was applied
@@ -1118,6 +1145,7 @@ int main(void)
     run_test_pinch_below_threshold_no_event();
     run_test_empty_sample_ends_a_touch_from_any_state();
     run_test_pinch_endpoint_follows_its_own_finger();
+    run_test_pinch_joined_by_second_finger_follows_the_first();
     run_test_pinch_ratio_is_a_distance_ratio();
     run_test_extreme_ratio_does_not_overflow_the_threshold();
     run_test_zero_count_noop();
@@ -1129,7 +1157,7 @@ int main(void)
     run_test_multiple_callbacks_selective_delivery();
     run_test_diagonal_dominant_axis();
 
-    tests_run = 35;
+    tests_run = 36;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
