@@ -71,11 +71,42 @@ static void test_raid6_capacity_small_array(void)
     ASSERT(arr.usable_capacity == 2000, "four disks: two disks of data");
 }
 
+/* Weighted round robin spreads requests in proportion to the weights. It
+ * used to send every request to the single heaviest healthy backend, so a
+ * backend of weight 1 next to one of weight 3 got no traffic at all. */
+static void test_lb_weighted_round_robin_follows_weights(void)
+{
+    printf("test_lb_weighted_round_robin_follows_weights:\n");
+    EosLoadBalancer lb;
+    eos_lb_init(&lb, EOS_LB_WEIGHTED_ROUND_ROBIN);
+    int a = eos_lb_add_backend(&lb, "10.0.0.1", 80, 3);
+    int b = eos_lb_add_backend(&lb, "10.0.0.2", 80, 1);
+    int c = eos_lb_add_backend(&lb, "10.0.0.3", 80, 5);
+    int z = eos_lb_add_backend(&lb, "10.0.0.4", 80, 0);
+    lb.backends[c].healthy = 0;
+
+    int hits[4] = {0, 0, 0, 0};
+    for (int i = 0; i < 8; i++) {
+        int s = eos_lb_select(&lb, NULL);
+        if (s >= 0 && s < 4) hits[s]++;
+    }
+    ASSERT(hits[a] == 6, "weight 3 gets 6 of 8 requests");
+    ASSERT(hits[b] == 2, "weight 1 gets 2 of 8 requests");
+    ASSERT(hits[c] == 0, "an unhealthy backend gets none");
+    ASSERT(hits[z] == 0, "a weight-0 backend gets none");
+
+    lb.backends[a].healthy = 0;
+    lb.backends[b].healthy = 0;
+    ASSERT(eos_lb_select(&lb, NULL) == -1,
+           "no healthy backend with a weight: nothing selected");
+}
+
 int main(void)
 {
     printf("=== EoS Datacenter Tests ===\n\n");
     test_raid_rebuild_rejects_bad_ids();
     test_raid6_capacity_small_array();
+    test_lb_weighted_round_robin_follows_weights();
     printf("\n%d/%d assertions passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
