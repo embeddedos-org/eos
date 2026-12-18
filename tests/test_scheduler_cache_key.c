@@ -172,6 +172,86 @@ static int test_no_hash_still_keys_and_toolchain_separates(void)
     return 0;
 }
 
+/* A fake backend whose install result the test controls. */
+static int retry_builds;
+static EosResult retry_install_rc;
+
+static EosResult retry_configure(EosBackend *self, const char *src,
+                                 const char *build, const char *tc,
+                                 const EosPackage *pkg)
+{
+    (void)self; (void)src; (void)build; (void)tc; (void)pkg;
+    return EOS_OK;
+}
+
+static EosResult retry_build(EosBackend *self, const char *build, int jobs)
+{
+    (void)self; (void)build; (void)jobs;
+    retry_builds++;
+    return EOS_OK;
+}
+
+static EosResult retry_install(EosBackend *self, const char *build,
+                               const char *install)
+{
+    (void)self; (void)build; (void)install;
+    return retry_install_rc;
+}
+
+/* Install failure is non-fatal, but the package is not in staging. It must
+ * not be recorded as built, or every later run skips it as a cache hit and
+ * the install is never tried again. */
+static int test_failed_install_is_retried_on_the_next_run(void)
+{
+    static EosBackend be;
+    static EosPackageSet pkgs;
+    static EosGraph g;
+    static EosScheduler s;
+
+    memset(&be, 0, sizeof(be));
+    snprintf(be.name, sizeof(be.name), "retry-fake");
+    be.type = EOS_BUILD_CUSTOM;
+    be.configure = retry_configure;
+    be.build = retry_build;
+    be.install = retry_install;
+    eos_backend_registry_init();
+    ASSERT(eos_backend_register(&be) == EOS_OK);
+
+    MKDIR("sched_install_retry");
+    MKDIR("sched_install_retry/b");
+    memset(&pkgs, 0, sizeof(pkgs));
+    EosPackage *p = &pkgs.packages[0];
+    snprintf(p->name, sizeof(p->name), "retrypkg");
+    snprintf(p->version, sizeof(p->version), "1.0");
+    p->build_type = EOS_BUILD_CUSTOM;
+    snprintf(p->src_dir, sizeof(p->src_dir), "sched_install_retry/src");
+    snprintf(p->build_dir, sizeof(p->build_dir), "sched_install_retry/b/pkg");
+    pkgs.count = 1;
+
+    /* Start from an empty cache, whatever an earlier run left behind. */
+    char key[EOS_MAX_PATH];
+    EosCache c;
+    eos_cache_init(&c, "sched_install_retry/b/../cache");
+    compute_cache_key(p, NULL, key, sizeof(key));
+    eos_cache_invalidate(&c, key);
+
+    retry_builds = 0;
+    for (int run = 0; run < 2; run++) {
+        retry_install_rc = (run == 0) ? EOS_ERR_BUILD : EOS_OK;
+        eos_graph_init(&g);
+        ASSERT(eos_graph_add_node(&g, "retrypkg", EOS_NODE_PACKAGE,
+                                  EOS_BUILD_CUSTOM, NULL) == EOS_OK);
+        eos_scheduler_init(&s, &g);
+        s.build_dir = "sched_install_retry/b";
+        s.packages = &pkgs;
+        ASSERT(eos_scheduler_execute(&s) == EOS_OK);
+    }
+
+    ASSERT(retry_builds == 2);
+    ASSERT(s.cached_count == 0);
+    return 0;
+}
+
 #define RUN(fn) do { \
     printf("  %-62s ", #fn); \
     tests_run++; \
@@ -185,6 +265,7 @@ int main(void)
     printf("=== EoS: scheduler cache-key tests ===\n\n");
 
     RUN(test_hash_still_separates_packages_when_options_overflow);
+    RUN(test_failed_install_is_retried_on_the_next_run);
     RUN(test_hash_still_separates_packages_at_the_reserve_boundary);
     RUN(test_key_is_produced_and_stable_for_every_option_count);
     RUN(test_no_hash_still_keys_and_toolchain_separates);

@@ -214,8 +214,9 @@ EosResult eos_scheduler_execute(EosScheduler *sched) {
         node->status = EOS_NODE_DONE;
         sched->built_count++;
 
-        /* Store in cache */
-        if (pkg) {
+        /* Store in cache. A failed install left nothing in staging, so it is
+         * not recorded: the next run builds and installs the package again. */
+        if (pkg && res == EOS_OK) {
             char cache_key[EOS_MAX_PATH];
             compute_cache_key(pkg, sched->toolchain_target, cache_key, sizeof(cache_key));
 
