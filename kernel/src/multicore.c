@@ -159,6 +159,8 @@ int eos_ipi_send(uint8_t target_core, eos_ipi_type_t type, uint32_t data)
 {
     if (!mc_initialized || target_core >= EOS_MAX_CORES) return -1;
     if (type > EOS_IPI_USER) return -1;
+    /* An offline core cannot take the interrupt. */
+    if (cores[target_core].state == EOS_CORE_OFFLINE) return -1;
 
     ipi_slot_t *slot = &ipi_handlers[type];
     if (slot->handler) {
