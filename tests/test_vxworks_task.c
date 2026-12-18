@@ -70,8 +70,9 @@ int eos_task_suspend(eos_task_handle_t h) { (void)h; return EOS_KERN_OK; }
 int eos_task_resume(eos_task_handle_t h) { (void)h; return EOS_KERN_OK; }
 void eos_task_delay_ms(uint32_t ms) { (void)ms; }
 const char *eos_task_get_name(eos_task_handle_t h) { (void)h; return "tVx"; }
-void eos_irq_disable(void) { }
-void eos_irq_enable(void) { }
+static bool stub_irq_off;
+void eos_irq_disable(void) { stub_irq_off = true; }
+void eos_irq_enable(void) { stub_irq_off = false; }
 
 /* ---- Cases ---- */
 
@@ -149,6 +150,19 @@ static void test_failed_task_creation_releases_slot(void) {
     PASS("a spawn whose task creation fails leaves the table empty");
 }
 
+/* VxWorks lets taskLock() nest: preemption comes back only at the
+ * taskUnlock() that matches the first taskLock(). */
+static void test_task_lock_nests(void) {
+    stub_irq_off = false;
+    assert(taskLock() == OK);
+    assert(taskLock() == OK);
+    assert(taskUnlock() == OK);
+    assert(stub_irq_off);                    /* still inside the outer lock */
+    assert(taskUnlock() == OK);
+    assert(!stub_irq_off);
+    PASS("taskLock() nests");
+}
+
 int main(void) {
     printf("=== vxworks_task ===\n");
     test_returning_entry_ends_its_task();
@@ -156,6 +170,7 @@ int main(void) {
     test_task_that_ends_inside_create_frees_its_slot();
     test_spawn_failure_releases_slot();
     test_failed_task_creation_releases_slot();
+    test_task_lock_nests();
     printf("=== %d passed ===\n", passed);
     return 0;
 }

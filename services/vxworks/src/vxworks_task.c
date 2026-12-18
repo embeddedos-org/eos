@@ -261,14 +261,23 @@ TASK_ID taskNameToId(const char *name)
     return TASK_ID_ERROR;
 }
 
+/* taskLock() nests in VxWorks: only the taskUnlock() matching the first
+ * taskLock() lets preemption back in. Interrupts stay off while the count
+ * is above zero, so one counter serves every task. */
+static unsigned s_lock_depth;
+
 STATUS taskLock(void)
 {
     eos_irq_disable();
+    s_lock_depth++;
     return OK;
 }
 
 STATUS taskUnlock(void)
 {
+    if (s_lock_depth > 0 && --s_lock_depth > 0) {
+        return OK;
+    }
     eos_irq_enable();
     return OK;
 }
