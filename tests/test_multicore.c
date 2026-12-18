@@ -66,6 +66,19 @@ static void test_core_get_info_invalid_id(void) {
     PASS("core get info invalid id");
 }
 
+/* A core that was never started still reports its own number, and the
+ * mode the system was set up in. Both used to read 0 (core 0, SMP). */
+static void test_core_get_info_of_a_core_never_started(void) {
+    eos_multicore_init(EOS_MP_AMP);
+    eos_core_info_t info;
+    assert(eos_core_get_info(3, &info) == 0);
+    assert(info.core_id == 3);
+    assert(info.state == EOS_CORE_OFFLINE);
+    assert(info.mode == EOS_MP_AMP);
+    eos_multicore_deinit();
+    PASS("core get info of a core never started");
+}
+
 static void test_core_start(void) {
     eos_multicore_init(EOS_MP_SMP);
     int r = eos_core_start(1, dummy_entry, NULL);
@@ -273,6 +286,7 @@ int main(void) {
     test_core_get_info();
     test_core_get_info_null();
     test_core_get_info_invalid_id();
+    test_core_get_info_of_a_core_never_started();
     test_core_start();
     test_core_stop();
     test_spinlock_basic();

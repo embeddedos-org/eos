@@ -57,10 +57,15 @@ int eos_multicore_init(eos_mp_mode_t mode)
     memset(rprocs, 0, sizeof(rprocs));
     shmem_count = 0;
 
+    /* Every core reports its own id and the system's mode, started or
+     * not; the memset alone left them all as core 0 in SMP mode. */
+    for (uint8_t i = 0; i < EOS_MAX_CORES; i++) {
+        cores[i].core_id = i;
+        cores[i].mode = mode;
+    }
+
     /* Core 0 is always online (boot core) */
-    cores[0].core_id = 0;
     cores[0].state = EOS_CORE_ONLINE;
-    cores[0].mode = mode;
     num_cores = 1;
 
     mc_initialized = true;
