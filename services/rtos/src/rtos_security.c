@@ -135,7 +135,15 @@ int eos_mpu_generate_config(const EosMpuConfig *mpu, const char *output_path) {
         fprintf(fp, "/* Task: %s (id=%d, %s) */\n",
                 task->task_name, task->task_id,
                 task->privileged ? "privileged" : "unprivileged");
-        fprintf(fp, "#define TASK_%s_REGIONS %d\n", task->task_name, task->region_count);
+        /* The name becomes part of a macro name: write anything that cannot
+         * appear in a C identifier, such as '-' or a space, as '_'. */
+        fputs("#define TASK_", fp);
+        for (const char *c = task->task_name; *c; c++) {
+            int ok = (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') ||
+                     (*c >= '0' && *c <= '9') || *c == '_';
+            fputc(ok ? *c : '_', fp);
+        }
+        fprintf(fp, "_REGIONS %d\n", task->region_count);
 
         for (int r = 0; r < task->region_count; r++) {
             const EosMpuRegion *reg = &task->regions[r];

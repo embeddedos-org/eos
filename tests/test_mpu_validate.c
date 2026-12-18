@@ -95,6 +95,28 @@ static void test_a_task_over_its_hardware_region_budget_still_counts(void)
     PASS("mpu: an unprogrammable region counts within the region budget");
 }
 
+/* The generated header names a macro after each task. A task name with a
+ * character that cannot appear in a C identifier, such as '-' or a space,
+ * used to be copied in as is, and the header did not compile. */
+static void test_generated_macro_names_are_identifiers(void)
+{
+    EosMpuConfig m;
+    eos_mpu_init(&m, 8);
+    CHECK(eos_mpu_add_task(&m, "motor-ctl 2", 1, 0) == 0);
+    const char *path = "eos_mpu_config_test.h";
+    CHECK(eos_mpu_generate_config(&m, path) == 0);
+
+    char buf[2048];
+    FILE *f = fopen(path, "r");
+    CHECK(f != NULL);
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    remove(path);
+    buf[n] = '\0';
+    CHECK(strstr(buf, "#define TASK_motor_ctl_2_REGIONS 0\n") != NULL);
+    PASS("mpu: generated macro names are C identifiers");
+}
+
 int main(void)
 {
     printf("=== EoS MPU Validation Tests ===\n");
@@ -104,6 +126,7 @@ int main(void)
     test_zero_size_is_an_error_and_does_not_divide_by_zero();
     test_size_below_the_hardware_minimum_is_an_error();
     test_a_task_over_its_hardware_region_budget_still_counts();
+    test_generated_macro_names_are_identifiers();
     printf("=== ALL %d MPU TESTS PASSED ===\n", passed);
     return 0;
 }
