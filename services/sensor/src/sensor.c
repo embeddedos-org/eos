@@ -99,7 +99,10 @@ static float do_median(sensor_ctx_t *s, float v) {
     for (int i = 0; i < s->filter_count - 1; i++)
         for (int j = i + 1; j < s->filter_count; j++)
             if (sorted[j] < sorted[i]) { float t = sorted[i]; sorted[i] = sorted[j]; sorted[j] = t; }
-    return sorted[s->filter_count / 2];
+    const int mid = s->filter_count / 2;
+    /* An even count has two middle samples; the median is their mean. */
+    if (s->filter_count % 2 == 0) return (sorted[mid - 1] + sorted[mid]) / 2.0f;
+    return sorted[mid];
 }
 
 static float do_lowpass(sensor_ctx_t *s, float v) {

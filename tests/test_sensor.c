@@ -282,6 +282,32 @@ static void test_sensor_auto_calibrate_uses_raw_value(void) {
     printf("[PASS] sensor auto-calibrate zeroes the raw reading\n");
 }
 
+/* The median of an even number of samples is the mean of the two middle
+ * ones. The filter used to return the upper one, so with two samples it
+ * returned the larger reading and a single spike passed straight through. */
+static void test_sensor_median_of_even_count(void) {
+    eos_sensor_init();
+    eos_sensor_config_t cfg; memset(&cfg, 0, sizeof(cfg));
+    cfg.id = 0;
+    cfg.filter = EOS_FILTER_MEDIAN;
+    cfg.filter_window = 4;
+    assert(eos_sensor_register(&cfg) == 0);
+
+    /* With no read_fn the raw readings are 0, 1, 2, 3. */
+    eos_sensor_reading_t r;
+    assert(eos_sensor_read_filtered(0, &r) == 0);
+    assert(r.value == 0.0f);
+    assert(eos_sensor_read_filtered(0, &r) == 0);
+    assert(r.value == 0.5f);
+    assert(eos_sensor_read_filtered(0, &r) == 0);
+    assert(r.value == 1.0f);
+    assert(eos_sensor_read_filtered(0, &r) == 0);
+    assert(r.value == 1.5f);
+
+    eos_sensor_deinit();
+    printf("[PASS] sensor median of an even sample count\n");
+}
+
 int main(void) {
     printf("=== EoS Sensor Tests ===\n");
     test_sensor_init();
@@ -299,6 +325,7 @@ int main(void) {
     test_sensor_filter_invalid_window();
     test_sensor_filter_invalid_type();
     test_sensor_null();
-    printf("=== ALL SENSOR TESTS PASSED (15/15) ===\n");
+    test_sensor_median_of_even_count();
+    printf("=== ALL SENSOR TESTS PASSED (16/16) ===\n");
     return 0;
 }
