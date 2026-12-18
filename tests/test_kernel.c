@@ -398,6 +398,33 @@ static void test_task_stats(void) {
     printf("[PASS] task runtime stats\n");
 }
 
+/* A new task's stack must not keep what the last task in that part of the
+ * pool left there: stack_used counts every word above the first non-zero
+ * one, so the old contents were reported as the new task's usage. */
+static void test_task_stats_ignore_previous_stack_contents(void) {
+    eos_kernel_init();
+    int a = eos_task_create("old", test_entry, NULL, 3, 1024);
+    assert(a > 0);
+    eos_task_stats_t stats;
+    assert(eos_task_get_stats((eos_task_handle_t)a, &stats) == EOS_KERN_OK);
+    uint32_t fresh_used = stats.stack_used;
+
+    /* The first task runs deep into its stack, then is deleted. */
+    uint32_t words = g_tasks[a].stack_size / sizeof(uint32_t);
+    for (uint32_t w = 1; w < words; w++)
+        g_tasks[a].stack_base[w] = 0x5A5A5A5AU;
+    const uint32_t *old_base = g_tasks[a].stack_base;
+    assert(eos_task_delete((eos_task_handle_t)a) == EOS_KERN_OK);
+
+    int b = eos_task_create("new", test_entry, NULL, 3, 1024);
+    assert(b > 0);
+    assert(g_tasks[b].stack_base == old_base);   /* same part of the pool */
+    assert(eos_task_get_stats((eos_task_handle_t)b, &stats) == EOS_KERN_OK);
+    assert(stats.stack_used == fresh_used);
+    assert(eos_task_delete((eos_task_handle_t)b) == EOS_KERN_OK);
+    printf("[PASS] task stats ignore the previous task's stack contents\n");
+}
+
 static int g_timer_fired = 0;
 static void timer_cb(eos_swtimer_handle_t h, void *ctx) {
     (void)h;
@@ -840,6 +867,7 @@ int main(void) {
     RUN(test_queue_no_stale_send_waiter);
     RUN(test_wait_forever_survives_a_stolen_wakeup);
     RUN(test_task_stats);
+    RUN(test_task_stats_ignore_previous_stack_contents);
     RUN(test_tick_64bit_boundary);
     RUN(test_wake_deadline_across_49d_boundary);
     RUN(test_wake_tick_zero_deadline);

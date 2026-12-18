@@ -168,6 +168,10 @@ static uint32_t *alloc_task_stack(uint32_t size_bytes)
         }
         if (next == start) {
             uint32_t *base = &g_stack_pool[start];
+            /* The region may hold a deleted task's stack. Clear it:
+             * eos_task_get_stats() measures use from the first non-zero
+             * word, so old contents would count as this task's. */
+            memset(base, 0, (size_t)words * sizeof(uint32_t));
             /* Place canary at the bottom of the stack */
             base[0] = EOS_STACK_CANARY;
             return base;
