@@ -71,11 +71,30 @@ static void test_raid6_capacity_small_array(void)
     ASSERT(arr.usable_capacity == 2000, "four disks: two disks of data");
 }
 
+/* A standby that fails takes no work with it. Failing it used to promote
+ * the next standby as well, leaving two active nodes. */
+static void test_failover_of_a_standby_keeps_one_active_node(void)
+{
+    printf("test_failover_of_a_standby_keeps_one_active_node:\n");
+    EosFailoverCluster fc;
+    eos_failover_init(&fc, EOS_FAILOVER_ACTIVE_STANDBY, 1000);
+    int primary = eos_failover_add_node(&fc, "a", "10.0.0.1", 1);
+    int s1 = eos_failover_add_node(&fc, "b", "10.0.0.2", 0);
+    int s2 = eos_failover_add_node(&fc, "c", "10.0.0.3", 0);
+
+    eos_failover_trigger(&fc, s1);
+    ASSERT(fc.nodes[s1].state == EOS_NODE_FAILED, "the failed standby is marked failed");
+    ASSERT(fc.nodes[primary].state == EOS_NODE_ACTIVE, "the primary stays active");
+    ASSERT(fc.primary_idx == primary, "the primary keeps its role");
+    ASSERT(fc.nodes[s2].state == EOS_NODE_STANDBY, "the other standby is not promoted");
+}
+
 int main(void)
 {
     printf("=== EoS Datacenter Tests ===\n\n");
     test_raid_rebuild_rejects_bad_ids();
     test_raid6_capacity_small_array();
+    test_failover_of_a_standby_keeps_one_active_node();
     printf("\n%d/%d assertions passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
