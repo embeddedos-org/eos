@@ -180,6 +180,93 @@ static int test_no_hash_still_keys_and_toolchain_separates(void)
     printf("[PASS]\n"); \
 } while (0)
 
+#ifdef _WIN32
+#define GONE_RMDIR(d) _rmdir(d)
+#else
+#include <unistd.h>
+#define GONE_RMDIR(d) rmdir(d)
+#endif
+
+/* A fake backend that counts builds. */
+static int gone_builds;
+
+static EosResult gone_configure(EosBackend *self, const char *src,
+                                const char *build, const char *tc,
+                                const EosPackage *pkg)
+{
+    (void)self; (void)src; (void)build; (void)tc; (void)pkg;
+    return EOS_OK;
+}
+
+static EosResult gone_build(EosBackend *self, const char *build, int jobs)
+{
+    (void)self; (void)build; (void)jobs;
+    gone_builds++;
+    return EOS_OK;
+}
+
+static EosResult gone_install(EosBackend *self, const char *build,
+                              const char *install)
+{
+    (void)self; (void)build; (void)install;
+    return EOS_OK;
+}
+
+/* The cache lives next to the build directory, so `eos clean` removes the
+ * build output but keeps the cache. A cache entry whose build directory is
+ * gone must not count as a hit, or nothing is rebuilt after a clean. */
+static int test_cache_hit_needs_the_build_directory(void)
+{
+    static EosBackend be;
+    static EosPackageSet pkgs;
+    static EosGraph g;
+    static EosScheduler s;
+
+    memset(&be, 0, sizeof(be));
+    snprintf(be.name, sizeof(be.name), "gone-fake");
+    be.type = EOS_BUILD_CUSTOM;
+    be.configure = gone_configure;
+    be.build = gone_build;
+    be.install = gone_install;
+    eos_backend_registry_init();
+    ASSERT(eos_backend_register(&be) == EOS_OK);
+
+    MKDIR("sched_dir_gone");
+    MKDIR("sched_dir_gone/b");
+    memset(&pkgs, 0, sizeof(pkgs));
+    EosPackage *p = &pkgs.packages[0];
+    snprintf(p->name, sizeof(p->name), "gonepkg");
+    snprintf(p->version, sizeof(p->version), "1.0");
+    p->build_type = EOS_BUILD_CUSTOM;
+    snprintf(p->src_dir, sizeof(p->src_dir), "sched_dir_gone/src");
+    snprintf(p->build_dir, sizeof(p->build_dir), "sched_dir_gone/b/pkg");
+    pkgs.count = 1;
+
+    /* Start from an empty cache, whatever an earlier run left behind. */
+    char key[EOS_MAX_PATH];
+    EosCache c;
+    eos_cache_init(&c, "sched_dir_gone/b/../cache");
+    compute_cache_key(p, NULL, key, sizeof(key));
+    eos_cache_invalidate(&c, key);
+
+    gone_builds = 0;
+    for (int run = 0; run < 3; run++) {
+        if (run == 2) GONE_RMDIR("sched_dir_gone/b/pkg");   /* as after a clean */
+        eos_graph_init(&g);
+        ASSERT(eos_graph_add_node(&g, "gonepkg", EOS_NODE_PACKAGE,
+                                  EOS_BUILD_CUSTOM, NULL) == EOS_OK);
+        eos_scheduler_init(&s, &g);
+        s.build_dir = "sched_dir_gone/b";
+        s.packages = &pkgs;
+        ASSERT(eos_scheduler_execute(&s) == EOS_OK);
+        if (run == 1) ASSERT(s.cached_count == 1);   /* still a real hit */
+    }
+
+    ASSERT(gone_builds == 2);
+    ASSERT(s.cached_count == 0);
+    return 0;
+}
+
 int main(void)
 {
     printf("=== EoS: scheduler cache-key tests ===\n\n");
@@ -188,6 +275,7 @@ int main(void)
     RUN(test_hash_still_separates_packages_at_the_reserve_boundary);
     RUN(test_key_is_produced_and_stable_for_every_option_count);
     RUN(test_no_hash_still_keys_and_toolchain_separates);
+    RUN(test_cache_hit_needs_the_build_directory);
 
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
