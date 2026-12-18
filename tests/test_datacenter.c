@@ -71,11 +71,27 @@ static void test_raid6_capacity_small_array(void)
     ASSERT(arr.usable_capacity == 2000, "four disks: two disks of data");
 }
 
+/* RAID 1 mirrors every disk, so the array holds one disk's worth of data
+ * however many mirrors it has. It used to report half of the total, which
+ * is only right for exactly two disks. */
+static void test_raid1_capacity_is_one_disk(void)
+{
+    printf("test_raid1_capacity_is_one_disk:\n");
+    EosRaidArray arr;
+    eos_raid_init(&arr, EOS_RAID_1, 3);
+    eos_raid_add_disk(&arr, 1000, "d0");
+    eos_raid_add_disk(&arr, 1000, "d1");
+    ASSERT(arr.usable_capacity == 1000, "two mirrors: one disk of data");
+    eos_raid_add_disk(&arr, 1000, "d2");
+    ASSERT(arr.usable_capacity == 1000, "three mirrors: still one disk of data");
+}
+
 int main(void)
 {
     printf("=== EoS Datacenter Tests ===\n\n");
     test_raid_rebuild_rejects_bad_ids();
     test_raid6_capacity_small_array();
+    test_raid1_capacity_is_one_disk();
     printf("\n%d/%d assertions passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }

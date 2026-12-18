@@ -144,7 +144,8 @@ int eos_raid_add_disk(EosRaidArray *arr, uint64_t size, const char *model) {
 
     switch (arr->level) {
     case EOS_RAID_0: arr->usable_capacity = arr->total_capacity; break;
-    case EOS_RAID_1: arr->usable_capacity = arr->total_capacity / 2; break;
+    /* Every disk mirrors the others: one disk's worth, not half the total. */
+    case EOS_RAID_1: arr->usable_capacity = arr->total_capacity / (uint64_t)arr->disk_count; break;
     case EOS_RAID_5: arr->usable_capacity = arr->total_capacity * (uint64_t)(arr->disk_count - 1) / (uint64_t)arr->disk_count; break;
     case EOS_RAID_6:
         /* Two parity disks: below three disks there is no usable space, and
