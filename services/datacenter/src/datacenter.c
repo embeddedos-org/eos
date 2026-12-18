@@ -560,8 +560,12 @@ int eos_failover_check(EosFailoverCluster *fc) {
 
 int eos_failover_trigger(EosFailoverCluster *fc, int failed_idx) {
     if (failed_idx < 0 || failed_idx >= fc->count) return -1;
+    int was_active = fc->nodes[failed_idx].state == EOS_NODE_ACTIVE;
     fc->nodes[failed_idx].state = EOS_NODE_FAILED;
     fc->nodes[failed_idx].failover_count++;
+    /* Only an active node's work needs a new home. Promoting a standby for
+     * a failed standby left two active nodes. */
+    if (!was_active) return 0;
 
     for (int i = 0; i < fc->count; i++) {
         if (i != failed_idx && fc->nodes[i].state == EOS_NODE_STANDBY) {
