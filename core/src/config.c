@@ -342,14 +342,13 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
             }
             break;
         case SEC_SYSTEM_RTOS:
-            /* Single RTOS config (system.kind: rtos) */
-            if (strcmp(key, "provider") == 0) {
-                rtos_idx = 0;
-                cfg->system.rtos[0].provider = eos_rtos_provider_from_str(val);
-                if (cfg->system.rtos_count == 0) cfg->system.rtos_count = 1;
-                section = SEC_SYSTEM_RTOS_ENTRY;
-            }
-            break;
+            /* Single RTOS config (system.kind: rtos). Its first key, whichever
+             * it is, starts entry 0: a mapping has no key order, and waiting
+             * for `provider:` dropped a `board:` or `entry:` written above it. */
+            rtos_idx = 0;
+            if (cfg->system.rtos_count == 0) cfg->system.rtos_count = 1;
+            section = SEC_SYSTEM_RTOS_ENTRY;
+            /* fall through */
         case SEC_SYSTEM_RTOS_ENTRY:
             if (rtos_idx >= 0 && rtos_idx < EOS_MAX_RTOS) {
                 EosRtosConfig *rc = &cfg->system.rtos[rtos_idx];

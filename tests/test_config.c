@@ -563,6 +563,40 @@ static void test_config_load_option_overflow(void) {
     remove("test_eos_opt_overflow.yaml");
 }
 
+static void test_rtos_keys_before_provider(void) {
+    printf("test_rtos_keys_before_provider:\n");
+    static EosConfig cfg;
+
+    FILE *fp = fopen("test_rtos_key_order.yaml", "w");
+    if (!fp) {
+        printf("  SKIP: cannot create test config file\n");
+        return;
+    }
+
+    /* A YAML mapping has no key order: board and entry may come first. */
+    fprintf(fp, "system:\n");
+    fprintf(fp, "  kind: rtos\n");
+    fprintf(fp, "  rtos:\n");
+    fprintf(fp, "    board: stm32h743\n");
+    fprintf(fp, "    entry: apps/motor-control\n");
+    fprintf(fp, "    provider: zephyr\n");
+    fprintf(fp, "    output: firmware.bin\n");
+    fclose(fp);
+
+    EosResult res = eos_config_load(&cfg, "test_rtos_key_order.yaml");
+    ASSERT(res == EOS_OK, "rtos config with board first loads");
+    ASSERT(cfg.system.rtos_count == 1, "one rtos target");
+    ASSERT(cfg.system.rtos[0].provider == EOS_RTOS_ZEPHYR, "provider parsed");
+    ASSERT(strcmp(cfg.system.rtos[0].board, "stm32h743") == 0,
+           "board written before provider is kept");
+    ASSERT(strcmp(cfg.system.rtos[0].entry, "apps/motor-control") == 0,
+           "entry written before provider is kept");
+    ASSERT(strcmp(cfg.system.rtos[0].output, "firmware.bin") == 0,
+           "output after provider is kept");
+
+    remove("test_rtos_key_order.yaml");
+}
+
 int main(void) {
     eos_log_set_level(EOS_LOG_ERROR);
 
@@ -578,6 +612,7 @@ int main(void) {
     test_package_option_accessors();
     test_config_load_option_overflow();
     test_lockfile_freshness();
+    test_rtos_keys_before_provider();
 
     printf("\n=== Results: %d/%d passed ===\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
