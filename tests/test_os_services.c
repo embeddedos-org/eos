@@ -630,6 +630,28 @@ TEST(test_storage_save_load_round_trips) {
     remove(STORE_FIXTURE);
 }
 
+/* Overwriting a value with a shorter one used to leave the end of the old
+ * value in the item, and save() writes whole items, so the old secret's
+ * tail stayed in the store file. */
+TEST(test_storage_shorter_value_leaves_no_old_bytes) {
+    EosSecureStorage ss;
+    eos_storage_init(&ss, STORE_FIXTURE);
+    ASSERT(eos_storage_set(&ss, "pin", "old-secret-value", 16) == 0);
+    ASSERT(eos_storage_set(&ss, "pin", "ab", 2) == 0);
+    ASSERT(eos_storage_save(&ss) == 0);
+
+    static unsigned char file[sizeof(int) + sizeof(EosStorageItem) + 1];
+    FILE *f = fopen(STORE_FIXTURE, "rb");
+    ASSERT(f != NULL);
+    size_t n = fread(file, 1, sizeof(file), f);
+    fclose(f);
+    remove(STORE_FIXTURE);
+    int found = 0;
+    for (size_t i = 0; i + 6 <= n; i++)
+        if (memcmp(file + i, "secret", 6) == 0) found = 1;
+    ASSERT(!found);
+}
+
 /* eos #351: secure storage reported encryption success but stored
  * cleartext. set_encryption() must fail closed, save() must refuse to
  * write once encryption has been requested, and no stored item may ever
@@ -832,6 +854,7 @@ int main(void) {
     run_test_storage_load_rejects_a_negative_count();
     run_test_storage_load_rejects_bad_items();
     run_test_storage_save_load_round_trips();
+    run_test_storage_shorter_value_leaves_no_old_bytes();
     run_test_storage_set_encryption_fails_closed();
     run_test_storage_request_without_checking_the_return_cannot_persist();
     run_test_storage_save_refuses_when_encryption_was_requested();
