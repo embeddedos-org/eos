@@ -125,6 +125,31 @@ static void test_ipi_send(void) {
     PASS("ipi send");
 }
 
+static int ipi_offline_calls;
+static void ipi_offline_handler(uint8_t from, uint32_t data, void *ctx) {
+    (void)from; (void)data; (void)ctx;
+    ipi_offline_calls++;
+}
+
+/* An IPI to a core that is not online cannot be delivered. It used to run
+ * the handler anyway and return 0. */
+static void test_ipi_send_to_offline_core_fails(void) {
+    eos_multicore_init(EOS_MP_SMP);
+    ipi_offline_calls = 0;
+    assert(eos_ipi_register_handler(EOS_IPI_USER, ipi_offline_handler, NULL) == 0);
+    assert(eos_ipi_send(2, EOS_IPI_USER, 7) == -1);     /* never started */
+    eos_core_start(1, dummy_entry, NULL);
+    assert(eos_core_stop(1) == 0);
+    assert(eos_ipi_send(1, EOS_IPI_USER, 7) == -1);     /* stopped */
+    assert(ipi_offline_calls == 0);
+    eos_core_start(1, dummy_entry, NULL);
+    assert(eos_ipi_send(1, EOS_IPI_USER, 7) == 0);      /* online again */
+    assert(ipi_offline_calls == 1);
+    assert(eos_ipi_register_handler(EOS_IPI_USER, NULL, NULL) == 0);
+    eos_multicore_deinit();
+    PASS("ipi send to an offline core fails");
+}
+
 static void test_ipi_broadcast(void) {
     eos_multicore_init(EOS_MP_SMP);
     int r = eos_ipi_broadcast(EOS_IPI_RESCHEDULE, 42);
@@ -279,6 +304,7 @@ int main(void) {
     test_spinlock_trylock();
     test_spinlock_irqsave();
     test_ipi_send();
+    test_ipi_send_to_offline_core_fails();
     test_ipi_broadcast();
     test_ipi_register_handler();
     test_shmem_create_close();
