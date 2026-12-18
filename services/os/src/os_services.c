@@ -472,6 +472,9 @@ int eos_storage_set(EosSecureStorage *ss, const char *key,
     for (int i = 0; i < ss->count; i++) {
         if (strcmp(ss->items[i].key, key) == 0) {
             memcpy(ss->items[i].value, value, len);
+            /* save() writes the whole item: clear what is left of a
+             * longer old value so it does not reach the disk. */
+            memset(ss->items[i].value + len, 0, sizeof(ss->items[i].value) - len);
             ss->items[i].value_len = len;
             /* Nothing is ever encrypted (see eos_storage_set_encryption):
              * never stamp a stored value as encrypted. */
