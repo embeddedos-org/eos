@@ -48,8 +48,10 @@ extern "C" {
 #define EOS_SYSV_MSG_SIZE_MAX  256
 #endif
 
+/* (sizeof(long) + MSG_SIZE_MAX) * QUEUE_DEPTH has to fit the 1024 bytes a
+ * kernel queue stores its items in, or eos_msgget() always fails. */
 #ifndef EOS_SYSV_MSG_QUEUE_DEPTH
-#define EOS_SYSV_MSG_QUEUE_DEPTH 16
+#define EOS_SYSV_MSG_QUEUE_DEPTH 3
 #endif
 
 /* ============================================================

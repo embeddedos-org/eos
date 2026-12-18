@@ -150,6 +150,17 @@ add_executable(test_multicore test_multicore.c)
 target_link_libraries(test_multicore PRIVATE eos_kernel)
 add_test(NAME test_multicore COMMAND test_multicore)
 
+# --- test_linux_ipc_defaults: sockets and SysV queues work at default sizes ---
+# #includes the emulation source: eos_linux_ipc is off by default. Not MSVC:
+# nothing builds this layer there yet.
+if(NOT MSVC)
+    add_executable(test_linux_ipc_defaults test_linux_ipc_defaults.c)
+    target_include_directories(test_linux_ipc_defaults PRIVATE
+        ${EoS_SOURCE_DIR}/services/linux_ipc/include)
+    target_link_libraries(test_linux_ipc_defaults PRIVATE eos_kernel eos_hal)
+    add_test(NAME test_linux_ipc_defaults COMMAND test_linux_ipc_defaults)
+endif()
+
 # --- test_drivers: Driver framework ---
 add_executable(test_drivers test_drivers.c)
 target_link_libraries(test_drivers PRIVATE eos_drivers)
