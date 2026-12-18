@@ -30,6 +30,7 @@ static bool hal_initialized = false;
 #define GPIOB_BASE  0x40020400U
 #define GPIOC_BASE  0x40020800U
 #define GPIOD_BASE  0x40020C00U
+#define GPIOE_BASE  0x40021000U
 #define GPIO_MODER(base)   REG32((base) + 0x00)
 #define GPIO_OTYPER(base)  REG32((base) + 0x04)
 #define GPIO_OSPEEDR(base) REG32((base) + 0x08)
@@ -50,6 +51,7 @@ static uint32_t gpio_get_base(uint16_t pin) {
         case 1: return GPIOB_BASE;
         case 2: return GPIOC_BASE;
         case 3: return GPIOD_BASE;
+        case 4: return GPIOE_BASE;
         default: return GPIOA_BASE;
     }
 }
