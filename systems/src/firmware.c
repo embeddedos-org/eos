@@ -257,8 +257,10 @@ EosResult eos_hybrid_init(EosHybridSystem *hybrid, const EosConfig *cfg) {
     EosResult sys_rc = eos_system_init(&hybrid->linux_sys, cfg);
     if (sys_rc != EOS_OK) return sys_rc;
 
-    /* Initialize all RTOS firmware targets */
-    hybrid->firmware_count = cfg->system.rtos_count;
+    /* Initialize all RTOS firmware targets. firmware[] has room for
+     * EOS_MAX_RTOS, so the count must not claim more than that. */
+    hybrid->firmware_count = cfg->system.rtos_count < EOS_MAX_RTOS
+                           ? cfg->system.rtos_count : EOS_MAX_RTOS;
     for (int i = 0; i < cfg->system.rtos_count && i < EOS_MAX_RTOS; i++) {
         EosResult fw_rc = eos_firmware_init(&hybrid->firmware[i],
                                             &cfg->system.rtos[i], cfg);

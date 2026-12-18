@@ -140,6 +140,25 @@ static void test_hybrid_init(void) {
     assert(strcmp(hybrid.firmware[0].core, "m4") == 0);
 }
 
+/* firmware[] holds EOS_MAX_RTOS targets. A config claiming more must not
+ * give a count that sends eos_hybrid_build() and eos_hybrid_dump() past
+ * the end of that array. */
+static void test_hybrid_init_counts_only_what_fits(void) {
+    static EosConfig cfg;   /* ~4 MB: MSVC's 1 MB default stack cannot hold it */
+    memset(&cfg, 0, sizeof(cfg));
+    strncpy(cfg.workspace.build_dir, ".eos/build", EOS_MAX_PATH - 1);
+    cfg.system.kind = EOS_SYSTEM_HYBRID;
+    strncpy(cfg.system.kernel.provider, "buildroot", EOS_MAX_NAME - 1);
+    strncpy(cfg.system.rootfs.provider, "buildroot", EOS_MAX_NAME - 1);
+    for (int i = 0; i < EOS_MAX_RTOS; i++)
+        cfg.system.rtos[i].provider = EOS_RTOS_FREERTOS;
+    cfg.system.rtos_count = EOS_MAX_RTOS + 1;
+
+    static EosHybridSystem hybrid;
+    assert(eos_hybrid_init(&hybrid, &cfg) == EOS_OK);
+    assert(hybrid.firmware_count == EOS_MAX_RTOS);
+}
+
 static void test_firmware_graph_node(void) {
     EosGraph graph;
     eos_graph_init(&graph);
@@ -193,6 +212,7 @@ int main(void) {
     TEST(test_firmware_init);
     TEST(test_firmware_dry_run);
     TEST(test_hybrid_init);
+    TEST(test_hybrid_init_counts_only_what_fits);
     TEST(test_firmware_graph_node);
     TEST(test_config_load_rtos);
     TEST(test_config_load_hybrid);
