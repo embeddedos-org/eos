@@ -141,6 +141,13 @@ EosResult eos_scheduler_execute(EosScheduler *sched) {
 
             int hit = 0;
             eos_cache_check(&sched->cache, cache_key, &hit);
+            /* The cache sits outside the build directory and survives
+             * `eos clean`. An entry whose build output is gone is stale. */
+            struct stat st;
+            if (hit && stat(pkg->build_dir, &st) != 0) {
+                EOS_INFO("  Cache stale: %s is missing — rebuilding", pkg->build_dir);
+                hit = 0;
+            }
             if (hit) {
                 EOS_INFO("  Cache hit: %s — skipping build", cache_key);
                 node->status = EOS_NODE_DONE;
