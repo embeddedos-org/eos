@@ -298,6 +298,46 @@ TEST(test_driver_never_initialised_not_deinitialised) {
     ASSERT(deinit_calls == 1);
 }
 
+/* An init that failed acquired nothing -- the driver is left in ERROR -- so
+ * there is nothing for deinit to release. deinit_all() and unregister()
+ * skipped only UNINIT, so they deinitialised a driver whose init had
+ * failed, releasing resources it never held. */
+static int failing_init(struct eos_driver *drv) {
+    (void)drv;
+    return -1;
+}
+
+static const eos_driver_ops_t failing_counting_ops = {
+    .init   = failing_init,
+    .deinit = counting_deinit,
+    .open   = mock_open,
+    .close  = mock_close,
+};
+
+TEST(test_driver_failed_init_not_deinitialised) {
+    eos_driver_t drv = {
+        .name = "test-failed-init",
+        .type = EOS_DRIVER_GPIO,
+        .ops  = &failing_counting_ops,
+        .instance = 0,
+    };
+
+    deinit_calls = 0;
+    ASSERT(eos_driver_register(&drv) == 0);
+    ASSERT(eos_driver_init_all() == 1);
+    ASSERT(drv.state == EOS_DRV_STATE_ERROR);
+
+    eos_driver_deinit_all();
+    ASSERT(deinit_calls == 0);
+    ASSERT(drv.state == EOS_DRV_STATE_UNINIT);
+
+    /* Straight from ERROR to unregister(), without deinit_all(). */
+    ASSERT(eos_driver_init_all() == 1);
+    ASSERT(drv.state == EOS_DRV_STATE_ERROR);
+    ASSERT(eos_driver_unregister("test-failed-init") == 0);
+    ASSERT(deinit_calls == 0);
+}
+
 int main(void) {
     printf("=== EoS: Driver Recovery & Stability Tests ===\n\n");
     run_test_driver_init_success();
@@ -308,7 +348,8 @@ int main(void) {
     run_test_driver_null_safety();
     run_test_driver_deinit_runs_once();
     run_test_driver_never_initialised_not_deinitialised();
-    tests_run = 8;
+    run_test_driver_failed_init_not_deinitialised();
+    tests_run = 9;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
