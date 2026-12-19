@@ -65,6 +65,40 @@ static int test_registry(void)
     return 0;
 }
 
+/* ---- A name can be registered once. eos_os_adapter_set_active() picks the
+ * first adapter with a given name, so a second one under the same name could
+ * never be selected -- yet it took a registry slot. eos_os_adapter_init()
+ * registers the native adapter each time it is called, so calling it again
+ * filled the registry with copies of "eos", and an adapter registered after
+ * that was refused as if the registry held EOS_MAX_OS_ADAPTERS real ones. */
+
+static const eos_os_adapter_t g_custom_adapter = { .name = "custom" };
+static const eos_os_adapter_t g_impostor_adapter = { .name = "eos" };
+
+static int test_registry_refuses_duplicate_names(void)
+{
+    printf("-- adapter registry refuses duplicate names --\n");
+
+    for (int i = 0; i < EOS_MAX_OS_ADAPTERS; i++) {
+        eos_os_adapter_init();
+    }
+    CHECK(eos_os_adapter_register(&eos_native_adapter) != 0,
+          "the native adapter is not registered twice");
+    CHECK(eos_os_adapter_register(&g_impostor_adapter) != 0,
+          "a second adapter named \"eos\" is refused");
+
+    CHECK(eos_os_adapter_register(&g_custom_adapter) == 0,
+          "a new adapter still registers after repeated init");
+    CHECK(eos_os_adapter_set_active("custom") == 0, "switch to the new adapter");
+    CHECK(eos_os_adapter_get_active() == &g_custom_adapter, "new adapter is active");
+    CHECK(eos_os_adapter_set_active("eos") == 0, "switch back to native");
+    CHECK(eos_os_adapter_get_active() == &eos_native_adapter,
+          "\"eos\" still names the native adapter");
+
+    printf("  [PASS] registry refuses duplicate names\n");
+    return 0;
+}
+
 #ifdef EOS_HAVE_POSIX_ADAPTER
 
 /* ---- The vtable must be complete. A NULL entry is a silent no-op at runtime,
@@ -301,6 +335,7 @@ int main(void)
     printf("=== EoS OS Adapter Tests ===\n");
 
     if (test_registry()) return 1;
+    if (test_registry_refuses_duplicate_names()) return 1;
 
 #ifdef EOS_HAVE_POSIX_ADAPTER
     if (test_vtable_is_complete()) return 1;
