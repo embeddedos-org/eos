@@ -85,6 +85,9 @@ int  eos_ota_set_source(EosOtaUpdate *ota, const char *url,
                         const char *expected_hash);
 int  eos_ota_download(EosOtaUpdate *ota);
 int  eos_ota_update_verify(EosOtaUpdate *ota);
+/* Copies the downloaded image to target_path. Returns -1 without touching
+ * the target while the update is EOS_OTA_FAILED -- after a failed download
+ * or verify -- until a new download or a passing verify clears it. */
 int  eos_ota_install(EosOtaUpdate *ota, const char *target_path);
 int  eos_ota_update_rollback(EosOtaUpdate *ota);
 void eos_ota_dump(const EosOtaUpdate *ota);
