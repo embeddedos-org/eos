@@ -508,6 +508,32 @@ static void test_package_option_accessors(void) {
     ASSERT(eos_package_option_at(NULL, 0) == NULL, "at is NULL for NULL package");
     ASSERT(eos_package_option_get(NULL, "alpha") == NULL, "get is NULL for NULL package");
 
+    /* get() walks the pairs once: it must agree with at() for every key,
+     * return the first of duplicate keys, start at options_off and treat
+     * an empty value as present. */
+    static const char table[] = "x\0skip\0a\0one\0b\0\0a\0two\0c\0three\0";
+    EosPackageConfig borrowed;
+    memset(&borrowed, 0, sizeof(borrowed));
+    borrowed.options_table = table;
+    borrowed.options_off = 7; /* past "x\0skip\0" */
+    borrowed.option_count = 3; /* a, b, a -- not c */
+    int agree = 1;
+    for (int i = 0; i < eos_package_option_count(&borrowed); i++) {
+        const EosKeyValue *kv = eos_package_option_at(&borrowed, i);
+        char k[EOS_MAX_NAME], v[EOS_MAX_PATH];
+        snprintf(k, sizeof(k), "%s", kv->key);
+        snprintf(v, sizeof(v), "%s", kv->value);
+        const char *got = eos_package_option_get(&borrowed, k);
+        if (strcmp(k, "a") != 0 && (!got || strcmp(got, v) != 0)) agree = 0;
+    }
+    ASSERT(agree, "get agrees with at for every key");
+    const char *a = eos_package_option_get(&borrowed, "a");
+    ASSERT(a && strcmp(a, "one") == 0, "get returns the first of duplicate keys");
+    const char *b = eos_package_option_get(&borrowed, "b");
+    ASSERT(b && b[0] == '\0', "get returns an empty value as present");
+    ASSERT(eos_package_option_get(&borrowed, "x") == NULL, "get starts at options_off");
+    ASSERT(eos_package_option_get(&borrowed, "c") == NULL, "get stops at option_count");
+
     remove("test_eos_options.yaml");
 }
 

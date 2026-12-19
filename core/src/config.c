@@ -472,12 +472,17 @@ const EosKeyValue *eos_package_option_at(const EosPackageConfig *pkg, int i) {
     return &view;
 }
 
+/* One walk over the pairs. Asking option_entry() for each index in turn
+ * re-walked every earlier pair, making a miss O(n^2) in the number of
+ * options. First match wins, as before, so duplicate keys still resolve to
+ * the earliest one. */
 const char *eos_package_option_get(const EosPackageConfig *pkg, const char *key) {
-    if (!pkg || !key) return NULL;
+    if (!pkg || !key || !pkg->options_table) return NULL;
+    const char *p = pkg->options_table + pkg->options_off;
     for (int i = 0; i < pkg->option_count; i++) {
-        const char *entry = option_entry(pkg, i);
-        if (entry && strcmp(entry, key) == 0)
-            return entry + strlen(entry) + 1;
+        const char *value = p + strlen(p) + 1;
+        if (strcmp(p, key) == 0) return value;
+        p = value + strlen(value) + 1;
     }
     return NULL;
 }
