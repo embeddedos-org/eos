@@ -63,13 +63,31 @@ int eos_graph_find_node(const EosGraph *g, const char *name) {
     return -1;
 }
 
-/* Kahn's algorithm for topological sort with cycle detection */
+/* Kahn's algorithm for topological sort with cycle detection.
+ *
+ * The edges are first bucketed by source node (a counting sort, so each
+ * node's out-edges keep the order they were added in). Visiting a node then
+ * walks only its own edges instead of the whole edge list, which makes the
+ * sort O(V + E) rather than O(V * E), and yields exactly the same order. */
 EosResult eos_graph_topological_sort(EosGraph *g) {
     if (!g) return EOS_ERR_INVALID;
     int in_degree[EOS_MAX_NODES] = {0};
+    int out_start[EOS_MAX_NODES + 1] = {0};
+    int out_to[EOS_MAX_EDGES];
 
     for (int i = 0; i < g->edge_count; i++) {
         in_degree[g->edges[i].to]++;
+        out_start[g->edges[i].from + 1]++;
+    }
+    for (int i = 0; i < g->node_count; i++) {
+        out_start[i + 1] += out_start[i];
+    }
+    {
+        int fill[EOS_MAX_NODES];
+        memcpy(fill, out_start, sizeof(int) * (size_t)g->node_count);
+        for (int i = 0; i < g->edge_count; i++) {
+            out_to[fill[g->edges[i].from]++] = g->edges[i].to;
+        }
     }
 
     int queue[EOS_MAX_NODES];
@@ -87,13 +105,11 @@ EosResult eos_graph_topological_sort(EosGraph *g) {
         int node = queue[front++];
         g->sorted_order[g->sorted_count++] = node;
 
-        for (int i = 0; i < g->edge_count; i++) {
-            if (g->edges[i].from == node) {
-                int neighbor = g->edges[i].to;
-                in_degree[neighbor]--;
-                if (in_degree[neighbor] == 0) {
-                    queue[back++] = neighbor;
-                }
+        for (int i = out_start[node]; i < out_start[node + 1]; i++) {
+            int neighbor = out_to[i];
+            in_degree[neighbor]--;
+            if (in_degree[neighbor] == 0) {
+                queue[back++] = neighbor;
             }
         }
     }
