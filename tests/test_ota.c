@@ -496,6 +496,33 @@ static void test_ota_rollback_floor(void) {
     printf("[PASS] ota rollback floor\n");
 }
 
+/* A version that fills its 32-byte field was copied without a terminator, and
+ * printing the status read on into the fields after it. */
+static void test_ota_version_is_always_terminated(void) {
+    eos_ota_source_t src;
+    eos_ota_status_t st;
+    memset(&src, 0, sizeof(src));
+    memset(src.version, 'v', sizeof(src.version));
+    src.expected_size = 4;
+
+    assert(eos_ota_init() == 0);
+    assert(eos_ota_begin(&src) == 0);
+    memset(&st, 0xFF, sizeof(st));
+    assert(eos_ota_get_status(&st) == 0);
+    assert(memchr(st.update_version, '\0', sizeof(st.update_version)) != NULL);
+    assert(strlen(st.update_version) == sizeof(st.update_version) - 1);
+    assert(eos_ota_abort() == 0);
+
+    /* One that fits is unchanged. */
+    memset(src.version, 0, sizeof(src.version));
+    strcpy(src.version, "2.1.0");
+    assert(eos_ota_begin(&src) == 0);
+    assert(eos_ota_get_status(&st) == 0);
+    assert(strcmp(st.update_version, "2.1.0") == 0);
+    eos_ota_deinit();
+    printf("[PASS] ota version is always terminated\n");
+}
+
 int main(void) {
     printf("=== EoS OTA Tests ===\n");
     test_ota_init();
@@ -515,6 +542,7 @@ int main(void) {
     test_ota_apply_refuses_unpersisted_chunks();
     test_ota_writer_failure_blocks_apply();
     test_ota_rollback_floor();
-    printf("=== ALL OTA TESTS PASSED (17/17) ===\n");
+    test_ota_version_is_always_terminated();
+    printf("=== ALL OTA TESTS PASSED (18/18) ===\n");
     return 0;
 }
