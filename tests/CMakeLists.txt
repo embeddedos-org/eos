@@ -61,6 +61,13 @@ target_include_directories(test_esp32_adc_cal PRIVATE
     ${EoS_SOURCE_DIR}/hal/include)
 add_test(NAME test_esp32_adc_cal COMMAND test_esp32_adc_cal)
 
+# --- test_hal_esp32_sleep_timer: ESP32 sleep wake-up timer, fake RTC registers ---
+add_executable(test_hal_esp32_sleep_timer test_hal_esp32_sleep_timer.c)
+target_include_directories(test_hal_esp32_sleep_timer PRIVATE
+    ${EoS_SOURCE_DIR}/boards/esp32 ${EoS_SOURCE_DIR}/hal/src/hal_esp32
+    ${EoS_SOURCE_DIR}/hal/include)
+add_test(NAME test_hal_esp32_sleep_timer COMMAND test_hal_esp32_sleep_timer)
+
 # --- test_board_configs: Board YAML schema shape ---
 add_executable(test_board_configs test_board_configs.c)
 add_test(NAME test_board_configs COMMAND test_board_configs boards)

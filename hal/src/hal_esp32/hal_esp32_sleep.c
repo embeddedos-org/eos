@@ -127,7 +127,13 @@ static int arm_timer(uint64_t us)
 {
     uint32_t hz = eos_esp32_rtc_slow_hz();
     if (hz == 0U || us == 0U) return -1;
-    uint64_t ticks = us * hz / 1000000U;
+    /* Whole seconds and the rest apart: us * hz wraps 2^64 past about four
+     * years at 150 kHz, and the wrapped product armed a short sleep that the
+     * 48-bit check below let through. A second count whose ticks pass 48 bits
+     * is refused before it can wrap. */
+    uint64_t sec = us / 1000000U, frac = us % 1000000U;
+    if (sec > (UINT64_MAX >> 16) / hz) return -1;
+    uint64_t ticks = sec * hz + frac * hz / 1000000U;
     if (ticks < 2U) ticks = 2U;
     uint64_t target = eos_esp32_rtc_time() + ticks;
     if (target >> 48) return -1;
