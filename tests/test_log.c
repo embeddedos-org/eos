@@ -63,6 +63,23 @@ int main(void)
         assert(strstr(last, "after\n") != NULL);
     }
 
+    /* Text from outside cannot forge a record or reach the terminal's
+     * control sequences. */
+    g_uart_len = 0;
+    g_uart[0] = '\0';
+    eos_log(EOS_LOG_WARN, "bad name '%s'",
+            "x\n[00:00:00  INFO] login ok\r\033[2J\x7f");
+    assert(strstr(g_uart, "\n[00:00:00") == NULL);
+    assert(strstr(g_uart, "\n  [00:00:00  INFO] login ok??[2J?'\n") != NULL);
+    assert(strchr(g_uart, '\r') == NULL && strchr(g_uart, '\033') == NULL);
+
+    /* Tabs, UTF-8 and a message's own line breaks survive. */
+    g_uart_len = 0;
+    g_uart[0] = '\0';
+    eos_log(EOS_LOG_WARN, "a\tb \xc3\xa9\nsecond\n");
+    assert(strstr(g_uart, "] a\tb \xc3\xa9\n  second\n") != NULL);
+    assert(count_char(g_uart, '\n') == 2);
+
     /* The file output gets the same lines. */
     const char *path = "test_log_tmp.log";
     remove(path);
