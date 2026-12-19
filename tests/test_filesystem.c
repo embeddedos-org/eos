@@ -471,6 +471,60 @@ static void test_fs_access_flags_enforced(void) {
     printf("[PASS] fs access flags enforced\n");
 }
 
+/* Renaming a directory renamed only the directory's own inode. Paths are
+ * stored whole, so every entry under it kept the old prefix: after
+ * rename("/logs", "/old"), "/logs/a.txt" still existed under a directory
+ * that no longer did, and "/old/a.txt" did not. */
+static void test_fs_rename_directory_moves_its_entries(void) {
+    eos_fs_init(NULL);
+    assert(eos_fs_mkdir("/logs") == 0);
+    assert(eos_fs_mkdir("/logs/sub") == 0);
+    eos_file_t fd = eos_fs_open("/logs/a.txt", EOS_O_WRITE | EOS_O_CREATE);
+    assert(fd >= 0);
+    assert(eos_fs_write(fd, "abc", 3) == 3);
+    assert(eos_fs_close(fd) == 0);
+    fd = eos_fs_open("/logs/sub/b.txt", EOS_O_WRITE | EOS_O_CREATE);
+    assert(fd >= 0);
+    assert(eos_fs_close(fd) == 0);
+    /* Shares the prefix "/logs" but is not inside the directory. */
+    fd = eos_fs_open("/logsX", EOS_O_WRITE | EOS_O_CREATE);
+    assert(fd >= 0);
+    assert(eos_fs_close(fd) == 0);
+
+    /* A directory cannot move inside itself. */
+    assert(eos_fs_rename("/logs", "/logs/sub/inner") == -1);
+    assert(eos_fs_exists("/logs") && eos_fs_exists("/logs/a.txt"));
+
+    assert(eos_fs_rename("/logs", "/old") == 0);
+    assert(eos_fs_exists("/old"));
+    assert(eos_fs_exists("/old/a.txt"));
+    assert(eos_fs_exists("/old/sub"));
+    assert(eos_fs_exists("/old/sub/b.txt"));
+    assert(!eos_fs_exists("/logs"));
+    assert(!eos_fs_exists("/logs/a.txt"));
+    assert(!eos_fs_exists("/logs/sub/b.txt"));
+    assert(eos_fs_exists("/logsX"));
+
+    char buf[4] = {0};
+    fd = eos_fs_open("/old/a.txt", EOS_O_READ);
+    assert(fd >= 0);
+    assert(eos_fs_read(fd, buf, sizeof(buf)) == 3);
+    assert(memcmp(buf, "abc", 3) == 0);
+    assert(eos_fs_close(fd) == 0);
+
+    /* An entry whose new path would not fit refuses the whole rename. */
+    char longdir[EOS_PATH_MAX];
+    memset(longdir, 'd', sizeof(longdir) - 1);
+    longdir[0] = '/';
+    longdir[sizeof(longdir) - 1] = '\0';     /* the longest name that fits */
+    assert(eos_fs_rename("/old", longdir) == -1);
+    assert(eos_fs_exists("/old") && eos_fs_exists("/old/sub/b.txt"));
+    assert(!eos_fs_exists(longdir));
+
+    eos_fs_deinit();
+    printf("[PASS] fs rename of a directory moves its entries\n");
+}
+
 int main(void) {
     printf("=== EoS Filesystem Tests ===\n");
     test_fs_init();
@@ -493,6 +547,7 @@ int main(void) {
     test_fs_open_does_not_leak_inode_when_fds_exhausted();
     test_fs_readdir_terminates_longest_name();
     test_fs_access_flags_enforced();
-    printf("=== ALL FS TESTS PASSED (19/19) ===\n");
+    test_fs_rename_directory_moves_its_entries();
+    printf("=== ALL FS TESTS PASSED (20/20) ===\n");
     return 0;
 }

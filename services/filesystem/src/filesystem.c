@@ -226,6 +226,11 @@ int eos_fs_remove(const char *path) {
     unlink_inode(i); return 0;
 }
 
+/* Is `name` an entry somewhere under the directory `dir` (dir_len bytes)? */
+static int is_under(const char *name, const char *dir, size_t dir_len) {
+    return strncmp(name, dir, dir_len) == 0 && name[dir_len] == '/';
+}
+
 int eos_fs_rename(const char *old_path, const char *new_path) {
     if (!g_init || eos_fs_validate_path(old_path) != 0 || eos_fs_validate_path(new_path) != 0) return -1;
     int i = find_inode(old_path); if (i < 0) return -1;
@@ -238,7 +243,39 @@ int eos_fs_rename(const char *old_path, const char *new_path) {
      * the name once left the other behind still answering eos_fs_exists().
      * POSIX rename() replaces the target, so unlink it first -- which also
      * keeps any descriptor still open on it readable until it is closed. */
+    /* Paths are stored whole, so a directory's entries carry its name as a
+     * prefix and have to move with it. Check every one before changing
+     * anything: a directory cannot move inside itself, and an entry whose
+     * new path would not fit or is already taken refuses the rename. */
+    const size_t old_len = strlen(old_path);
+    const size_t new_len = strlen(new_path);
+    if (g_inodes[i].is_dir) {
+        if (is_under(new_path, old_path, old_len)) return -1;
+        for (int j = 0; j < MAX_INODES; j++) {
+            if (!g_inodes[j].in_use || g_inodes[j].unlinked ||
+                !is_under(g_inodes[j].name, old_path, old_len)) continue;
+            const char *rest = g_inodes[j].name + old_len;
+            const size_t rest_len = strlen(rest);
+            if (new_len + rest_len >= EOS_PATH_MAX) return -1;
+            char moved[EOS_PATH_MAX];
+            memcpy(moved, new_path, new_len);
+            memcpy(moved + new_len, rest, rest_len + 1);
+            if (find_inode(moved) >= 0) return -1;
+        }
+    }
     if (existing >= 0) unlink_inode(existing);
+    if (g_inodes[i].is_dir) {
+        for (int j = 0; j < MAX_INODES; j++) {
+            if (!g_inodes[j].in_use || g_inodes[j].unlinked ||
+                !is_under(g_inodes[j].name, old_path, old_len)) continue;
+            const char *rest = g_inodes[j].name + old_len;
+            const size_t rest_len = strlen(rest);   /* checked above */
+            char moved[EOS_PATH_MAX];
+            memcpy(moved, new_path, new_len);
+            memcpy(moved + new_len, rest, rest_len + 1);
+            memcpy(g_inodes[j].name, moved, new_len + rest_len + 1);
+        }
+    }
     strncpy(g_inodes[i].name, new_path, EOS_PATH_MAX - 1);
     g_inodes[i].name[EOS_PATH_MAX - 1] = 0;
     return 0;
