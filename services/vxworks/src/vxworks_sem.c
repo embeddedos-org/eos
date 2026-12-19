@@ -8,6 +8,7 @@
  */
 
 #include "eos/vxworks_sem.h"
+#include "vxworks_ticks.h"
 #include "eos/kernel.h"
 #include "eos/hal.h"
 
@@ -71,7 +72,7 @@ static uint32_t vxw_sem_timeout_to_ms(int timeout)
 {
     if (timeout == WAIT_FOREVER) return EOS_WAIT_FOREVER;
     if (timeout <= 0)            return EOS_NO_WAIT;
-    return (uint32_t)timeout * EOS_VXWORKS_TICK_PERIOD_MS;
+    return vxw_ticks_to_ms_sat(timeout);
 }
 
 /* ----------------------------------------------------------------
