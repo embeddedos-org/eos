@@ -39,6 +39,25 @@ static int indent_level(const char *line) {
     return n / 2;
 }
 
+/* Case-insensitive equality for ASCII words (no strcasecmp on MSVC). */
+static int word_ieq(const char *a, const char *b) {
+    while (*a && *b) {
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
+/* A YAML boolean switch: off for the false spellings of the YAML 1.2 core
+ * schema (false, False, FALSE) and of YAML 1.1 (no, off), and for 0; on
+ * otherwise. Only "false" and "0" were recognised, so `enabled: False` or
+ * `enabled: no` switched the feature on. */
+static int yaml_switch(const char *val) {
+    return !(word_ieq(val, "false") || word_ieq(val, "no") ||
+             word_ieq(val, "off") || strcmp(val, "0") == 0);
+}
+
 /* A package index is only safe to dereference when a `- name:` entry claimed
  * a slot for it. It is -1 before the first entry and after one is refused for
  * exceeding EOS_MAX_PACKAGES, so both ends have to be checked. */
@@ -409,9 +428,9 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
             }
             break;
         case SEC_DOCS:
-            if (strcmp(key, "enabled") == 0)    cfg->docs.enabled = (strcmp(val, "false") != 0 && strcmp(val, "0") != 0);
-            if (strcmp(key, "api_docs") == 0)   cfg->docs.api_docs = (strcmp(val, "false") != 0 && strcmp(val, "0") != 0);
-            if (strcmp(key, "user_docs") == 0)  cfg->docs.user_docs = (strcmp(val, "false") != 0 && strcmp(val, "0") != 0);
+            if (strcmp(key, "enabled") == 0)    cfg->docs.enabled = yaml_switch(val);
+            if (strcmp(key, "api_docs") == 0)   cfg->docs.api_docs = yaml_switch(val);
+            if (strcmp(key, "user_docs") == 0)  cfg->docs.user_docs = yaml_switch(val);
             if (strcmp(key, "output_dir") == 0) strncpy(cfg->docs.output_dir, val, EOS_MAX_PATH - 1);
             if (strcmp(key, "api_tool") == 0)   strncpy(cfg->docs.api_tool, val, EOS_MAX_NAME - 1);
             if (strcmp(key, "api_config") == 0) strncpy(cfg->docs.api_config, val, EOS_MAX_PATH - 1);
