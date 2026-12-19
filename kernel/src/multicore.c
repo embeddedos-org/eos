@@ -31,8 +31,13 @@ typedef struct {
 static ipi_slot_t ipi_handlers[4]; /* one per eos_ipi_type_t */
 
 #define MAX_SHMEM 8
+/* Longest region name, terminator included. The name is copied here:
+ * keeping the caller's pointer let a name built in a reused buffer change
+ * under the region, so open() found the wrong region or none. */
+#define SHMEM_NAME_MAX 32
 static eos_shmem_region_t shmem_regions[MAX_SHMEM];
 static eos_shmem_config_t shmem_configs[MAX_SHMEM];
+static char shmem_names[MAX_SHMEM][SHMEM_NAME_MAX];
 static int shmem_count = 0;
 
 #define MAX_RPROC 4
@@ -193,9 +198,15 @@ int eos_shmem_create(const eos_shmem_config_t *cfg, eos_shmem_region_t *region)
 {
     if (!mc_initialized || !cfg || !region) return -1;
     if (shmem_count >= MAX_SHMEM) return -1;
+    size_t name_len = cfg->name ? strlen(cfg->name) : 0;
+    if (name_len >= SHMEM_NAME_MAX) return -1;
 
     int id = shmem_count;
     memcpy(&shmem_configs[id], cfg, sizeof(*cfg));
+    if (cfg->name) {
+        memcpy(shmem_names[id], cfg->name, name_len + 1);
+        shmem_configs[id].name = shmem_names[id];
+    }
     region->addr = cfg->base;
     region->size = cfg->size;
     region->id = id;

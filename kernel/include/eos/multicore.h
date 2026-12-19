@@ -104,7 +104,7 @@ int  eos_ipi_register_handler(eos_ipi_type_t type, eos_ipi_handler_t handler,
  * ============================================================ */
 
 typedef struct {
-    const char *name;
+    const char *name;   /* copied by eos_shmem_create(); at most 31 chars */
     void       *base;
     size_t      size;
     bool        cached;
