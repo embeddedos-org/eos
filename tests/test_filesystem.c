@@ -471,6 +471,46 @@ static void test_fs_access_flags_enforced(void) {
     printf("[PASS] fs access flags enforced\n");
 }
 
+/* Names eos_fs_readdir() returns for `path`, each followed by a space. */
+static void list_dir(const char *path, char *out, size_t size) {
+    eos_dir_t dir = eos_fs_opendir(path);
+    assert(dir != EOS_DIR_INVALID);
+    eos_dirent_t entry;
+    out[0] = '\0';
+    while (eos_fs_readdir(dir, &entry) == 0) {
+        assert(strlen(out) + strlen(entry.name) + 2 < size);
+        strcat(out, entry.name);
+        strcat(out, " ");
+    }
+    assert(eos_fs_closedir(dir) == 0);
+}
+
+/* opendir() took any path, existing or not, and readdir() listed every file in
+ * the filesystem for all of them. */
+static void test_fs_readdir_lists_only_its_directory(void) {
+    char names[512];
+    eos_fs_init(NULL);
+    assert(eos_fs_mkdir("/pub") == 0);
+    assert(eos_fs_mkdir("/pub/sub") == 0);
+    assert(eos_fs_mkdir("/public") == 0);
+    const char *files[] = { "/top", "/pub/a", "/pub/sub/deep", "/public/b" };
+    for (int i = 0; i < 4; i++)
+        assert(eos_fs_close(eos_fs_open(files[i], EOS_O_CREATE | EOS_O_WRITE)) == 0);
+
+    list_dir("/pub", names, sizeof(names));
+    assert(strcmp(names, "/pub/sub /pub/a ") == 0);
+    list_dir("/pub/sub", names, sizeof(names));
+    assert(strcmp(names, "/pub/sub/deep ") == 0);
+    list_dir("/", names, sizeof(names));
+    assert(strcmp(names, "/ /pub /public /top ") == 0);
+
+    assert(eos_fs_opendir("/missing") == EOS_DIR_INVALID);
+    assert(eos_fs_opendir("/top") == EOS_DIR_INVALID);
+
+    eos_fs_deinit();
+    printf("[PASS] fs readdir lists only its directory\n");
+}
+
 int main(void) {
     printf("=== EoS Filesystem Tests ===\n");
     test_fs_init();
@@ -493,6 +533,7 @@ int main(void) {
     test_fs_open_does_not_leak_inode_when_fds_exhausted();
     test_fs_readdir_terminates_longest_name();
     test_fs_access_flags_enforced();
-    printf("=== ALL FS TESTS PASSED (19/19) ===\n");
+    test_fs_readdir_lists_only_its_directory();
+    printf("=== ALL FS TESTS PASSED (20/20) ===\n");
     return 0;
 }

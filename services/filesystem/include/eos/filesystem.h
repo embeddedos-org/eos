@@ -97,6 +97,10 @@ int  eos_fs_sync(eos_file_t fd);
 
 /* Directory operations */
 int  eos_fs_mkdir(const char *path);
+/* Opens an existing directory, or returns EOS_DIR_INVALID. readdir() then
+ * returns the entries directly inside it, each by its full path. A file opened
+ * under a directory that was never created with eos_fs_mkdir() is in no
+ * listing. */
 eos_dir_t eos_fs_opendir(const char *path);
 int  eos_fs_readdir(eos_dir_t dir, eos_dirent_t *entry);
 int  eos_fs_closedir(eos_dir_t dir);
