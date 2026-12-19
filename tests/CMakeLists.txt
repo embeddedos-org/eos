@@ -665,6 +665,15 @@ if(TARGET eos)
     set_tests_properties(eos_cli_version PROPERTIES
         PASS_REGULAR_EXPRESSION "EoS v${_eos_version_re} "
     )
+
+    # --- eos_cli_firmware_target: `eos firmware <target>` builds only what it names ---
+    # A target without a core was built for any name, and a name matching
+    # nothing exited 0. Dry run, so no RTOS SDK or cross toolchain is needed.
+    add_test(NAME eos_cli_firmware_target
+        COMMAND ${CMAKE_COMMAND}
+            -DEOS=$<TARGET_FILE:eos>
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/eos_cli_firmware_target
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/check_cli_firmware_target.cmake)
 endif()
 
 # --- eos_include_guards: no two headers share an include guard ---
