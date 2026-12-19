@@ -110,7 +110,10 @@ int  eos_fs_closedir(eos_dir_t dir);
 int  eos_fs_remove(const char *path);
 
 /* Rename a path, replacing new_path if it already exists (as POSIX rename()
- * does). Renaming a path onto itself succeeds and changes nothing. */
+ * does). Renaming a path onto itself succeeds and changes nothing.
+ * Renaming a directory moves every entry under it to the new path. It is
+ * refused, with nothing changed, if new_path is inside the directory, or if
+ * an entry's new path would not fit in EOS_PATH_MAX or is already taken. */
 int  eos_fs_rename(const char *old_path, const char *new_path);
 
 bool eos_fs_exists(const char *path);
