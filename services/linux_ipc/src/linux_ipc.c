@@ -179,6 +179,14 @@ typedef struct {
 #define EOS_UNIX_BIND_TABLE_MAX 16
 #endif
 
+/* What connect() leaves in a listener's accept queue. The descriptor number
+ * alone does not identify the client: it may have been closed, and the number
+ * reused, before accept() gets to it. */
+typedef struct {
+    int      fd;
+    uint32_t connect_id;
+} unix_pending_t;
+
 typedef struct {
     uint16_t  tracked_fds[EOS_EPOLL_MAX_EVENTS];
     uint32_t  tracked_events[EOS_EPOLL_MAX_EVENTS];
@@ -200,6 +208,7 @@ typedef struct {
     int              efd_flags;
 
     int peer_fd;
+    uint32_t connect_id;   /* this socket's latest connect(), 0 if none */
 
     eos_epoll_set_t *epoll_set;
 
@@ -220,6 +229,7 @@ static linux_ipc_fd_entry_t fd_table[EOS_LINUX_IPC_MAX_FDS];
 static unix_bind_entry_t    bind_table[EOS_UNIX_BIND_TABLE_MAX];
 static eos_epoll_set_t      epoll_sets[EOS_LINUX_IPC_MAX_FDS];
 static bool                 ipc_initialized = false;
+static uint32_t             last_connect_id = 0;
 
 /* ============================================================
  * Internal helpers
@@ -389,7 +399,7 @@ int eos_unix_listen(int fd, int backlog) {
         if (bind_table[i].fd == fd) {
             if (!bind_table[i].accept_queue_valid) {
                 if (eos_queue_create(&bind_table[i].accept_queue,
-                                     sizeof(int),
+                                     sizeof(unix_pending_t),
                                      (uint32_t)backlog) == EOS_KERN_OK) {
                     bind_table[i].accept_queue_valid = true;
                 } else {
@@ -415,11 +425,16 @@ int eos_unix_accept(int fd, eos_sockaddr_un_t *addr) {
     }
     if (bi < 0 || !bind_table[bi].accept_queue_valid) return -1;
 
-    int client_fd;
-    if (eos_queue_receive(bind_table[bi].accept_queue, &client_fd,
-                          EOS_WAIT_FOREVER) != EOS_KERN_OK) {
-        return -1;
-    }
+    /* Skip clients that have gone since they connected. */
+    unix_pending_t pending;
+    do {
+        if (eos_queue_receive(bind_table[bi].accept_queue, &pending,
+                              EOS_WAIT_FOREVER) != EOS_KERN_OK) {
+            return -1;
+        }
+    } while (!valid_fd(pending.fd) ||
+             fd_table[pending.fd].connect_id != pending.connect_id);
+    int client_fd = pending.fd;
 
     int accept_fd = alloc_fd();
     if (accept_fd < 0) return -1;
@@ -464,8 +479,12 @@ int eos_unix_connect(int fd, const eos_sockaddr_un_t *addr) {
     if (fd_table[server_fd].state != SOCK_STATE_LISTENING) return -1;
     if (!bind_table[bi].accept_queue_valid) return -1;
 
-    if (eos_queue_send(bind_table[bi].accept_queue, &fd,
+    if (++last_connect_id == 0) last_connect_id = 1;
+    unix_pending_t pending = { fd, last_connect_id };
+    fd_table[fd].connect_id = pending.connect_id;
+    if (eos_queue_send(bind_table[bi].accept_queue, &pending,
                        EOS_NO_WAIT) != EOS_KERN_OK) {
+        fd_table[fd].connect_id = 0;
         return -1;
     }
 
