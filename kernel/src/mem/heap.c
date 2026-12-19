@@ -197,6 +197,11 @@ void *eos_realloc(void *ptr, size_t new_size)
     const block_header_t *block = block_from_ptr(ptr);
     if (!block) return NULL;  /* Not ours, or the header is not believable */
 
+    /* Freed already, as eos_free() checks. Without this a shrinking realloc
+     * returned the freed block, and the next eos_malloc() gave the same
+     * memory to someone else. */
+    if (block->free) return NULL;
+
     size_t current_usable = block->size - HEADER_SIZE;
 
     if (new_size <= current_usable) return ptr;  /* Fits in current block */

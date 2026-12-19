@@ -169,6 +169,19 @@ int main(void)
     /* Freeing foreign memory remains a safe no-op. */
     eos_free(foreign + 64);
 
+    /* A freed block is not resized in place: that returned memory the next
+     * allocation also gets. Growing it is refused too. */
+    void *stale = eos_malloc(40);
+    if (stale == NULL) {
+        fprintf(stderr, "40-byte allocation failed\n");
+        return 1;
+    }
+    eos_free(stale);
+    if (eos_realloc(stale, 16) != NULL || eos_realloc(stale, 80) != NULL) {
+        fprintf(stderr, "realloc of a freed block must be rejected\n");
+        return 1;
+    }
+
     /* ---------------------------------------------------------
      * 10. Free everything and verify heap statistics
      * --------------------------------------------------------- */
