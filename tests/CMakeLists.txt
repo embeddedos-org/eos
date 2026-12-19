@@ -197,6 +197,17 @@ add_executable(test_crypto_rsa test_crypto_rsa.c)
 target_link_libraries(test_crypto_rsa PRIVATE eos_crypto)
 add_test(NAME test_crypto_rsa COMMAND test_crypto_rsa)
 
+# --- test_sysv_msgrcv_len: msgrcv returns the length that was sent ---
+# #includes the emulation source: eos_linux_ipc is off by default. Not MSVC:
+# nothing builds this layer there yet.
+if(NOT MSVC)
+    add_executable(test_sysv_msgrcv_len test_sysv_msgrcv_len.c)
+    target_include_directories(test_sysv_msgrcv_len PRIVATE
+        ${EoS_SOURCE_DIR}/services/linux_ipc/include)
+    target_link_libraries(test_sysv_msgrcv_len PRIVATE eos_kernel eos_hal)
+    add_test(NAME test_sysv_msgrcv_len COMMAND test_sysv_msgrcv_len)
+endif()
+
 # --- test_crypto_ed25519_loworder: reject keys outside the prime-order subgroup ---
 add_executable(test_crypto_ed25519_loworder test_crypto_ed25519_loworder.c)
 target_link_libraries(test_crypto_ed25519_loworder PRIVATE eos_crypto)
