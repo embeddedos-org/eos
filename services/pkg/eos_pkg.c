@@ -383,17 +383,62 @@ eapp_arch_t eos_pkg_detect_arch(void)
 /* --------------------------------------------------------------------------
  * eos_pkg_arch_name
  * -------------------------------------------------------------------------- */
+/* One name per eapp_arch_t value, spelled as boards/<board>.yaml spells
+ * `arch:`. Every enumerator is listed: a value missing here printed as
+ * "unknown" in list, info and the install message. */
 const char* eos_pkg_arch_name(eapp_arch_t arch)
 {
     switch (arch) {
-        case EAPP_ARCH_ARM64:   return "arm64";
-        case EAPP_ARCH_ARMV7:   return "armv7";
-        case EAPP_ARCH_X86_64:  return "x86_64";
-        case EAPP_ARCH_RISCV64: return "riscv64";
-        case EAPP_ARCH_WASM:    return "wasm";
-        case EAPP_ARCH_JVM:     return "jvm";
-        case EAPP_ARCH_XTENSA:  return "xtensa";
-        default:                return "unknown";
+        case EAPP_ARCH_ARM64:      return "arm64";
+        case EAPP_ARCH_ARMV7:      return "armv7";
+        case EAPP_ARCH_X86_64:     return "x86_64";
+        case EAPP_ARCH_RISCV64:    return "riscv64";
+        case EAPP_ARCH_RISCV32:    return "riscv32";
+        case EAPP_ARCH_WASM:       return "wasm";
+        case EAPP_ARCH_JVM:        return "jvm";
+        case EAPP_ARCH_MIPS:       return "mips";
+        case EAPP_ARCH_MIPS64:     return "mips64";
+        case EAPP_ARCH_POWERPC:    return "powerpc";
+        case EAPP_ARCH_PPC64:      return "ppc64";
+        case EAPP_ARCH_SPARC:      return "sparc";
+        case EAPP_ARCH_SPARC64:    return "sparc64";
+        case EAPP_ARCH_M68K:       return "m68k";
+        case EAPP_ARCH_SH:         return "sh";
+        case EAPP_ARCH_AVR:        return "avr";
+        case EAPP_ARCH_AVR32:      return "avr32";
+        case EAPP_ARCH_PIC16:      return "pic16";
+        case EAPP_ARCH_PIC18:      return "pic18";
+        case EAPP_ARCH_PIC24:      return "pic24";
+        case EAPP_ARCH_DSPIC:      return "dspic";
+        case EAPP_ARCH_PIC32:      return "pic32";
+        case EAPP_ARCH_MSP430:     return "msp430";
+        case EAPP_ARCH_C28X:       return "c28x";
+        case EAPP_ARCH_C6000:      return "c6000";
+        case EAPP_ARCH_PRU:        return "pru";
+        case EAPP_ARCH_RL78:       return "rl78";
+        case EAPP_ARCH_RX:         return "rx";
+        case EAPP_ARCH_TRICORE:    return "tricore";
+        case EAPP_ARCH_C166:       return "c166";
+        case EAPP_ARCH_MICROBLAZE: return "microblaze";
+        case EAPP_ARCH_NIOS2:      return "nios2";
+        case EAPP_ARCH_OPENRISC:   return "openrisc";
+        case EAPP_ARCH_LM32:       return "lm32";
+        case EAPP_ARCH_BLACKFIN:   return "blackfin";
+        case EAPP_ARCH_SHARC:      return "sharc";
+        case EAPP_ARCH_HEXAGON:    return "hexagon";
+        case EAPP_ARCH_CEVA:       return "ceva";
+        case EAPP_ARCH_ARC:        return "arc";
+        case EAPP_ARCH_8051:       return "8051";
+        case EAPP_ARCH_LOONGARCH:  return "loongarch";
+        case EAPP_ARCH_PARISC:     return "parisc";
+        case EAPP_ARCH_IA64:       return "ia64";
+        case EAPP_ARCH_ALPHA:      return "alpha";
+        case EAPP_ARCH_S390:       return "s390";
+        case EAPP_ARCH_CRIS:       return "cris";
+        case EAPP_ARCH_KALIMBA:    return "kalimba";
+        case EAPP_ARCH_XTENSA:     return "xtensa";
+        case EAPP_ARCH_COUNT:
+        default:                   return "unknown";
     }
 }
 

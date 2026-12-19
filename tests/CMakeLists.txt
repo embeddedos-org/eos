@@ -480,6 +480,11 @@ if(NOT CMAKE_CROSSCOMPILING)
     add_executable(test_pkg_stop_pid test_pkg_stop_pid.c)
     target_link_libraries(test_pkg_stop_pid PRIVATE eos_eapp eos_crypto)
     add_test(NAME test_pkg_stop_pid COMMAND test_pkg_stop_pid)
+
+    # --- test_pkg_arch_name: every eapp_arch_t value has its own name ---
+    add_executable(test_pkg_arch_name test_pkg_arch_name.c)
+    target_link_libraries(test_pkg_arch_name PRIVATE eos_eapp eos_crypto)
+    add_test(NAME test_pkg_arch_name COMMAND test_pkg_arch_name)
 endif()
 
 # --- test_package: Package management ---
