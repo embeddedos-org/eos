@@ -304,7 +304,9 @@ int eos_rproc_send(uint8_t rproc_id, const void *data, size_t len)
 int eos_rproc_set_rx_callback(uint8_t rproc_id,
                                eos_rproc_rx_callback_t cb, void *ctx)
 {
-    if (rproc_id >= MAX_RPROC) return -1;
+    /* Configured first, as start and stop require: eos_rproc_init()
+     * clears the callback, so one stored before it was silently lost. */
+    if (rproc_id >= MAX_RPROC || !rprocs[rproc_id].configured) return -1;
     rprocs[rproc_id].rx_cb = cb;
     rprocs[rproc_id].rx_ctx = ctx;
     return 0;
