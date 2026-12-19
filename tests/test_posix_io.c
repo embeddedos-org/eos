@@ -128,12 +128,38 @@ static void test_stat_leaves_path_alone(void) {
     printf("[PASS] posix stat reports size and leaves the path alone\n");
 }
 
+/* fstat() called eos_fs_fstat(), which no filesystem defines: the weak
+ * reference stayed NULL and every fstat() on an open file was -ENOSYS. */
+static void test_fstat_reports_size_and_keeps_offset(void) {
+    setup();
+    int fd = open("/fstat.txt", EOS_O_RDWR_IO | EOS_O_CREAT_IO);
+    assert(fd >= 3);
+    assert(write(fd, "hello world", 11) == 11);
+    assert(lseek(fd, 3, EOS_SEEK_SET) == 3);
+
+    struct eos_stat st;
+    memset(&st, 0xA5, sizeof(st));
+    assert(fstat(fd, &st) == 0);
+    assert(st.st_size == 11);
+    assert(st.st_mode == 0 && st.st_mtime == 0);
+    /* Finding the size must not move the descriptor's offset. */
+    assert(lseek(fd, 0, EOS_SEEK_CUR) == 3);
+    char c = 0;
+    assert(read(fd, &c, 1) == 1 && c == 'l');
+
+    close(fd);
+    assert(fstat(fd, &st) == -EBADF);
+    teardown();
+    printf("[PASS] posix fstat reports size and keeps the offset\n");
+}
+
 int main(void) {
     printf("=== EoS POSIX I/O Tests ===\n");
     test_open_creat_creates();
     test_open_trunc_truncates();
     test_lseek_returns_offset();
     test_stat_leaves_path_alone();
-    printf("=== ALL POSIX I/O TESTS PASSED (4/4) ===\n");
+    test_fstat_reports_size_and_keeps_offset();
+    printf("=== ALL POSIX I/O TESTS PASSED (5/5) ===\n");
     return 0;
 }
