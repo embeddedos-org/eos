@@ -26,6 +26,9 @@ static int g_module_count = 0;
 
 /* Ring buffer for crash analysis */
 static EosLogEntry g_ring[EOS_LOG_RING_SIZE];
+/* Each entry's module name, copied: the caller's string may be gone by the
+ * time the ring is read, which is usually after a crash. */
+static char g_ring_module[EOS_LOG_RING_SIZE][32];
 static int g_ring_head = 0;
 static int g_ring_count = 0;
 
@@ -131,7 +134,14 @@ static void ring_push(EosLogLevel level, const char *module, const char *msg) {
     EosLogEntry *e = &g_ring[g_ring_head];
     e->level = level;
     e->timestamp_ms = get_timestamp_ms();
-    e->module = module;
+    if (module) {
+        char *name = g_ring_module[g_ring_head];
+        strncpy(name, module, sizeof(g_ring_module[0]) - 1);
+        name[sizeof(g_ring_module[0]) - 1] = '\0';
+        e->module = name;
+    } else {
+        e->module = NULL;
+    }
     strncpy(e->message, msg, sizeof(e->message) - 1);
     e->message[sizeof(e->message) - 1] = '\0';
     g_ring_head = (g_ring_head + 1) % EOS_LOG_RING_SIZE;
