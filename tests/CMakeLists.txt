@@ -78,6 +78,11 @@ add_executable(test_config test_config.c)
 target_link_libraries(test_config PRIVATE eos_core)
 add_test(NAME test_config COMMAND test_config)
 
+# --- test_config_docs_false: every YAML false switches the docs build off ---
+add_executable(test_config_docs_false test_config_docs_false.c)
+target_link_libraries(test_config_docs_false PRIVATE eos_core)
+add_test(NAME test_config_docs_false COMMAND test_config_docs_false)
+
 # --- test_config_size: EosConfig size-budget guard (#148) ---
 add_executable(test_config_size test_config_size.c)
 target_link_libraries(test_config_size PRIVATE eos_core)
