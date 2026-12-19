@@ -218,6 +218,12 @@ void eos_sha512_final(EosSha512 *ctx, uint8_t digest[EOS_SHA512_DIGEST_SIZE]) {
 void eos_sha512_hex(const uint8_t digest[EOS_SHA512_DIGEST_SIZE],
                     char hex[EOS_SHA512_HEX_SIZE]) {
     if (!digest || !hex) return;
-    for (int i=0;i<64;i++) sprintf(hex+i*2, "%02x", digest[i]);
+    /* Lowercase "%02x" per byte, by table lookup rather than 64 sprintf()
+     * calls; see eos_sha256_hex(). */
+    static const char digits[] = "0123456789abcdef";
+    for (int i = 0; i < 64; i++) {
+        hex[i * 2]     = digits[digest[i] >> 4];
+        hex[i * 2 + 1] = digits[digest[i] & 0x0F];
+    }
     hex[128] = '\0';
 }

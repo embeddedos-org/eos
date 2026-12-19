@@ -119,8 +119,14 @@ void eos_sha256_final(EosSha256 *ctx, uint8_t digest[32]) {
 
 void eos_sha256_hex(const uint8_t digest[32], char hex[65]) {
     if (!digest || !hex) return;
-    for (int i = 0; i < 32; i++)
-        snprintf(hex + i * 2, 3, "%02x", digest[i]);
+    /* Two table lookups per byte instead of one snprintf() call each: the
+     * output is the same lowercase "%02x" text, without 32 trips through the
+     * format parser. */
+    static const char digits[] = "0123456789abcdef";
+    for (int i = 0; i < 32; i++) {
+        hex[i * 2]     = digits[digest[i] >> 4];
+        hex[i * 2 + 1] = digits[digest[i] & 0x0F];
+    }
     hex[64] = '\0';
 }
 

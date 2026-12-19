@@ -112,6 +112,40 @@ TEST(test_sha512_digest_size) {
     ASSERT(EOS_SHA512_HEX_SIZE == 129);
 }
 
+/* The hex encoders build "%02x" text by table lookup. Every byte value has
+ * to come out exactly as snprintf("%02x") writes it, in both encoders, and
+ * the output must be terminated at its fixed length. */
+TEST(test_hex_encoders_match_printf) {
+    uint8_t d512[EOS_SHA512_DIGEST_SIZE];
+    uint8_t d256[EOS_SHA256_DIGEST_SIZE];
+    char hex512[EOS_SHA512_HEX_SIZE + 1];
+    char hex256[EOS_SHA256_HEX_SIZE + 1];
+    char want[3];
+
+    for (int base = 0; base < 256; base += EOS_SHA512_DIGEST_SIZE) {
+        for (int i = 0; i < EOS_SHA512_DIGEST_SIZE; i++)
+            d512[i] = (uint8_t)(base + i);
+        memset(hex512, 'X', sizeof(hex512));
+        eos_sha512_hex(d512, hex512);
+        ASSERT(hex512[128] == '\0' && hex512[129] == 'X');
+        for (int i = 0; i < EOS_SHA512_DIGEST_SIZE; i++) {
+            snprintf(want, sizeof(want), "%02x", (unsigned int)d512[i]);
+            ASSERT(hex512[i * 2] == want[0] && hex512[i * 2 + 1] == want[1]);
+        }
+    }
+    for (int base = 0; base < 256; base += EOS_SHA256_DIGEST_SIZE) {
+        for (int i = 0; i < EOS_SHA256_DIGEST_SIZE; i++)
+            d256[i] = (uint8_t)(base + i);
+        memset(hex256, 'X', sizeof(hex256));
+        eos_sha256_hex(d256, hex256);
+        ASSERT(hex256[64] == '\0' && hex256[65] == 'X');
+        for (int i = 0; i < EOS_SHA256_DIGEST_SIZE; i++) {
+            snprintf(want, sizeof(want), "%02x", (unsigned int)d256[i]);
+            ASSERT(hex256[i * 2] == want[0] && hex256[i * 2 + 1] == want[1]);
+        }
+    }
+}
+
 int main(void) {
     printf("=== EoS: SHA-512 Unit Tests ===\n\n");
     run_test_sha512_empty();
@@ -120,7 +154,8 @@ int main(void) {
     run_test_sha512_incremental();
     run_test_sha512_null_safety();
     run_test_sha512_digest_size();
-    tests_run = 6;
+    run_test_hex_encoders_match_printf();
+    tests_run = 7;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
