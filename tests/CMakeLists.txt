@@ -61,6 +61,13 @@ target_include_directories(test_esp32_adc_cal PRIVATE
     ${EoS_SOURCE_DIR}/hal/include)
 add_test(NAME test_esp32_adc_cal COMMAND test_esp32_adc_cal)
 
+# --- test_hal_esp32_i2s_rate: ESP32 I2S sample-rate divider, fake registers ---
+add_executable(test_hal_esp32_i2s_rate test_hal_esp32_i2s_rate.c)
+target_include_directories(test_hal_esp32_i2s_rate PRIVATE
+    ${EoS_SOURCE_DIR}/boards/esp32 ${EoS_SOURCE_DIR}/hal/src/hal_esp32
+    ${EoS_SOURCE_DIR}/hal/include)
+add_test(NAME test_hal_esp32_i2s_rate COMMAND test_hal_esp32_i2s_rate)
+
 # --- test_board_configs: Board YAML schema shape ---
 add_executable(test_board_configs test_board_configs.c)
 add_test(NAME test_board_configs COMMAND test_board_configs boards)

@@ -88,7 +88,9 @@ static bool s_mute;
 
 /*
  * MCLK = 160 MHz / (N + b/a), N 2..255, 0 <= b < a <= 63. Best b/a for the
- * fraction left over, by exhaustive search (at most 63*63/2 steps).
+ * fraction left over, by exhaustive search (at most 63*63/2 steps). A
+ * fraction that rounds to a whole step (b == a) stands for N + 1: it is a
+ * candidate like any other, and is written as N + 1, b = 0 at the end.
  */
 static void clkm(uint32_t mclk, uint32_t *n, uint32_t *b, uint32_t *a)
 {
@@ -99,7 +101,6 @@ static void clkm(uint32_t mclk, uint32_t *n, uint32_t *b, uint32_t *a)
     uint64_t best = UINT64_MAX;
     for (uint32_t aa = 1; aa <= 63U && rem != 0U; aa++) {
         uint32_t bb = (uint32_t)(((uint64_t)rem * aa + mclk / 2U) / mclk);
-        if (bb >= aa) continue;
         /* |rem/mclk - bb/aa|, scaled by mclk*aa */
         int64_t d = (int64_t)rem * aa - (int64_t)bb * mclk;
         uint64_t err = (uint64_t)(d < 0 ? -d : d) * 64U / aa;
@@ -108,6 +109,11 @@ static void clkm(uint32_t mclk, uint32_t *n, uint32_t *b, uint32_t *a)
             *b = bb;
             *a = aa;
         }
+    }
+    if (*b == *a) {
+        (*n)++;
+        *b = 0;
+        *a = 1;
     }
 }
 
