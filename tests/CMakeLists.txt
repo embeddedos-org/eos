@@ -323,6 +323,11 @@ target_include_directories(test_os_services PRIVATE
 target_link_libraries(test_os_services PRIVATE eos_os_services eos_crypto)
 add_test(NAME test_os_services COMMAND test_os_services)
 
+# --- test_os_storage_load: a rejected store file leaves the store as it was ---
+add_executable(test_os_storage_load test_os_storage_load.c)
+target_link_libraries(test_os_storage_load PRIVATE eos_os_services eos_crypto)
+add_test(NAME test_os_storage_load COMMAND test_os_storage_load)
+
 # --- test_ota: OTA update with SHA-256 verify ---
 add_executable(test_ota test_ota.c)
 target_link_libraries(test_ota PRIVATE eos_ota eos_crypto)
