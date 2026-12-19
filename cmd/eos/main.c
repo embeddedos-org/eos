@@ -528,15 +528,20 @@ static int cmd_add(const CliArgs *args) {
 
     EOS_INFO("Adding package: %s", args->add_package);
 
-    /* Read existing config and append package */
-    FILE *fp = fopen(args->config_path, "a");
+    /* Append to an existing config, or create a minimal one. Mode "a"
+       creates a missing file rather than failing, so whether the file
+       exists has to be asked first: otherwise a new config got the package
+       entry with no project: or packages: key above it. */
+    FILE *fp = fopen(args->config_path, "r");
+    int exists = fp != NULL;
+    if (fp) fclose(fp);
+
+    fp = fopen(args->config_path, exists ? "a" : "w");
     if (!fp) {
-        /* Config doesn't exist, create minimal one */
-        fp = fopen(args->config_path, "w");
-        if (!fp) {
-            EOS_ERROR("Cannot open %s for writing", args->config_path);
-            return 1;
-        }
+        EOS_ERROR("Cannot open %s for writing", args->config_path);
+        return 1;
+    }
+    if (!exists) {
         fprintf(fp, "project:\n");
         fprintf(fp, "  name: my-project\n");
         fprintf(fp, "  version: 0.1.0\n\n");
