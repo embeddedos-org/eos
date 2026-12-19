@@ -125,6 +125,11 @@ add_executable(test_hal test_hal.c)
 target_link_libraries(test_hal PRIVATE eos_hal)
 add_test(NAME test_hal COMMAND test_hal)
 
+# --- test_hal_ext_backend: extended HAL calls reach a registered backend ---
+add_executable(test_hal_ext_backend test_hal_ext_backend.c)
+target_link_libraries(test_hal_ext_backend PRIVATE eos_hal)
+add_test(NAME test_hal_ext_backend COMMAND test_hal_ext_backend)
+
 # --- test_kernel: RTOS kernel (tasks, sync, IPC) ---
 add_executable(test_kernel test_kernel.c)
 target_link_libraries(test_kernel PRIVATE eos_kernel)

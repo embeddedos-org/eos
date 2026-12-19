@@ -8,6 +8,11 @@
  *
  * Provides default stub implementations that return -1 (not supported).
  * Platform backends override these with real implementations.
+ *
+ * A peripheral with an entry in eos_hal_ext_backend_t is dispatched to the
+ * newest registered backend that fills that entry, and falls back to the
+ * stub when none does -- as hal_extended.h and docs/adding-hardware.md
+ * describe ("Leave others as NULL -- stubs will be used").
  */
 
 #include <eos/hal_extended.h>
@@ -17,19 +22,45 @@
  * Extended Backend Registration
  * ============================================================ */
 
-static const eos_hal_ext_backend_t *s_ext_backend = NULL;
+#define EOS_HAL_EXT_MAX_BACKENDS 8
+
+/* Oldest first. Several can be registered: the newest one that fills an
+ * entry serves it, so a later registration overrides an earlier one for
+ * the peripherals it implements and leaves the rest to the earlier one. */
+static const eos_hal_ext_backend_t *s_ext[EOS_HAL_EXT_MAX_BACKENDS];
+static size_t s_ext_count = 0;
 
 int eos_hal_register_ext_backend(const eos_hal_ext_backend_t *backend)
 {
     if (!backend) return -1;
-    s_ext_backend = backend;
+    /* Registering a backend again makes it the newest. */
+    for (size_t i = 0; i < s_ext_count; i++) {
+        if (s_ext[i] == backend) {
+            for (size_t j = i + 1; j < s_ext_count; j++) s_ext[j - 1] = s_ext[j];
+            s_ext_count--;
+            break;
+        }
+    }
+    if (s_ext_count >= EOS_HAL_EXT_MAX_BACKENDS) return -1;
+    s_ext[s_ext_count++] = backend;
     return 0;
 }
 
 const eos_hal_ext_backend_t *eos_hal_get_ext_backend(void)
 {
-    return s_ext_backend;
+    return s_ext_count ? s_ext[s_ext_count - 1] : NULL;
 }
+
+/* Hand the call to the newest backend that implements @p op, with the
+ * parenthesised argument list @p args; fall through to the stub if none
+ * does. EXT_RETURN is for functions with a result, EXT_RUN for void ones. */
+#define EXT_RETURN(op, args) \
+    for (size_t ext_i_ = s_ext_count; ext_i_ > 0; ext_i_--) \
+        if (s_ext[ext_i_ - 1]->op) return s_ext[ext_i_ - 1]->op args
+
+#define EXT_RUN(op, args) \
+    for (size_t ext_i_ = s_ext_count; ext_i_ > 0; ext_i_--) \
+        if (s_ext[ext_i_ - 1]->op) { s_ext[ext_i_ - 1]->op args; return; }
 
 /* ---- ADC ---- */
 #if EOS_ENABLE_ADC
@@ -234,10 +265,18 @@ bool eos_eth_link_up(uint8_t port)
 /* ---- WiFi ---- */
 #if EOS_ENABLE_WIFI
 
-int eos_wifi_init(void) { return -1; }
-void eos_wifi_deinit(void) {}
-int eos_wifi_connect(const eos_wifi_config_t *cfg) { (void)cfg; return -1; }
-int eos_wifi_disconnect(void) { return -1; }
+/* The backend's wifi_init takes a configuration that eos_wifi_init() does
+ * not have: it gets NULL here and the network at wifi_connect(). */
+int eos_wifi_init(void) { EXT_RETURN(wifi_init, (NULL)); return -1; }
+void eos_wifi_deinit(void) { EXT_RUN(wifi_deinit, ()); }
+
+int eos_wifi_connect(const eos_wifi_config_t *cfg)
+{
+    if (cfg) EXT_RETURN(wifi_connect, (cfg->ssid, cfg->password));
+    return -1;
+}
+
+int eos_wifi_disconnect(void) { EXT_RETURN(wifi_disconnect, ()); return -1; }
 bool eos_wifi_is_connected(void) { return false; }
 
 int eos_wifi_scan(eos_wifi_scan_result_t *results, size_t max_results,
@@ -252,13 +291,13 @@ int eos_wifi_get_ip(uint32_t *ip) { (void)ip; return -1; }
 
 int eos_wifi_send(const uint8_t *data, size_t len)
 {
-    (void)data; (void)len;
+    EXT_RETURN(wifi_send, (data, len));
     return -1;
 }
 
 int eos_wifi_receive(uint8_t *data, size_t max_len, uint32_t timeout_ms)
 {
-    (void)data; (void)max_len; (void)timeout_ms;
+    EXT_RETURN(wifi_receive, (data, max_len, timeout_ms));
     return -1;
 }
 
@@ -267,18 +306,18 @@ int eos_wifi_receive(uint8_t *data, size_t max_len, uint32_t timeout_ms)
 /* ---- BLE ---- */
 #if EOS_ENABLE_BLE
 
-int eos_ble_init(const eos_ble_config_t *cfg) { (void)cfg; return -1; }
-void eos_ble_deinit(void) {}
-int eos_ble_advertise_start(void) { return -1; }
-int eos_ble_advertise_stop(void) { return -1; }
-int eos_ble_connect(const uint8_t addr[6]) { (void)addr; return -1; }
-int eos_ble_disconnect(void) { return -1; }
-bool eos_ble_is_connected(void) { return false; }
-int eos_ble_send(const uint8_t *data, size_t len) { (void)data; (void)len; return -1; }
+int eos_ble_init(const eos_ble_config_t *cfg) { EXT_RETURN(ble_init, (cfg)); return -1; }
+void eos_ble_deinit(void) { EXT_RUN(ble_deinit, ()); }
+int eos_ble_advertise_start(void) { EXT_RETURN(ble_advertise_start, ()); return -1; }
+int eos_ble_advertise_stop(void) { EXT_RETURN(ble_advertise_stop, ()); return -1; }
+int eos_ble_connect(const uint8_t addr[6]) { EXT_RETURN(ble_connect, (addr)); return -1; }
+int eos_ble_disconnect(void) { EXT_RETURN(ble_disconnect, ()); return -1; }
+bool eos_ble_is_connected(void) { EXT_RETURN(ble_is_connected, ()); return false; }
+int eos_ble_send(const uint8_t *data, size_t len) { EXT_RETURN(ble_send, (data, len)); return -1; }
 
 int eos_ble_set_rx_callback(eos_ble_rx_callback_t cb, void *ctx)
 {
-    (void)cb; (void)ctx;
+    EXT_RETURN(ble_set_rx_callback, (cb, ctx));
     return -1;
 }
 
@@ -287,12 +326,12 @@ int eos_ble_set_rx_callback(eos_ble_rx_callback_t cb, void *ctx)
 /* ---- Camera ---- */
 #if EOS_ENABLE_CAMERA
 
-int eos_camera_init(const eos_camera_config_t *cfg) { (void)cfg; return -1; }
-void eos_camera_deinit(uint8_t id) { (void)id; }
+int eos_camera_init(const eos_camera_config_t *cfg) { EXT_RETURN(camera_init, (cfg)); return -1; }
+void eos_camera_deinit(uint8_t id) { EXT_RUN(camera_deinit, (id)); }
 
 int eos_camera_capture(uint8_t id, eos_camera_frame_t *frame)
 {
-    (void)id; (void)frame;
+    EXT_RETURN(camera_capture, (id, frame));
     return -1;
 }
 
@@ -304,18 +343,18 @@ int eos_camera_stop_stream(uint8_t id) { (void)id; return -1; }
 /* ---- Audio ---- */
 #if EOS_ENABLE_AUDIO
 
-int eos_audio_init(const eos_audio_config_t *cfg) { (void)cfg; return -1; }
-void eos_audio_deinit(uint8_t id) { (void)id; }
+int eos_audio_init(const eos_audio_config_t *cfg) { EXT_RETURN(audio_init, (cfg)); return -1; }
+void eos_audio_deinit(uint8_t id) { EXT_RUN(audio_deinit, (id)); }
 
 int eos_audio_play(uint8_t id, const uint8_t *data, size_t len)
 {
-    (void)id; (void)data; (void)len;
+    EXT_RETURN(audio_play, (id, data, len));
     return -1;
 }
 
 int eos_audio_record(uint8_t id, uint8_t *buf, size_t len, uint32_t timeout_ms)
 {
-    (void)id; (void)buf; (void)len; (void)timeout_ms;
+    EXT_RETURN(audio_record, (id, buf, len, timeout_ms));
     return -1;
 }
 
@@ -336,35 +375,40 @@ int eos_audio_mute(uint8_t id, bool mute)
 /* ---- Display ---- */
 #if EOS_ENABLE_DISPLAY
 
-int eos_display_init(const eos_display_config_t *cfg) { (void)cfg; return -1; }
-void eos_display_deinit(uint8_t id) { (void)id; }
+int eos_display_init(const eos_display_config_t *cfg) { EXT_RETURN(display_init, (cfg)); return -1; }
+void eos_display_deinit(uint8_t id) { EXT_RUN(display_deinit, (id)); }
 
 int eos_display_draw_pixel(uint8_t id, uint16_t x, uint16_t y, uint32_t color)
 {
-    (void)id; (void)x; (void)y; (void)color;
+    EXT_RETURN(display_draw_pixel, (id, x, y, color));
     return -1;
 }
 
 int eos_display_draw_rect(uint8_t id, uint16_t x, uint16_t y,
                            uint16_t w, uint16_t h, uint32_t color)
 {
-    (void)id; (void)x; (void)y; (void)w; (void)h; (void)color;
+    EXT_RETURN(display_draw_rect, (id, x, y, w, h, color));
     return -1;
 }
 
 int eos_display_draw_bitmap(uint8_t id, uint16_t x, uint16_t y,
                              uint16_t w, uint16_t h, const uint8_t *data)
 {
-    (void)id; (void)x; (void)y; (void)w; (void)h; (void)data;
+    EXT_RETURN(display_draw_bitmap, (id, x, y, w, h, data));
     return -1;
 }
 
-int eos_display_flush(uint8_t id) { (void)id; return -1; }
-int eos_display_clear(uint8_t id, uint32_t color) { (void)id; (void)color; return -1; }
+int eos_display_flush(uint8_t id) { EXT_RETURN(display_flush, (id)); return -1; }
+
+int eos_display_clear(uint8_t id, uint32_t color)
+{
+    EXT_RETURN(display_clear, (id, color));
+    return -1;
+}
 
 int eos_display_set_brightness(uint8_t id, uint8_t brightness_pct)
 {
-    (void)id; (void)brightness_pct;
+    EXT_RETURN(display_set_brightness, (id, brightness_pct));
     return -1;
 }
 
@@ -373,12 +417,12 @@ int eos_display_set_brightness(uint8_t id, uint8_t brightness_pct)
 /* ---- Motor ---- */
 #if EOS_ENABLE_MOTOR
 
-int eos_motor_init(const eos_motor_config_t *cfg) { (void)cfg; return -1; }
-void eos_motor_deinit(uint8_t id) { (void)id; }
+int eos_motor_init(const eos_motor_config_t *cfg) { EXT_RETURN(motor_init, (cfg)); return -1; }
+void eos_motor_deinit(uint8_t id) { EXT_RUN(motor_deinit, (id)); }
 
 int eos_motor_set_speed(uint8_t id, int16_t speed_pct)
 {
-    (void)id; (void)speed_pct;
+    EXT_RETURN(motor_set_speed, (id, speed_pct));
     return -1;
 }
 
@@ -388,7 +432,7 @@ int eos_motor_set_position(uint8_t id, int32_t position)
     return -1;
 }
 
-int eos_motor_brake(uint8_t id) { (void)id; return -1; }
+int eos_motor_brake(uint8_t id) { EXT_RETURN(motor_brake, (id)); return -1; }
 int eos_motor_coast(uint8_t id) { (void)id; return -1; }
 
 #endif /* EOS_ENABLE_MOTOR */
@@ -396,12 +440,12 @@ int eos_motor_coast(uint8_t id) { (void)id; return -1; }
 /* ---- GNSS ---- */
 #if EOS_ENABLE_GNSS
 
-int eos_gnss_init(const eos_gnss_config_t *cfg) { (void)cfg; return -1; }
-void eos_gnss_deinit(void) {}
+int eos_gnss_init(const eos_gnss_config_t *cfg) { EXT_RETURN(gnss_init, (cfg)); return -1; }
+void eos_gnss_deinit(void) { EXT_RUN(gnss_deinit, ()); }
 
 int eos_gnss_get_position(eos_gnss_position_t *pos)
 {
-    (void)pos;
+    EXT_RETURN(gnss_get_position, (pos));
     return -1;
 }
 
@@ -412,18 +456,18 @@ bool eos_gnss_has_fix(void) { return false; }
 /* ---- IMU ---- */
 #if EOS_ENABLE_IMU
 
-int eos_imu_init(const eos_imu_config_t *cfg) { (void)cfg; return -1; }
-void eos_imu_deinit(uint8_t id) { (void)id; }
+int eos_imu_init(const eos_imu_config_t *cfg) { EXT_RETURN(imu_init, (cfg)); return -1; }
+void eos_imu_deinit(uint8_t id) { EXT_RUN(imu_deinit, (id)); }
 
 int eos_imu_read_accel(uint8_t id, eos_imu_vec3_t *accel)
 {
-    (void)id; (void)accel;
+    EXT_RETURN(imu_read_accel, (id, accel));
     return -1;
 }
 
 int eos_imu_read_gyro(uint8_t id, eos_imu_vec3_t *gyro)
 {
-    (void)id; (void)gyro;
+    EXT_RETURN(imu_read_gyro, (id, gyro));
     return -1;
 }
 
@@ -444,24 +488,24 @@ int eos_imu_read_temp(uint8_t id, float *temp_c)
 /* ---- Touch ---- */
 #if EOS_ENABLE_TOUCH
 
-int eos_touch_init(const eos_touch_config_t *cfg) { (void)cfg; return -1; }
-void eos_touch_deinit(uint8_t id) { (void)id; }
+int eos_touch_init(const eos_touch_config_t *cfg) { EXT_RETURN(touch_init, (cfg)); return -1; }
+void eos_touch_deinit(uint8_t id) { EXT_RUN(touch_deinit, (id)); }
 
 int eos_touch_read(uint8_t id, eos_touch_point_t *points, uint8_t max_points,
                     uint8_t *count)
 {
-    (void)id; (void)points; (void)max_points;
+    EXT_RETURN(touch_read, (id, points, max_points, count));
     if (count) *count = 0;
     return -1;
 }
 
 int eos_touch_set_callback(uint8_t id, eos_touch_callback_t cb, void *ctx)
 {
-    (void)id; (void)cb; (void)ctx;
+    EXT_RETURN(touch_set_callback, (id, cb, ctx));
     return -1;
 }
 
-int eos_touch_calibrate(uint8_t id) { (void)id; return -1; }
+int eos_touch_calibrate(uint8_t id) { EXT_RETURN(touch_calibrate, (id)); return -1; }
 
 #endif /* EOS_ENABLE_TOUCH */
 
@@ -684,12 +728,12 @@ int eos_radar_stop_continuous(uint8_t id) { (void)id; return -1; }
 /* ---- GPU ---- */
 #if EOS_ENABLE_GPU
 
-int eos_gpu_init(const eos_gpu_config_t *cfg) { (void)cfg; return -1; }
-void eos_gpu_deinit(uint8_t id) { (void)id; }
-int eos_gpu_submit(uint8_t id, const void *cmd_buf, size_t len) { (void)id; (void)cmd_buf; (void)len; return -1; }
-int eos_gpu_wait_idle(uint8_t id) { (void)id; return -1; }
-int eos_gpu_alloc(uint8_t id, size_t size, void **ptr) { (void)id; (void)size; (void)ptr; return -1; }
-int eos_gpu_free(uint8_t id, void *ptr) { (void)id; (void)ptr; return -1; }
+int eos_gpu_init(const eos_gpu_config_t *cfg) { EXT_RETURN(gpu_init, (cfg)); return -1; }
+void eos_gpu_deinit(uint8_t id) { EXT_RUN(gpu_deinit, (id)); }
+int eos_gpu_submit(uint8_t id, const void *cmd_buf, size_t len) { EXT_RETURN(gpu_submit, (id, cmd_buf, len)); return -1; }
+int eos_gpu_wait_idle(uint8_t id) { EXT_RETURN(gpu_wait_idle, (id)); return -1; }
+int eos_gpu_alloc(uint8_t id, size_t size, void **ptr) { EXT_RETURN(gpu_alloc, (id, size, ptr)); return -1; }
+int eos_gpu_free(uint8_t id, void *ptr) { EXT_RETURN(gpu_free, (id, ptr)); return -1; }
 
 #endif /* EOS_ENABLE_GPU */
 
