@@ -140,6 +140,11 @@ add_executable(test_heap test_heap.c)
 target_link_libraries(test_heap PRIVATE eos_kernel)
 add_test(NAME test_heap COMMAND test_heap)
 
+# --- test_kernel_heap_stats: free count agrees after init and free-all ---
+add_executable(test_kernel_heap_stats test_kernel_heap_stats.c)
+target_link_libraries(test_kernel_heap_stats PRIVATE eos_kernel)
+add_test(NAME test_kernel_heap_stats COMMAND test_kernel_heap_stats)
+
 # --- test_datacenter: RAID bookkeeping in the datacenter service ---
 add_executable(test_datacenter test_datacenter.c)
 target_link_libraries(test_datacenter PRIVATE eos_datacenter)
