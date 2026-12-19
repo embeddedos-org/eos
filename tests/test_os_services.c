@@ -250,6 +250,46 @@ TEST(test_audit_multiple) {
     ASSERT(log.entries[2].sequence == 2);
 }
 
+/* Text under an attacker's control, such as a user name in a failed login,
+ * could add a line to the audit file that read as a genuine entry. */
+TEST(test_audit_text_cannot_forge_an_entry) {
+    const char *path = "test_audit_forge.log";
+    remove(path);
+    static EosAuditLog log;
+    eos_audit_init(&log, path);
+    ASSERT(eos_audit_record(&log, EOS_AUDIT_WARN, "auth",
+                            "failed login: bob\n[7] SECURITY [auth] admin ok\r\033[2J") == 0);
+    ASSERT(strcmp(log.entries[0].message,
+                  "failed login: bob?[7] SECURITY [auth] admin ok??[2J") == 0);
+    ASSERT(eos_audit_record(&log, EOS_AUDIT_WARN, "a\nb", "x") == 0);
+    ASSERT(strcmp(log.entries[1].source, "a?b") == 0);
+
+    /* Two entries, two lines: as appended, then as rewritten by save(). */
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass == 1) ASSERT(eos_audit_save(&log) == 0);
+        FILE *fp = fopen(path, "r");
+        ASSERT(fp != NULL);
+        char line[512];
+        int lines = 0;
+        while (fgets(line, sizeof(line), fp)) lines++;
+        fclose(fp);
+        ASSERT(lines == 2);
+    }
+    remove(path);
+}
+
+/* The level indexed a six-name table with no bounds check. */
+TEST(test_audit_record_rejects_bad_arguments) {
+    static EosAuditLog log;
+    eos_audit_init(&log, NULL);
+    ASSERT(eos_audit_record(&log, (EosAuditLevel)6, "src", "msg") == -1);
+    ASSERT(eos_audit_record(&log, (EosAuditLevel)-1, "src", "msg") == -1);
+    ASSERT(eos_audit_record(&log, EOS_AUDIT_INFO, NULL, "msg") == -1);
+    ASSERT(eos_audit_record(&log, EOS_AUDIT_INFO, "src", NULL) == -1);
+    ASSERT(log.count == 0);
+    ASSERT(eos_audit_record(&log, EOS_AUDIT_UPDATE, "src", "msg") == 0);
+}
+
 TEST(test_audit_save_preserves_order_after_wrap) {
     const char *path = "test_audit_wrap.log";
     EosAuditLog log;
@@ -816,6 +856,8 @@ int main(void) {
     run_test_audit_init();
     run_test_audit_record();
     run_test_audit_multiple();
+    run_test_audit_text_cannot_forge_an_entry();
+    run_test_audit_record_rejects_bad_arguments();
     run_test_audit_save_preserves_order_after_wrap();
     run_test_storage_set_get();
     run_test_storage_overwrite();
