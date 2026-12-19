@@ -389,6 +389,46 @@ int eos_msgget(eos_key_t key, int msgflg) {
     return slot;
 }
 
+/* Take the first queued message whose type msgrcv() selects into out: type
+ * msgtyp if it is positive, else the lowest type not above -msgtyp. Every
+ * message is looked at once and each one not taken is sent back, so after a
+ * full turn of the queue the others are in the order they were sent. */
+static bool sysv_msg_take_type(eos_queue_handle_t q, long msgtyp, uint8_t *out) {
+    uint8_t item[sizeof(long) + EOS_SYSV_MSG_SIZE_MAX];
+    long want = msgtyp;
+    long mtype;
+    uint32_t n;
+
+    if (msgtyp < 0) {
+        bool any = false;
+        n = eos_queue_count(q);
+        for (uint32_t i = 0; i < n; i++) {
+            if (eos_queue_receive(q, item, EOS_NO_WAIT) != EOS_KERN_OK) break;
+            memcpy(&mtype, item, sizeof(long));
+            if (mtype <= -msgtyp && (!any || mtype < want)) {
+                want = mtype;
+                any = true;
+            }
+            eos_queue_send(q, item, EOS_NO_WAIT);
+        }
+        if (!any) return false;
+    }
+
+    bool found = false;
+    n = eos_queue_count(q);
+    for (uint32_t i = 0; i < n; i++) {
+        if (eos_queue_receive(q, item, EOS_NO_WAIT) != EOS_KERN_OK) break;
+        memcpy(&mtype, item, sizeof(long));
+        if (!found && mtype == want) {
+            memcpy(out, item, sizeof(item));
+            found = true;
+        } else {
+            eos_queue_send(q, item, EOS_NO_WAIT);
+        }
+    }
+    return found;
+}
+
 int eos_msgsnd(int msqid, const void *msgp, size_t msgsz, int msgflg) {
     if (msqid < 0 || msqid >= EOS_SYSV_MSG_MAX) return -1;
     if (!msg_table[msqid].used || !msg_table[msqid].queue_valid) return -1;
@@ -421,34 +461,17 @@ int eos_msgrcv(int msqid, void *msgp, size_t msgsz, long msgtyp, int msgflg) {
             return -1;
         }
     } else {
+        /* This used to pop the head and push a non-matching one back on
+         * the tail: with EOS_IPC_NOWAIT a match behind it was reported as
+         * absent, and the skipped message was moved behind later ones. */
         uint32_t start = eos_get_tick_ms();
-        bool found = false;
-        while (!found) {
-            if (eos_queue_receive(msg_table[msqid].queue, buf,
-                                  EOS_NO_WAIT) == EOS_KERN_OK) {
-                long mtype;
-                memcpy(&mtype, buf, sizeof(long));
-
-                bool match = false;
-                if (msgtyp > 0 && mtype == msgtyp) match = true;
-                if (msgtyp < 0 && mtype <= -msgtyp) match = true;
-
-                if (match) {
-                    found = true;
-                } else {
-                    eos_queue_send(msg_table[msqid].queue, buf, EOS_NO_WAIT);
-                    if (timeout == EOS_NO_WAIT) return -1;
-                    eos_delay_ms(1);
-                }
-            } else {
-                if (timeout == EOS_NO_WAIT) return -1;
-                eos_delay_ms(1);
-            }
-
+        while (!sysv_msg_take_type(msg_table[msqid].queue, msgtyp, buf)) {
+            if (timeout == EOS_NO_WAIT) return -1;
             if (timeout != EOS_WAIT_FOREVER) {
                 uint32_t elapsed = eos_get_tick_ms() - start;
                 if (elapsed >= timeout) return -1;
             }
+            eos_delay_ms(1);
         }
     }
 
