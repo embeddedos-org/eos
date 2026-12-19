@@ -6,12 +6,65 @@
 #ifdef _WIN32
 
 #include <process.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* Quote one argument so the child's command-line parser (the CRT's, and
+   CommandLineToArgvW) reads it back unchanged. Returns a malloc'd string,
+   or NULL when out of memory. */
+static char *quote_arg(const char *arg) {
+    if (arg[0] != '\0' && strpbrk(arg, " \t\n\v\"") == NULL) {
+        size_t len = strlen(arg) + 1;
+        char *copy = malloc(len);
+        if (copy) memcpy(copy, arg, len);
+        return copy;
+    }
+    /* Worst case every character is a quote or backslash and doubles. */
+    char *out = malloc(2 * strlen(arg) + 3);
+    if (!out) return NULL;
+    char *p = out;
+    *p++ = '"';
+    for (const char *s = arg;; s++) {
+        size_t backslashes = 0;
+        while (*s == '\\') { backslashes++; s++; }
+        if (*s == '\0') {
+            /* Doubled, so the closing quote is not escaped. */
+            for (size_t i = 0; i < 2 * backslashes; i++) *p++ = '\\';
+            break;
+        }
+        if (*s == '"') {
+            for (size_t i = 0; i < 2 * backslashes + 1; i++) *p++ = '\\';
+        } else {
+            for (size_t i = 0; i < backslashes; i++) *p++ = '\\';
+        }
+        *p++ = *s;
+    }
+    *p++ = '"';
+    *p = '\0';
+    return out;
+}
 
 int eos_exec_argv(const char *file, char *const argv[]) {
-    /* _spawnvp does not invoke a shell: arguments are passed directly to
-       the child, so shell metacharacters are inert. */
-    int rc = _spawnvp(_P_WAIT, file, (const char *const *)argv);
-    /* _spawnvp returns -1 on failure to start; otherwise the exit code. */
+    /* _spawnvp does not invoke a shell, but it does not quote either: it
+       joins argv with spaces into one command line, which the child splits
+       again. An argument with a space became two, an empty one vanished,
+       and a quote could start a new argument. Quote each one so the child
+       sees exactly what was passed. */
+    size_t argc = 0;
+    while (argv[argc]) argc++;
+    char **quoted = calloc(argc + 1, sizeof(*quoted));
+    if (!quoted) return -1;
+    int rc = 0;
+    for (size_t i = 0; i < argc; i++) {
+        quoted[i] = quote_arg(argv[i]);
+        if (!quoted[i]) { rc = -1; break; }
+    }
+    if (rc == 0) {
+        /* _spawnvp returns -1 on failure to start; otherwise the exit code. */
+        rc = (int)_spawnvp(_P_WAIT, file, (const char *const *)quoted);
+    }
+    for (size_t i = 0; i < argc; i++) free(quoted[i]);
+    free(quoted);
     return rc;
 }
 
