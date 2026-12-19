@@ -90,6 +90,10 @@ STATUS taskDelay(int ticks);
 
 /**
  * Get the TASK_ID of the calling task.
+ *
+ * A task not created by taskSpawn() also gets an id, above the range
+ * taskSpawn() hands out, which taskDelete(), taskSuspend() and
+ * taskResume() accept as naming that task.
  * @return TASK_ID of the current task.
  */
 TASK_ID taskIdSelf(void);
