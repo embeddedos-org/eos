@@ -53,7 +53,10 @@ int eos_heap_init(void *heap_base, size_t heap_size)
 
     memset(&stats, 0, sizeof(stats));
     stats.total_size = heap_size;
-    stats.free = heap_size - HEADER_SIZE;
+    /* Same definition malloc and free maintain: total_size - used. Init
+     * subtracted a header here, so a heap with everything freed again
+     * reported one header more free than a fresh one. */
+    stats.free = heap_size;
     stats.largest_free_block = heap_size - HEADER_SIZE;
 
     return 0;
