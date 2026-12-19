@@ -541,12 +541,23 @@ int eos_storage_load(EosSecureStorage *ss) {
     /* The file is external input. A negative count passed the old clamp and
      * made the next eos_storage_set() write to items[-1]; an oversized
      * value_len or unterminated key made get() read past the item. Reject
-     * the whole file rather than load part of it. */
+     * the whole file rather than load part of it.
+     *
+     * Items are read into a scratch array and copied in only once the whole
+     * file has passed. Reading straight into ss->items and then zeroing the
+     * count on a rejected file threw away every value already in the store,
+     * where a missing file leaves the store untouched; a rejected file now
+     * does the same. */
+    EosStorageItem *items = (EosStorageItem *)malloc(sizeof(ss->items));
+    if (!items) {
+        fclose(fp);
+        return -1;
+    }
     int count = 0;
     int ok = fread(&count, sizeof(int), 1, fp) == 1 &&
              count >= 0 && count <= EOS_STORAGE_MAX_ITEMS;
     for (int i = 0; ok && i < count; i++) {
-        EosStorageItem *item = &ss->items[i];
+        EosStorageItem *item = &items[i];
         ok = fread(item, sizeof(*item), 1, fp) == 1 &&
              item->value_len <= EOS_STORAGE_MAX_VALUE &&
              memchr(item->key, '\0', sizeof(item->key)) != NULL;
@@ -556,7 +567,11 @@ int eos_storage_load(EosSecureStorage *ss) {
         if (ok) item->encrypted = 0;
     }
     fclose(fp);
-    ss->count = ok ? count : 0;
+    if (ok) {
+        memcpy(ss->items, items, sizeof(EosStorageItem) * (size_t)count);
+        ss->count = count;
+    }
+    free(items);
     return ok ? 0 : -1;
 }
 
