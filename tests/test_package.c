@@ -214,6 +214,39 @@ static void test_package_set_size_guard(void) {
     PASS("package set size guard");
 }
 
+/* A package's name and version name directories under build_dir. Names such as
+ * "../../home/user/.ssh" were used as they were, so eos.yaml chose where a
+ * package was fetched, extracted and built. */
+static void test_package_names_stay_in_build_dir(void) {
+    static EosConfig cfg;
+    static EosPackageSet set;
+    static const struct { const char *name, *version; EosResult want; } cases[] = {
+        { "zlib",            "1.2.13",     EOS_OK },
+        { "libstdc++",       "v2_0~rc1",   EOS_OK },
+        { "..data",          "",           EOS_OK },
+        { "../../etc",       "1.0",        EOS_ERR_INVALID },
+        { "..",              "1.0",        EOS_ERR_INVALID },
+        { "/etc/cron.d/x",   "1.0",        EOS_ERR_INVALID },
+        { "a\\..\\..\\b",    "1.0",        EOS_ERR_INVALID },
+        { "C:x",             "1.0",        EOS_ERR_INVALID },
+        { "",                "1.0",        EOS_ERR_INVALID },
+        { "zlib",            "1/../../../x", EOS_ERR_INVALID },
+        { "zlib",            "1\n2",       EOS_ERR_INVALID },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        eos_config_init(&cfg);
+        cfg.package_count = 2;
+        strcpy(cfg.packages[0].name, "first");
+        strcpy(cfg.packages[0].version, "1.0");
+        strcpy(cfg.packages[1].name, cases[i].name);
+        strcpy(cfg.packages[1].version, cases[i].version);
+        assert(eos_package_set_from_config(&set, &cfg) == cases[i].want);
+        assert(set.count == (cases[i].want == EOS_OK ? 2 : 0));
+        eos_package_set_dispose(&set);
+    }
+    PASS("package names stay in build_dir");
+}
+
 int main(void) {
     printf("=== EoS Package Tests ===\n");
     test_package_register();
@@ -227,6 +260,7 @@ int main(void) {
     test_pkg_option_add_cap();
     test_pkg_option_add_size_limits();
     test_package_set_size_guard();
+    test_package_names_stay_in_build_dir();
     printf("\n=== ALL %d PACKAGE TESTS PASSED ===\n", passed);
     return 0;
 }

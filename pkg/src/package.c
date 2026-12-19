@@ -54,6 +54,19 @@ void eos_package_set_dispose(EosPackageSet *set) {
     }
 }
 
+/* The name and version come from eos.yaml and become parts of directory names
+ * below build_dir. With a separator or ".." in one, the package is fetched,
+ * extracted and built somewhere else on the disk. ':' is refused for the sake
+ * of Windows, where it introduces a drive or a stream. */
+static int is_path_component(const char *s) {
+    if (strcmp(s, ".") == 0 || strcmp(s, "..") == 0) return 0;
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c < 0x20 || c == 0x7f || c == '/' || c == '\\' || c == ':') return 0;
+    }
+    return 1;
+}
+
 EosResult eos_package_set_from_config(EosPackageSet *set, const EosConfig *cfg) {
     /* A live set may already own a string table; release it before
      * the memset below would orphan it (#148 Step 2b lifetime
@@ -69,6 +82,16 @@ EosResult eos_package_set_from_config(EosPackageSet *set, const EosConfig *cfg) 
 
         EosPackage *pkg = &set->packages[set->count];
         const EosPackageConfig *pc = &cfg->packages[i];
+
+        /* An empty name would build in <build_dir>/build itself. */
+        if (pc->name[0] == '\0' || !is_path_component(pc->name) ||
+            !is_path_component(pc->version)) {
+            EOS_ERROR("Package '%s' version '%s': each must be usable as part "
+                      "of one directory name", pc->name, pc->version);
+            eos_package_set_dispose(set);
+            memset(set, 0, sizeof(*set));
+            return EOS_ERR_INVALID;
+        }
 
         strncpy(pkg->name, pc->name, EOS_MAX_NAME - 1);
         strncpy(pkg->version, pc->version, EOS_MAX_NAME - 1);
