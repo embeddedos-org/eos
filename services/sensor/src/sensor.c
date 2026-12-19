@@ -3,6 +3,7 @@
 // ISO/IEC 25000 | ISO/IEC/IEEE 15288:2023
 
 #include "eos/sensor.h"
+#include <math.h>
 #include <string.h>
 
 #if EOS_ENABLE_SENSOR
@@ -74,7 +75,14 @@ int eos_sensor_read(uint8_t id, eos_sensor_reading_t *r) {
             return -1;
         }
     } else raw = (float)g_s[id].read_count;
-    r->value = (raw + g_s[id].calib.offset) * g_s[id].calib.scale;
+    float value = (raw + g_s[id].calib.offset) * g_s[id].calib.scale;
+    /* NaN or infinity is a failed read. Let through, one such value stayed in
+     * the low-pass filter for good and made every later reading NaN. */
+    if (!isfinite(value)) {
+        r->valid = false;
+        return -1;
+    }
+    r->value = value;
     r->timestamp_ms = g_s[id].read_count++;
     r->valid = true;
     return 0;

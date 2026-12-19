@@ -2,6 +2,7 @@
 // Copyright (c) 2026 EoS Project
 // ISO/IEC 25000 | ISO/IEC/IEEE 15288:2023
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <assert.h>
@@ -282,6 +283,46 @@ static void test_sensor_auto_calibrate_uses_raw_value(void) {
     printf("[PASS] sensor auto-calibrate zeroes the raw reading\n");
 }
 
+static float next_raw;
+static int read_next_raw(uint8_t id, float *value) {
+    (void)id;
+    *value = next_raw;
+    return 0;
+}
+
+/* One NaN or infinity from a driver was reported as valid, and the low-pass
+ * filter then returned NaN for ever. */
+static void test_sensor_non_finite_reading_is_refused(void) {
+    const eos_filter_type_t filters[] = {
+        EOS_FILTER_NONE, EOS_FILTER_AVERAGE, EOS_FILTER_MEDIAN, EOS_FILTER_LOWPASS
+    };
+    const float bad[] = { NAN, INFINITY, -INFINITY };
+    eos_sensor_reading_t reading;
+
+    for (size_t f = 0; f < sizeof(filters) / sizeof(filters[0]); f++) {
+        eos_sensor_init();
+        eos_sensor_config_t cfg = {0};
+        cfg.id = 0;
+        cfg.filter = filters[f];
+        cfg.read_fn = read_next_raw;
+        assert(eos_sensor_register(&cfg) == 0);
+
+        next_raw = 10.0f;
+        assert(eos_sensor_read_filtered(0, &reading) == 0);
+        for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+            next_raw = bad[i];
+            assert(eos_sensor_read_filtered(0, &reading) == -1);
+            assert(!reading.valid);
+        }
+        next_raw = 10.0f;
+        assert(eos_sensor_read_filtered(0, &reading) == 0);
+        assert(reading.valid);
+        assert(fabsf(reading.value - 10.0f) < 0.001f);
+        eos_sensor_deinit();
+    }
+    printf("[PASS] sensor refuses a non-finite reading\n");
+}
+
 int main(void) {
     printf("=== EoS Sensor Tests ===\n");
     test_sensor_init();
@@ -299,6 +340,7 @@ int main(void) {
     test_sensor_filter_invalid_window();
     test_sensor_filter_invalid_type();
     test_sensor_null();
-    printf("=== ALL SENSOR TESTS PASSED (15/15) ===\n");
+    test_sensor_non_finite_reading_is_refused();
+    printf("=== ALL SENSOR TESTS PASSED (16/16) ===\n");
     return 0;
 }
