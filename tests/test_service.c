@@ -140,14 +140,67 @@ static void test_svc_restart_waits_for_dependency(void) {
     assert(eos_svc_get_state(&mgr, "db") == EOS_SVC_FAILED);
     assert(eos_svc_get_state(&mgr, "app") == EOS_SVC_FAILED);
 
-    /* Once db is back, the next tick restarts app. */
+    /* Once db is back, the next tick after app's restart delay (the
+     * default, 1000 ms) restarts app. */
     db_health = 0; app_health = 0;
     assert(eos_svc_start(&mgr, "db") == 0);
-    eos_svc_tick(&mgr, mgr.health_interval_ms + 1);
+    eos_svc_tick(&mgr, mgr.health_interval_ms + 1000);
     assert(eos_svc_get_state(&mgr, "app") == EOS_SVC_RUNNING);
 
     eos_svc_stop_all(&mgr);
     printf("[PASS] service restart waits for its dependency\n");
+}
+
+/* eos_svc_set_restart_policy() takes a delay_ms, and every service is
+ * registered with a 1000 ms restart_delay_ms, but eos_svc_tick() never read
+ * it: a service whose health check failed was restarted within the same
+ * tick, and one whose start keeps failing was retried on every tick, as
+ * fast as the caller ticks. */
+static int g_flaky_starts;
+static int svc_flaky_start(void *ctx) { (void)ctx; g_flaky_starts++; return -1; }
+
+static void test_svc_restart_waits_for_restart_delay(void) {
+    EosSvcManager mgr; eos_svc_init(&mgr);
+    int health = 0;
+    EosSvcOps ops = { .start = svc_start, .stop = svc_stop,
+                      .health = svc_health_flag, .ctx = &health };
+    assert(eos_svc_register(&mgr, "net", &ops) == 0);
+    assert(eos_svc_set_restart_policy(&mgr, "net", EOS_SVC_RESTART_ALWAYS,
+                                      0, 2000) == 0);
+    assert(eos_svc_start_all(&mgr) == 0);
+    EosService *net = eos_svc_find(&mgr, "net");
+    assert(net->start_count == 1);
+
+    /* The health check fails at t = 5000: no restart before t = 7000. */
+    uint32_t t = mgr.health_interval_ms;
+    health = -1;
+    eos_svc_tick(&mgr, t);
+    assert(eos_svc_get_state(&mgr, "net") == EOS_SVC_FAILED);
+    assert(net->start_count == 1);
+    health = 0;
+    eos_svc_tick(&mgr, t + 1);
+    eos_svc_tick(&mgr, t + 1999);
+    assert(eos_svc_get_state(&mgr, "net") == EOS_SVC_FAILED);
+    assert(net->start_count == 1);
+    eos_svc_tick(&mgr, t + 2000);
+    assert(eos_svc_get_state(&mgr, "net") == EOS_SVC_RUNNING);
+    assert(net->start_count == 2);
+    eos_svc_stop_all(&mgr);
+
+    /* A start that keeps failing is retried once per delay, not per tick. */
+    EosSvcManager m2; eos_svc_init(&m2);
+    EosSvcOps flaky = { .start = svc_flaky_start, .stop = svc_stop };
+    assert(eos_svc_register(&m2, "flaky", &flaky) == 0);
+    assert(eos_svc_set_restart_policy(&m2, "flaky", EOS_SVC_RESTART_ALWAYS,
+                                      0, 100) == 0);
+    g_flaky_starts = 0;
+    assert(eos_svc_start(&m2, "flaky") == -1);
+    m2.running = 1;
+    for (uint32_t now = 1000; now < 2000; now++)   /* 1 s of 1 ms ticks */
+        eos_svc_tick(&m2, now);
+    assert(g_flaky_starts >= 9 && g_flaky_starts <= 11);
+
+    printf("[PASS] service restart waits for its restart delay\n");
 }
 
 /* Names were copied with strncpy() into EOS_SVC_NAME_MAX bytes and accepted
@@ -209,6 +262,7 @@ int main(void) {
     test_svc_start_all();
     test_svc_restart();
     test_svc_restart_waits_for_dependency();
+    test_svc_restart_waits_for_restart_delay();
     test_svc_rejects_names_that_do_not_fit();
     printf("=== ALL SERVICE TESTS PASSED ===\n");
     return 0;

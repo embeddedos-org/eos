@@ -87,6 +87,9 @@ int eos_svc_start(EosSvcManager *mgr, const char *name) {
     if (!deps_satisfied(mgr, svc)) return -1;
 
     svc->state = EOS_SVC_STARTING;
+    /* A failure from here on is a new one: its restart delay counts from
+     * the tick that first sees it. */
+    svc->failed_ms_set = 0;
     int ret = 0;
     if (svc->ops.start)
         ret = svc->ops.start(svc->ops.ctx);
@@ -173,6 +176,10 @@ void eos_svc_tick(EosSvcManager *mgr, uint32_t now_ms) {
 
         /* Auto-restart failed services */
         if (svc->state == EOS_SVC_FAILED) {
+            if (!svc->failed_ms_set) {
+                svc->failed_ms = now_ms;
+                svc->failed_ms_set = 1;
+            }
             int should_restart = 0;
             switch (svc->restart_policy) {
             case EOS_SVC_RESTART_ALWAYS:
@@ -188,6 +195,12 @@ void eos_svc_tick(EosSvcManager *mgr, uint32_t now_ms) {
             /* eos_svc_start() refuses without touching the state while a
              * dependency is down. Leave the service FAILED until then, so a
              * later tick retries it instead of leaving it in RESTARTING. */
+            /* Not before restart_delay_ms has passed since the failure:
+             * a service that fails again at once would otherwise be
+             * restarted on every tick. */
+            if (should_restart &&
+                (now_ms - svc->failed_ms) < svc->restart_delay_ms)
+                should_restart = 0;
             if (should_restart && deps_satisfied(mgr, svc)) {
                 svc->state = EOS_SVC_RESTARTING;
                 eos_svc_start(mgr, svc->name);
