@@ -302,7 +302,10 @@ EosResult eos_fetch_source(const char *url, const char *dest_dir,
                 EOS_ERROR("Cannot compute SHA256 for %s", archive_path);
                 return EOS_ERR_CHECKSUM;
             }
-            if (strcmp(computed, expected_hash) != 0) {
+            /* Hex is case-insensitive: compute_file_sha256() prints
+             * lowercase, but a digest copied from Get-FileHash or a release
+             * page is often uppercase and names the same bytes. */
+            if (STRCASECMP(computed, expected_hash) != 0) {
                 EOS_ERROR("Checksum mismatch for %s", url);
                 EOS_ERROR("  Expected: %s", expected_hash);
                 EOS_ERROR("  Got:      %s", computed);
