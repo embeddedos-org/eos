@@ -126,6 +126,20 @@ void eos_watchdog_dump(const EosWatchdog *wd) {
 
 /* ---- OTA Update ---- */
 
+/* Two hex digests name the same bytes when they match ignoring case.
+ * eos_sha256_file() writes lowercase, but a digest copied from PowerShell's
+ * Get-FileHash or a release page is often uppercase; strcmp() reported that
+ * as a mismatch for a file whose bytes were exactly right. */
+static int hex_digest_equal(const char *a, const char *b) {
+    for (; *a && *b; a++, b++) {
+        char x = *a, y = *b;
+        if (x >= 'A' && x <= 'F') x = (char)(x - 'A' + 'a');
+        if (y >= 'A' && y <= 'F') y = (char)(y - 'A' + 'a');
+        if (x != y) return 0;
+    }
+    return *a == *b;
+}
+
 void eos_ota_update_init(EosOtaUpdate *ota) {
     memset(ota, 0, sizeof(*ota));
     ota->state = EOS_OTA_IDLE;
@@ -347,7 +361,7 @@ int eos_ota_update_verify(EosOtaUpdate *ota) {
         ota->state = EOS_OTA_FAILED;
         return -1;
     }
-    if (strcmp(ota->computed_hash, ota->expected_hash) != 0) {
+    if (!hex_digest_equal(ota->computed_hash, ota->expected_hash)) {
         ota->state = EOS_OTA_FAILED;
         return -1;
     }
@@ -602,7 +616,7 @@ int eos_integrity_check_sha256(const char *path, const char *expected_hash,
         return -1;
     }
 
-    result->sha256_ok = (strcmp(result->computed_sha256, expected_hash) == 0);
+    result->sha256_ok = hex_digest_equal(result->computed_sha256, expected_hash);
     return result->sha256_ok ? 0 : -1;
 }
 
