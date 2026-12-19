@@ -71,11 +71,32 @@ static void test_raid6_capacity_small_array(void)
     ASSERT(arr.usable_capacity == 2000, "four disks: two disks of data");
 }
 
+/* A packet size within 1023 bytes of UINT32_MAX rounded up to 0 KB, so it was
+ * let through a token bucket that had nothing left. */
+static void test_qos_token_bucket_packet_sizes(void)
+{
+    printf("test_qos_token_bucket_packet_sizes:\n");
+    EosQosManager qm;
+    eos_qos_init(&qm, 1000);
+    eos_qos_add_queue(&qm, "bulk", EOS_QOS_TOKEN_BUCKET, 1, 100, 2);
+    ASSERT(eos_qos_enqueue(&qm, 0, UINT32_MAX) == -1, "UINT32_MAX bytes: dropped");
+    ASSERT(eos_qos_enqueue(&qm, 0, UINT32_MAX - 1022) == -1, "wrapping size: dropped");
+    ASSERT(qm.queues[0].tokens == 2, "dropped packets cost no tokens");
+    ASSERT(eos_qos_enqueue(&qm, 0, 1024) == 0, "1024 bytes passes");
+    ASSERT(qm.queues[0].tokens == 1, "1024 bytes costs one token");
+    ASSERT(eos_qos_enqueue(&qm, 0, 1) == 0, "1 byte passes");
+    ASSERT(qm.queues[0].tokens == 0, "1 byte costs one token");
+    ASSERT(eos_qos_enqueue(&qm, 0, 1) == -1, "empty bucket drops");
+    ASSERT(qm.queues[0].packets_passed == 2 && qm.queues[0].packets_dropped == 3,
+           "counters match");
+}
+
 int main(void)
 {
     printf("=== EoS Datacenter Tests ===\n\n");
     test_raid_rebuild_rejects_bad_ids();
     test_raid6_capacity_small_array();
+    test_qos_token_bucket_packet_sizes();
     printf("\n%d/%d assertions passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }

@@ -488,7 +488,9 @@ int eos_qos_add_queue(EosQosManager *qm, const char *name, EosQosType type,
 int eos_qos_enqueue(EosQosManager *qm, int queue_id, uint32_t pkt_size) {
     if (queue_id < 0 || queue_id >= qm->count) return -1;
     EosQosQueue *q = &qm->queues[queue_id];
-    uint32_t pkt_kb = (pkt_size + 1023) / 1024;
+    /* Rounded up without adding to pkt_size first: within 1023 of UINT32_MAX
+     * that wrapped to 0 KB, and the packet passed an empty bucket. */
+    uint32_t pkt_kb = pkt_size / 1024 + (pkt_size % 1024 != 0);
     if (q->type == EOS_QOS_TOKEN_BUCKET && q->tokens < pkt_kb) {
         q->packets_dropped++;
         return -1;
