@@ -356,6 +356,11 @@ int eos_ota_update_verify(EosOtaUpdate *ota) {
 
 int eos_ota_install(EosOtaUpdate *ota, const char *target_path) {
     if (!ota) return -1;
+    /* A failed download or verify leaves EOS_OTA_FAILED, and it stays
+     * failed until a new download or verify clears it. Installing anyway
+     * put an image whose digest did not match on the target and reported
+     * EOS_OTA_COMPLETE, for any caller that did not check verify's return. */
+    if (ota->state == EOS_OTA_FAILED) return -1;
     if (!target_path || !target_path[0] || !ota->local_path[0]) {
         ota->state = EOS_OTA_FAILED;
         return -1;

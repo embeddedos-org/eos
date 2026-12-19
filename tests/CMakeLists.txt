@@ -323,6 +323,11 @@ target_include_directories(test_os_services PRIVATE
 target_link_libraries(test_os_services PRIVATE eos_os_services eos_crypto)
 add_test(NAME test_os_services COMMAND test_os_services)
 
+# --- test_os_ota_install_after_verify: no install after a failed verify ---
+add_executable(test_os_ota_install_after_verify test_os_ota_install_after_verify.c)
+target_link_libraries(test_os_ota_install_after_verify PRIVATE eos_os_services eos_crypto)
+add_test(NAME test_os_ota_install_after_verify COMMAND test_os_ota_install_after_verify)
+
 # --- test_ota: OTA update with SHA-256 verify ---
 add_executable(test_ota test_ota.c)
 target_link_libraries(test_ota PRIVATE eos_ota eos_crypto)
