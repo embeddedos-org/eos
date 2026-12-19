@@ -99,7 +99,15 @@ def parse_matrix(matrix_path: str) -> list[TraceabilityRow]:
 
 
 def find_file(root: str, filename: str) -> bool:
-    """Search for a file anywhere under the project root."""
+    """Check that a referenced file exists.
+
+    A path reference ('kernel/src/task.c') names one file, relative to the
+    project root, and must exist there: matching its basename anywhere would
+    pass a stale reference whenever another file shares the name. A bare
+    filename may live anywhere under the root.
+    """
+    if "/" in filename:
+        return os.path.isfile(os.path.join(root, filename))
     for dirpath, _, filenames in os.walk(root):
         if filename in filenames:
             return True
@@ -122,12 +130,11 @@ def extract_filenames(cell_value: str) -> list[str]:
         else:
             filename = part.strip()
 
-        # Handle path references like 'services/crypto/src/aes.c'
-        if "/" in filename:
-            filename = os.path.basename(filename)
-
-        # Only include actual filenames (with extensions)
-        if "." in filename and not filename.startswith("#"):
+        # Path references like 'services/crypto/src/aes.c' are kept whole,
+        # so find_file() checks that exact path. Only include actual
+        # filenames (with extensions).
+        basename = os.path.basename(filename)
+        if "." in basename and not basename.startswith("#"):
             filenames.append(filename)
 
     return filenames

@@ -65,3 +65,28 @@ def test_report_survives_a_console_that_cannot_encode_its_symbols(tmp_path):
     )
     assert proc.returncode == 0, proc.stderr.decode("cp1252", "replace")
     assert b"RESULT: PASS" in proc.stdout
+
+
+def test_path_reference_must_exist_at_that_path(tmp_path):
+    """A cell naming 'kernel/src/task.c' was checked by basename only, so it
+    passed whenever any task.c existed anywhere under the root -- a reference
+    left stale by a move or delete still read as valid."""
+    (tmp_path / "sim").mkdir()
+    (tmp_path / "sim" / "task.c").write_text("", encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_kernel.c").write_text("", encoding="utf-8")
+    rows = [TraceabilityRow(
+        req_id="REQ-001", requirement="Tasks", design_doc="",
+        source_file="kernel/src/task.c", test_case="test_kernel.c:test_task",
+        release="v1.0", line_number=3,
+    )]
+
+    result = validate_references(rows, str(tmp_path))
+    assert [entry[1] for entry in result.missing_source_files] == ["kernel/src/task.c"]
+    assert result.valid_source_files == []
+
+    (tmp_path / "kernel" / "src").mkdir(parents=True)
+    (tmp_path / "kernel" / "src" / "task.c").write_text("", encoding="utf-8")
+    result = validate_references(rows, str(tmp_path))
+    assert result.missing_source_files == []
+    assert [entry[1] for entry in result.valid_source_files] == ["kernel/src/task.c"]
