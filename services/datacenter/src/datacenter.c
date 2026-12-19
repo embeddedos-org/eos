@@ -360,11 +360,20 @@ int eos_lb_select(EosLoadBalancer *lb, const char *client_ip) {
         }
         break;
     case EOS_LB_WEIGHTED_ROUND_ROBIN: {
-        uint32_t max_w = 0;
+        /* Each healthy backend owns `weight` consecutive positions in a
+         * cycle of the total weight, and rr_index walks the cycle. This
+         * used to pick the heaviest healthy backend every time, so the
+         * others got no traffic at all. */
+        uint64_t total = 0;
         for (int i = 0; i < lb->count; i++) {
-            if (lb->backends[i].healthy && lb->backends[i].weight > max_w) {
-                max_w = lb->backends[i].weight; selected = i;
-            }
+            if (lb->backends[i].healthy) total += lb->backends[i].weight;
+        }
+        if (total == 0) break;
+        uint64_t pos = lb->rr_index++ % total;
+        for (int i = 0; i < lb->count; i++) {
+            if (!lb->backends[i].healthy) continue;
+            if (pos < lb->backends[i].weight) { selected = i; break; }
+            pos -= lb->backends[i].weight;
         }
         break;
     }
