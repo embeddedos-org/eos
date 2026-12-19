@@ -200,6 +200,10 @@ typedef struct {
     int              efd_flags;
 
     int peer_fd;
+    /* The connected peer has closed: once the queue is drained, recv()
+     * reports end of file. peer_fd alone cannot say this, because it is
+     * also -1 on a client whose connection is not accepted yet. */
+    bool peer_closed;
 
     eos_epoll_set_t *epoll_set;
 
@@ -508,6 +512,13 @@ int eos_unix_recv(int fd, void *buf, size_t len, int flags) {
     uint32_t timeout = (fd_table[fd].flags & EOS_O_NONBLOCK) ?
                        EOS_NO_WAIT : EOS_WAIT_FOREVER;
 
+    /* End of file, as recv(2) returns once the peer has closed and its data
+     * has been read. Waiting here blocked a blocking socket forever, and a
+     * non-blocking one returned -1 as if data might still come. */
+    if (fd_table[fd].peer_closed && eos_queue_count(fd_table[fd].queue) == 0) {
+        return 0;
+    }
+
     if (eos_queue_receive(fd_table[fd].queue, &msg, timeout) != EOS_KERN_OK) {
         return -1;
     }
@@ -525,6 +536,7 @@ int eos_unix_close(int fd) {
         int peer = fd_table[fd].peer_fd;
         if (valid_fd(peer)) {
             fd_table[peer].peer_fd = -1;
+            fd_table[peer].peer_closed = true;
         }
     }
 
@@ -681,6 +693,9 @@ static uint32_t poll_fd_readiness(int fd) {
     case FD_TYPE_UNIX_SOCK:
         if (e->queue_valid && eos_queue_count(e->queue) > 0)
             revents |= EOS_EPOLLIN;
+        /* End of file is readable: recv() returns 0 without blocking. */
+        if (e->peer_closed)
+            revents |= EOS_EPOLLIN | EOS_EPOLLHUP;
         if (e->peer_fd >= 0 && valid_fd(e->peer_fd) &&
             fd_table[e->peer_fd].queue_valid &&
             !eos_queue_is_full(fd_table[e->peer_fd].queue))
