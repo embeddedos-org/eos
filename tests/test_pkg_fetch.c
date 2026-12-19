@@ -20,7 +20,22 @@
 #include "eos/error.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#define test_getcwd(b, n) _getcwd((b), (int)(n))
+#define test_mkdir(d) _mkdir(d)
+#define rmdir_best_effort(d) ((void)_rmdir(d))
+#define TEST_SEP "\\"
+#else
+#include <unistd.h>
+#define test_getcwd(b, n) getcwd((b), (n))
+#define test_mkdir(d) mkdir((d), 0755)
+#define rmdir_best_effort(d) ((void)rmdir(d))
+#define TEST_SEP "/"
+#endif
 
 static int tests_passed = 0;
 
@@ -43,6 +58,159 @@ static int marker_exists(void)
     fclose(f);
     remove(MARKER);
     return 1;
+}
+
+/* ---- fake download tools ------------------------------------------------
+ *
+ * The cases above all stop before the network. To reach the digest
+ * comparison offline, the download and extract commands eos_fetch_source()
+ * runs (curl on Windows, wget elsewhere, then tar) are replaced by scripts
+ * in a directory put first on PATH: the downloader copies a local fixture to
+ * the archive path, tar succeeds without doing anything, and git fails. Each
+ * script leaves a "<tool>.ran" marker so a case can tell which one ran. */
+#ifdef _WIN32
+#define DOWNLOADER "curl"
+#else
+#define DOWNLOADER "wget"
+#endif
+#define FAKE_BIN     "eos_fetch_fake_bin"
+#define FAKE_DEST    "eos_fetch_fake_dest"
+#define FAKE_ARCHIVE "abc.tar.gz"
+/* SHA-256("abc"), FIPS 180-2 appendix B.1. */
+#define ABC_SHA256 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+static char fake_bin[1024];
+static char *saved_path;
+
+static int write_text(const char *path, const char *text)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    fputs(text, f);
+    return fclose(f);
+}
+
+static int fake_tool(const char *tool, const char *body_fmt, const char *arg)
+{
+    char path[1200];
+    char body[4096];
+#ifdef _WIN32
+    snprintf(path, sizeof(path), "%s\\%s.cmd", fake_bin, tool);
+    snprintf(body, sizeof(body), "@echo off\r\ntype nul > \"%s\\%s.ran\"\r\n",
+             fake_bin, tool);
+#else
+    snprintf(path, sizeof(path), "%s/%s", fake_bin, tool);
+    snprintf(body, sizeof(body), "#!/bin/sh\n: > \"%s/%s.ran\"\n", fake_bin, tool);
+#endif
+    snprintf(body + strlen(body), sizeof(body) - strlen(body), body_fmt, arg);
+    if (write_text(path, body) != 0) return -1;
+#ifndef _WIN32
+    if (chmod(path, 0755) != 0) return -1;
+#endif
+    return 0;
+}
+
+static int set_path(const char *value)
+{
+#ifdef _WIN32
+    return _putenv_s("PATH", value) == 0 ? 0 : -1;
+#else
+    return setenv("PATH", value, 1);
+#endif
+}
+
+static int fake_ran(const char *tool)
+{
+    char path[1200];
+    FILE *f;
+    snprintf(path, sizeof(path), "%s" TEST_SEP "%s.ran", fake_bin, tool);
+    f = fopen(path, "r");
+    if (!f) return 0;
+    fclose(f);
+    remove(path);
+    return 1;
+}
+
+static void fake_tools_clear_markers(void)
+{
+    (void)fake_ran("curl");
+    (void)fake_ran("wget");
+    (void)fake_ran("tar");
+    (void)fake_ran("git");
+}
+
+static int fake_tools_install(void)
+{
+    char cwd[512];
+    char fixture[1200];
+    const char *old_path = getenv("PATH");
+    size_t len;
+
+    if (!test_getcwd(cwd, sizeof(cwd))) return -1;
+    snprintf(fake_bin, sizeof(fake_bin), "%s" TEST_SEP "%s", cwd, FAKE_BIN);
+    (void)test_mkdir(fake_bin);
+    snprintf(fixture, sizeof(fixture), "%s" TEST_SEP "fixture.bin", fake_bin);
+    if (write_text(fixture, "abc") != 0) return -1;
+
+#ifdef _WIN32
+    /* curl -fSL -o "<archive>" "<url>" */
+    if (fake_tool("curl", "type \"%s\" > %%3\r\n", fixture) != 0) return -1;
+    if (fake_tool("tar", "%sexit /b 0\r\n", "") != 0) return -1;
+    if (fake_tool("git", "%sexit /b 1\r\n", "") != 0) return -1;
+#else
+    /* wget -q -O "<archive>" "<url>" */
+    if (fake_tool("wget", "cp \"%s\" \"$3\"\n", fixture) != 0) return -1;
+    if (fake_tool("tar", "%sexit 0\n", "") != 0) return -1;
+    if (fake_tool("git", "%sexit 1\n", "") != 0) return -1;
+#endif
+    fake_tools_clear_markers();
+
+    if (old_path) {
+        len = strlen(old_path) + 1;
+        saved_path = (char *)malloc(len);
+        if (!saved_path) return -1;
+        memcpy(saved_path, old_path, len);
+    }
+    {
+        size_t n = strlen(fake_bin) + 2 + (old_path ? strlen(old_path) : 0);
+        char *path = (char *)malloc(n);
+        int rc;
+        if (!path) return -1;
+#ifdef _WIN32
+        snprintf(path, n, "%s;%s", fake_bin, old_path ? old_path : "");
+#else
+        snprintf(path, n, "%s:%s", fake_bin, old_path ? old_path : "");
+#endif
+        rc = set_path(path);
+        free(path);
+        if (rc != 0) return -1;
+    }
+    return 0;
+}
+
+static void fake_tools_remove(void)
+{
+    char p[1200];
+    static const char *tools[] = { "curl", "wget", "tar", "git" };
+    if (saved_path) {
+        (void)set_path(saved_path);
+        free(saved_path);
+        saved_path = NULL;
+    }
+    fake_tools_clear_markers();
+    for (size_t i = 0; i < sizeof(tools) / sizeof(tools[0]); i++) {
+#ifdef _WIN32
+        snprintf(p, sizeof(p), "%s\\%s.cmd", fake_bin, tools[i]);
+#else
+        snprintf(p, sizeof(p), "%s/%s", fake_bin, tools[i]);
+#endif
+        remove(p);
+    }
+    snprintf(p, sizeof(p), "%s" TEST_SEP "fixture.bin", fake_bin);
+    remove(p);
+    rmdir_best_effort(fake_bin);
+    remove(FAKE_DEST "/" FAKE_ARCHIVE);
+    rmdir_best_effort(FAKE_DEST);
 }
 
 #define PASS(name) do { printf("[PASS] %s\n", name); tests_passed++; } while (0)
@@ -141,6 +309,26 @@ int main(void)
                             "/tmp/eos_t", "deadbeef") == EOS_ERR_INVALID);
     PASS("an unrecognised URL is refused rather than fetched unverified");
 
-    printf("\n%d/10 tests passed\n", tests_passed);
-    return tests_passed == 10 ? 0 : 1;
+    /* cgit serves release tarballs under the repository path, e.g.
+     * https://git.kernel.org/.../linux.git/snapshot/linux-6.8.tar.gz.
+     * is_git_url() saw ".git/" and sent that URL to `git clone`, which
+     * cannot clone a tarball, and compared the SHA-256 against a commit:
+     * a correctly pinned archive could never be fetched. A URL whose last
+     * path component is an archive is an archive. A real git URL with a
+     * path after ".git" still takes the git branch. */
+    ASSERT(fake_tools_install() == 0);
+    ASSERT(eos_fetch_source("https://example.invalid/proj.git/snapshot/"
+                            FAKE_ARCHIVE, FAKE_DEST, ABC_SHA256) == EOS_OK);
+    ASSERT(!fake_ran("git"));
+    ASSERT(fake_ran(DOWNLOADER) && fake_ran("tar"));
+
+    ASSERT(eos_fetch_source("https://example.invalid/proj.git/", FAKE_DEST,
+                            "0123456789abcdef0123456789abcdef01234567")
+           == EOS_ERR_FETCH);
+    ASSERT(fake_ran("git") && !fake_ran(DOWNLOADER));
+    fake_tools_remove();
+    PASS("a cgit snapshot tarball under repo.git/ is fetched as a tarball");
+
+    printf("\n%d/11 tests passed\n", tests_passed);
+    return tests_passed == 11 ? 0 : 1;
 }
