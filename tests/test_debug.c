@@ -729,6 +729,22 @@ static void test_gdb_auth_does_not_outlive_its_session(void) {
     printf("[PASS] gdb authentication does not outlive its session\n");
 }
 
+/* 'c' resumes the target. In the remote protocol its only reply is the
+ * stop reply sent when the target next stops; "OK" is not a stop reply,
+ * and GDB, waiting for one, reads it as a malformed answer to continue.
+ * The stub must resume without answering. */
+static void test_gdb_continue_sends_no_ok(void) {
+    gdb_reset();
+    gdb_push("c");
+    gdb_push("qSupported");           /* after 'c' the session is over */
+    gdb_run_authed();
+    assert(tx_count("$OK#") == 1);    /* QAuth's OK, and nothing for 'c' */
+    assert(!tx_has("PacketSize"));    /* 'c' still ended the session */
+    assert(gdb_stub.running == 1);    /* resumed, not killed */
+    assert(gdb_stub.connected == 0);
+    printf("[PASS] gdb continue resumes without an OK reply\n");
+}
+
 static void test_gdb_auth_wrong_token_is_refused(void) {
     gdb_reset();
     gdb_push("QAuth:00000000");       /* well-formed, but not the token */
@@ -948,6 +964,7 @@ int main(void) {
     test_gdb_auth_embedded_nul_is_rejected();
     test_gdb_auth_retransmitted_qauth_is_idempotent();
     test_gdb_auth_does_not_outlive_its_session();
+    test_gdb_continue_sends_no_ok();
     test_coredump_init();
     test_coredump_capture();
     test_coredump_clear();

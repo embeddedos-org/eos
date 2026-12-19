@@ -400,8 +400,10 @@ void eos_gdb_handle_exception(EosGdbStub *stub, int signal) {
         case 'm': handle_read_mem(stub, pkt); break;
         case 'M': handle_write_mem(stub, pkt); break;
         case 'c':
+            /* No reply now: the answer to 'c' is the stop reply sent when
+             * the target next stops. "OK" is not a stop reply, and GDB,
+             * waiting for one, rejected it. */
             stub->connected = 0;
-            send_packet(stub, "OK");
             break;
         case 's':
             send_packet(stub, "S05");
