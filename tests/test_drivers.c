@@ -148,6 +148,26 @@ TEST(test_init_all_skips_open_driver) {
     ASSERT(eos_driver_close(&a) == 0);
 }
 
+/* init is optional: a driver with nothing to set up (no ops->init) is ready
+ * once init_all has run. It used to be skipped and left UNINIT, so open
+ * refused it for good while init_all reported no errors. */
+TEST(test_init_all_readies_driver_without_init_op) {
+    static const eos_driver_ops_t no_init_ops = {
+        .open = mock_drv_open, .close = mock_drv_close,
+        .read = mock_drv_read, .write = mock_drv_write,
+    };
+    static eos_driver_t d = {
+        .name = "noinit", .type = EOS_DRIVER_CUSTOM, .instance = 0,
+        .ops = &no_init_ops,
+    };
+    ASSERT(eos_driver_register(&d) == 0);
+    ASSERT(eos_driver_init_all() == 0);
+    ASSERT(d.state == EOS_DRV_STATE_READY);
+    ASSERT(eos_driver_open(&d) == 0);
+    ASSERT(eos_driver_close(&d) == 0);
+    ASSERT(eos_driver_unregister("noinit") == 0);
+}
+
 int main(void) {
     printf("=== EoS: Driver Framework Unit Tests ===\n\n");
     run_test_register();
@@ -159,7 +179,8 @@ int main(void) {
     run_test_open_before_init_fails();
     run_test_register_null();
     run_test_init_all_skips_open_driver();
-    tests_run = 9;
+    run_test_init_all_readies_driver_without_init_op();
+    tests_run = 10;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
