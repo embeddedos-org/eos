@@ -586,12 +586,11 @@ if(UNIX)
         ${EoS_SOURCE_DIR}/kernel/include
         ${EoS_SOURCE_DIR}/hal/include)
     target_link_libraries(test_posix_io PRIVATE eos_filesystem)
-    # The console hooks and eos_fs_fstat() are weak references nothing here
-    # defines. ELF linkers leave those NULL; ld64 needs to be told to.
+    # The console hooks are weak references nothing here defines. ELF
+    # linkers leave those NULL; ld64 needs to be told to.
     if(APPLE)
         target_link_options(test_posix_io PRIVATE
-            -Wl,-U,_eos_console_read -Wl,-U,_eos_console_write
-            -Wl,-U,_eos_fs_fstat)
+            -Wl,-U,_eos_console_read -Wl,-U,_eos_console_write)
     endif()
     add_test(NAME test_posix_io COMMAND test_posix_io)
 endif()

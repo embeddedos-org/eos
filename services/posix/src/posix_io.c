@@ -70,14 +70,14 @@ static int alloc_fd(void) {
  * eos_fs_stat() once appeared below as (path, buf) while the filesystem's is
  * the volume-wide eos_fs_stat(eos_fs_stat_t *), so stat() wrote volume
  * totals over the caller's path string. There is no per-path stat in the
- * filesystem API; stat() is built from open/seek/tell instead. */
+ * filesystem API; stat() is built from open/seek/tell instead, and fstat()
+ * from seek/tell on the open handle. */
 WEAK_ALIAS int eos_fs_open(const char *path, uint32_t flags);
 WEAK_ALIAS int eos_fs_close(int fh);
 WEAK_ALIAS int eos_fs_read(int fh, void *buf, size_t len);
 WEAK_ALIAS int eos_fs_write(int fh, const void *buf, size_t len);
 WEAK_ALIAS int eos_fs_seek(int fh, int32_t offset, int whence);
 WEAK_ALIAS int eos_fs_tell(int fh, uint32_t *pos);
-WEAK_ALIAS int eos_fs_fstat(int fh, void *stat_buf);
 
 WEAK_ALIAS int eos_console_write(const void *buf, size_t len);
 WEAK_ALIAS int eos_console_read(void *buf, size_t len);
@@ -231,6 +231,20 @@ int fstat(int fd, struct eos_stat *buf) {
     posix_fd_entry_t *e = &posix_fd_table[fd];
     if (e->type != EOS_FD_TYPE_FILE) return -EBADF;
 
-    if (!eos_fs_fstat) return -ENOSYS;
-    return eos_fs_fstat(e->handle, buf);
+    /* fstat() used to call eos_fs_fstat(), which no filesystem defines, so
+     * the weak reference was NULL and every call returned -ENOSYS. The size
+     * is found as stat() finds it, then the offset is put back. */
+    if (!eos_fs_seek || !eos_fs_tell) return -ENOSYS;
+    uint32_t pos = 0, size = 0;
+    if (eos_fs_tell(e->handle, &pos) != 0) return -EBADF;
+    if (eos_fs_seek(e->handle, 0, EOS_SEEK_END) != 0 ||
+        eos_fs_tell(e->handle, &size) != 0) {
+        (void)eos_fs_seek(e->handle, (int32_t)pos, EOS_SEEK_SET);
+        return -EINVAL;
+    }
+    if (eos_fs_seek(e->handle, (int32_t)pos, EOS_SEEK_SET) != 0) return -EINVAL;
+
+    memset(buf, 0, sizeof(*buf));
+    buf->st_size = size;
+    return 0;
 }
