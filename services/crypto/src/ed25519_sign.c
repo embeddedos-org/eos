@@ -58,6 +58,8 @@ void ed25519_sign(unsigned char *signature,
     unsigned char az[64];
     unsigned char nonce[64];
     unsigned char hram[64];
+    unsigned char own_public_key[32];
+    ge_p3 A;
     ge_p3 R;
 
     /* az = SHA-512(seed), clamped; seed is the first half of private_key. */
@@ -67,6 +69,15 @@ void ed25519_sign(unsigned char *signature,
     az[0] &= 248;
     az[31] &= 63;
     az[31] |= 64;
+
+    /* Hash the public key that belongs to this seed, never the caller's.
+     * The nonce does not depend on A, so two signatures over one message
+     * under different A share R, and S1 - S2 = (k1 - k2) * a reveals the
+     * secret scalar. Deriving A here makes the public_key argument unable to
+     * change the signature; it is kept only for API compatibility. */
+    (void)public_key;
+    ge_scalarmult_base(&A, az);
+    ge_p3_tobytes(own_public_key, &A);
 
     /* nonce = SHA-512(az[32..64] || message), reduced mod L. */
     sha512_init(&hash);
@@ -81,7 +92,7 @@ void ed25519_sign(unsigned char *signature,
     /* hram = SHA-512(R || public_key || message), reduced mod L. */
     sha512_init(&hash);
     sha512_update(&hash, signature, 32);
-    sha512_update(&hash, public_key, 32);
+    sha512_update(&hash, own_public_key, 32);
     sha512_update(&hash, message, message_len);
     sha512_final(&hash, hram);
     sc_reduce(hram);
