@@ -640,6 +640,19 @@ target_include_directories(test_posix_threads PRIVATE
     ${EoS_SOURCE_DIR}/hal/include)
 add_test(NAME test_posix_threads COMMAND test_posix_threads)
 
+# --- test_posix_mutex_trylock: trylock on a mutex the caller holds is EBUSY ---
+# #includes services/posix/src/posix_sync.c with its POSIX names renamed, the
+# way test_posix_threads.c does, and runs it on the real kernel mutexes, so
+# eos_posix (off by default) is not needed. Not MSVC: like the linux_ipc
+# suites it links eos_kernel with the port layer stubbed in the suite.
+if(NOT MSVC)
+    add_executable(test_posix_mutex_trylock test_posix_mutex_trylock.c)
+    target_include_directories(test_posix_mutex_trylock PRIVATE
+        ${EoS_SOURCE_DIR}/services/posix/include)
+    target_link_libraries(test_posix_mutex_trylock PRIVATE eos_kernel eos_hal)
+    add_test(NAME test_posix_mutex_trylock COMMAND test_posix_mutex_trylock)
+endif()
+
 # --- example_secure_ota: examples/secure-ota must keep compiling ---
 # It includes eos/ota.h and eos/os_services.h together, which failed while
 # both declared eos_ota_init/verify/rollback with different signatures. It

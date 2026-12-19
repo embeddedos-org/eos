@@ -26,6 +26,7 @@ int pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *attr) 
 
     mutex->handle      = h;
     mutex->initialized = true;
+    mutex->lock_count  = 0;
     return 0;
 }
 
@@ -43,7 +44,9 @@ int pthread_mutex_lock(pthread_mutex_t *mutex) {
         if (rc != 0) return rc;
     }
     int rc = eos_mutex_lock(mutex->handle, EOS_WAIT_FOREVER);
-    return (rc == EOS_KERN_OK) ? 0 : EINVAL;
+    if (rc != EOS_KERN_OK) return EINVAL;
+    mutex->lock_count++;
+    return 0;
 }
 
 int pthread_mutex_trylock(pthread_mutex_t *mutex) {
@@ -53,15 +56,34 @@ int pthread_mutex_trylock(pthread_mutex_t *mutex) {
         if (rc != 0) return rc;
     }
     int rc = eos_mutex_lock(mutex->handle, EOS_NO_WAIT);
-    if (rc == EOS_KERN_OK)      return 0;
     if (rc == EOS_KERN_TIMEOUT) return EBUSY;
-    return EINVAL;
+    if (rc != EOS_KERN_OK)      return EINVAL;
+    /* The kernel mutex is recursive, so it also succeeds for the task that
+     * already holds it. POSIX trylock returns EBUSY when the mutex is
+     * locked "by any thread, including the current thread" (these mutexes
+     * are the default type, not PTHREAD_MUTEX_RECURSIVE). Taking the
+     * second level left the mutex held after the owner's one unlock. Only
+     * the owner can get here with lock_count non-zero. */
+    if (mutex->lock_count > 0) {
+        eos_mutex_unlock(mutex->handle);
+        return EBUSY;
+    }
+    mutex->lock_count++;
+    return 0;
 }
 
 int pthread_mutex_unlock(pthread_mutex_t *mutex) {
     if (!mutex || !mutex->initialized) return EINVAL;
+    /* Counted down before the kernel unlock, so a thread that takes the
+     * mutex the moment it is free never sees this owner's level. */
+    uint8_t held = mutex->lock_count;
+    if (held > 0) mutex->lock_count = (uint8_t)(held - 1);
     int rc = eos_mutex_unlock(mutex->handle);
-    return (rc == EOS_KERN_OK) ? 0 : EPERM;
+    if (rc != EOS_KERN_OK) {
+        mutex->lock_count = held;
+        return EPERM;
+    }
+    return 0;
 }
 
 /* ============================================================
