@@ -168,19 +168,31 @@ TASK_ID taskSpawn(const char *name, int priority, int options,
     return (TASK_ID)(slot + 1);
 }
 
-/* Resolve TASK_ID 0 → current task's slot */
+/* Ids above the table name tasks the VxWorks layer did not spawn: such a
+ * task's id is EOS_VXWORKS_MAX_TASKS + 1 + its kernel handle (see
+ * taskIdSelf). Ids 1..EOS_VXWORKS_MAX_TASKS are table slots, so a foreign
+ * task's id must never fall in that range, or it would name a spawned task. */
+#define VXW_FOREIGN_TID_BASE    (EOS_VXWORKS_MAX_TASKS + 1)
+#define VXW_SLOT_FOREIGN        (-2)
+
+/* Resolve a TASK_ID (0 = self) to a kernel handle. Returns the table slot,
+ * VXW_SLOT_FOREIGN for a task not spawned through this layer, or -1 if the
+ * id names no task. */
 static int vxw_resolve_tid(TASK_ID tid, eos_task_handle_t *out_handle)
 {
     if (tid == 0) {
         eos_task_handle_t cur = eos_task_get_current();
         int slot = vxw_task_find_by_handle(cur);
-        if (slot < 0) {
-            /* Task not created through VxWorks layer – use handle directly */
-            *out_handle = cur;
-            return 0;
-        }
-        *out_handle = s_task_table[slot].eos_handle;
-        return slot;
+        *out_handle = cur;
+        return (slot < 0) ? VXW_SLOT_FOREIGN : slot;
+    }
+
+    if (tid >= VXW_FOREIGN_TID_BASE) {
+        int h = tid - VXW_FOREIGN_TID_BASE;
+        if (h > UINT8_MAX) return -1;
+        *out_handle = (eos_task_handle_t)h;
+        int slot = vxw_task_find_by_handle(*out_handle);
+        return (slot < 0) ? VXW_SLOT_FOREIGN : slot;
     }
 
     int slot = vxw_task_id_to_slot(tid);
@@ -239,9 +251,10 @@ TASK_ID taskIdSelf(void)
     eos_task_handle_t cur = eos_task_get_current();
     int slot = vxw_task_find_by_handle(cur);
     if (slot < 0) {
-        /* Task not managed by VxWorks layer; return handle + 1 as a
-         * best-effort TASK_ID so the caller gets a non-zero value. */
-        return (TASK_ID)(cur + 1);
+        /* Task not managed by VxWorks layer: an id above the table, which
+         * vxw_resolve_tid() maps back to this handle. handle + 1 used to be
+         * returned here, which is the id of table slot `handle`. */
+        return (TASK_ID)(VXW_FOREIGN_TID_BASE + cur);
     }
     return (TASK_ID)(slot + 1);
 }

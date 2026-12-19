@@ -66,7 +66,8 @@ int eos_task_delete(eos_task_handle_t h) {
 }
 eos_task_handle_t eos_task_get_current(void) { return stub_current; }
 void eos_task_yield(void) { }
-int eos_task_suspend(eos_task_handle_t h) { (void)h; return EOS_KERN_OK; }
+static int               stub_suspended = -1;
+int eos_task_suspend(eos_task_handle_t h) { stub_suspended = h; return EOS_KERN_OK; }
 int eos_task_resume(eos_task_handle_t h) { (void)h; return EOS_KERN_OK; }
 void eos_task_delay_ms(uint32_t ms) { (void)ms; }
 const char *eos_task_get_name(eos_task_handle_t h) { (void)h; return "tVx"; }
@@ -149,6 +150,44 @@ static void test_failed_task_creation_releases_slot(void) {
     PASS("a spawn whose task creation fails leaves the table empty");
 }
 
+/* A task the VxWorks layer did not spawn (the init task, say) still gets an
+ * id from taskIdSelf(). It was its kernel handle + 1, the same number the
+ * table uses for slot `handle`, so taskSuspend(taskIdSelf()) from such a task
+ * suspended whichever VxWorks task sat in that slot instead of the caller. */
+static void test_task_id_self_of_a_foreign_task(void) {
+    reset();
+    TASK_ID t1 = taskSpawn("tA", 100, 0, 1024, body, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    TASK_ID t2 = taskSpawn("tB", 100, 0, 1024, body, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    assert(t1 != TASK_ID_ERROR && t2 != TASK_ID_ERROR);
+    eos_task_handle_t h1 = s_task_table[t1 - 1].eos_handle;
+    eos_task_handle_t h2 = s_task_table[t2 - 1].eos_handle;
+
+    const eos_task_handle_t foreign = 1;   /* not created through taskSpawn */
+    assert(foreign != h1 && foreign != h2);
+    stub_current = foreign;
+
+    TASK_ID self = taskIdSelf();
+    assert(self != TASK_ID_ERROR);
+    assert(self != t1 && self != t2);      /* not another task's id */
+
+    stub_suspended = -1;
+    assert(taskSuspend(self) == OK);
+    assert(stub_suspended == foreign);     /* the caller, not a VxWorks task */
+    stub_suspended = -1;
+    assert(taskSuspend(0) == OK);
+    assert(stub_suspended == foreign);
+
+    /* Deleting itself releases no VxWorks task's slot. */
+    assert(taskDelete(0) == OK);
+    assert(stub_deleted == foreign);
+    assert(s_task_table[t1 - 1].in_use && s_task_table[t2 - 1].in_use);
+
+    /* A spawned task still gets its own table id. */
+    stub_current = h2;
+    assert(taskIdSelf() == t2);
+    PASS("taskIdSelf() of a foreign task names that task, not a table slot");
+}
+
 int main(void) {
     printf("=== vxworks_task ===\n");
     test_returning_entry_ends_its_task();
@@ -156,6 +195,7 @@ int main(void) {
     test_task_that_ends_inside_create_frees_its_slot();
     test_spawn_failure_releases_slot();
     test_failed_task_creation_releases_slot();
+    test_task_id_self_of_a_foreign_task();
     printf("=== %d passed ===\n", passed);
     return 0;
 }
