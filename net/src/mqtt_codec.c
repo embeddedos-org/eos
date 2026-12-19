@@ -138,6 +138,40 @@ static bool topic_name_valid(const char *topic)
     return strchr(topic, '+') == NULL && strchr(topic, '#') == NULL;
 }
 
+/* Well-formed UTF-8 as RFC 3629 section 4 defines it, which MQTT 3.1.1
+ * requires of every string (MQTT-1.5.3-1): no overlong forms, no UTF-16
+ * surrogates (U+D800..U+DFFF), nothing above U+10FFFF, and no sequence
+ * cut short. */
+static bool utf8_well_formed(const uint8_t *s, size_t len)
+{
+    size_t i = 0;
+    while (i < len) {
+        uint8_t b = s[i];
+        size_t n;
+        uint8_t lo = 0x80u, hi = 0xBFu;   /* range of the second byte */
+        if (b < 0x80u) { i++; continue; }
+        if (b >= 0xC2u && b <= 0xDFu)      n = 2;
+        else if (b >= 0xE0u && b <= 0xEFu) {
+            n = 3;
+            if (b == 0xE0u) lo = 0xA0u;    /* overlong below U+0800 */
+            if (b == 0xEDu) hi = 0x9Fu;    /* surrogates */
+        } else if (b >= 0xF0u && b <= 0xF4u) {
+            n = 4;
+            if (b == 0xF0u) lo = 0x90u;    /* overlong below U+10000 */
+            if (b == 0xF4u) hi = 0x8Fu;    /* above U+10FFFF */
+        } else {
+            return false;   /* 0x80..0xC1 lead bytes, 0xF5..0xFF */
+        }
+        if (len - i < n) return false;
+        if (s[i + 1] < lo || s[i + 1] > hi) return false;
+        for (size_t k = 2; k < n; k++) {
+            if (s[i + k] < 0x80u || s[i + k] > 0xBFu) return false;
+        }
+        i += n;
+    }
+    return true;
+}
+
 /* ================================================================
  * Encoders
  * ================================================================ */
@@ -372,6 +406,10 @@ eos_mqtt_status_t eos_mqtt_decode_publish(const uint8_t *buf, size_t len,
     for (uint16_t i = 0; i < topic_len; i++) {
         if (topic[i] == '+' || topic[i] == '#') return EOS_MQTT_MALFORMED;
     }
+    /* Ill-formed UTF-8 makes the packet malformed (MQTT-1.5.3-1). It was
+     * passed through, so an overlong 0xC0 0xAF reached the caller as a
+     * topic that a lenient decoder reads as '/'. */
+    if (!utf8_well_formed(body + 2, topic_len)) return EOS_MQTT_MALFORMED;
     size_t pos = 2 + (size_t)topic_len;
     uint16_t packet_id = 0;
     if (qos > 0) {

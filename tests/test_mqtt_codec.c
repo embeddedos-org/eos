@@ -318,6 +318,70 @@ static void test_publish_malformed(void)
           "Inbound QoS 2 surfaces qos and packet id to the caller");
 }
 
+/* A topic name is a UTF-8 string, and ill-formed UTF-8 makes the packet
+ * malformed (MQTT-1.5.3-1): bytes that are not UTF-8 at all, overlong
+ * forms, UTF-16 surrogates (U+D800..U+DFFF) and sequences cut short. Each
+ * fixture is a QoS 0 PUBLISH with an empty payload. */
+static eos_mqtt_status_t decode_topic(const uint8_t *topic, uint8_t len)
+{
+    uint8_t pkt[2 + 2 + 16];
+    eos_mqtt_publish_t pub;
+    pkt[0] = 0x30;
+    pkt[1] = (uint8_t)(2 + len);
+    pkt[2] = 0x00;
+    pkt[3] = len;
+    memcpy(pkt + 4, topic, len);
+    return eos_mqtt_decode_publish(pkt, (size_t)4 + len, &pub);
+}
+
+static void test_publish_topic_utf8(void)
+{
+    SECTION("PUBLISH topic must be well-formed UTF-8");
+
+    static const uint8_t ff[]        = {'a', 0xFF, 'b'};
+    static const uint8_t lone_cont[] = {'a', 0x80};
+    static const uint8_t overlong[]  = {0xC0, 0xAF};          /* '/' */
+    static const uint8_t overlong3[] = {0xE0, 0x80, 0xAF};    /* '/' */
+    static const uint8_t surrogate[] = {0xED, 0xA0, 0x80};    /* U+D800 */
+    static const uint8_t too_big[]   = {0xF4, 0x90, 0x80, 0x80}; /* >U+10FFFF */
+    static const uint8_t cut[]       = {'a', 0xE2, 0x82};     /* no 3rd byte */
+    static const uint8_t cut_mid[]   = {0xE2, 0x82, 'a'};
+
+    CHECK(decode_topic(ff, sizeof(ff)) == EOS_MQTT_MALFORMED,
+          "topic with byte 0xFF is malformed");
+    CHECK(decode_topic(lone_cont, sizeof(lone_cont)) == EOS_MQTT_MALFORMED,
+          "topic with a lone continuation byte is malformed");
+    CHECK(decode_topic(overlong, sizeof(overlong)) == EOS_MQTT_MALFORMED,
+          "topic with a 2-byte overlong '/' is malformed");
+    CHECK(decode_topic(overlong3, sizeof(overlong3)) == EOS_MQTT_MALFORMED,
+          "topic with a 3-byte overlong '/' is malformed");
+    CHECK(decode_topic(surrogate, sizeof(surrogate)) == EOS_MQTT_MALFORMED,
+          "topic with an encoded surrogate is malformed");
+    CHECK(decode_topic(too_big, sizeof(too_big)) == EOS_MQTT_MALFORMED,
+          "topic above U+10FFFF is malformed");
+    CHECK(decode_topic(cut, sizeof(cut)) == EOS_MQTT_MALFORMED,
+          "topic ending inside a sequence is malformed");
+    CHECK(decode_topic(cut_mid, sizeof(cut_mid)) == EOS_MQTT_MALFORMED,
+          "topic with a sequence cut short is malformed");
+
+    /* Well-formed multi-byte characters still decode. */
+    static const uint8_t e_acute[] = {'c', 'a', 'f', 0xC3, 0xA9};  /* U+00E9 */
+    static const uint8_t euro[]    = {0xE2, 0x82, 0xAC};           /* U+20AC */
+    static const uint8_t max_bmp[] = {0xEF, 0xBF, 0xBF};           /* U+FFFF */
+    static const uint8_t emoji[]   = {0xF0, 0x9F, 0x98, 0x80};     /* U+1F600 */
+    static const uint8_t max_cp[]  = {0xF4, 0x8F, 0xBF, 0xBF};     /* U+10FFFF */
+    CHECK(decode_topic(e_acute, sizeof(e_acute)) == EOS_MQTT_OK,
+          "topic with a 2-byte character decodes");
+    CHECK(decode_topic(euro, sizeof(euro)) == EOS_MQTT_OK,
+          "topic with a 3-byte character decodes");
+    CHECK(decode_topic(max_bmp, sizeof(max_bmp)) == EOS_MQTT_OK,
+          "topic with U+FFFF decodes");
+    CHECK(decode_topic(emoji, sizeof(emoji)) == EOS_MQTT_OK,
+          "topic with a 4-byte character decodes");
+    CHECK(decode_topic(max_cp, sizeof(max_cp)) == EOS_MQTT_OK,
+          "topic with U+10FFFF decodes");
+}
+
 /* ----------------------------------------------------------------
  * SUBSCRIBE / SUBACK / UNSUBSCRIBE / UNSUBACK / PUBACK / PING
  * ---------------------------------------------------------------- */
@@ -508,6 +572,7 @@ int main(void)
     test_connack();
     test_publish();
     test_publish_malformed();
+    test_publish_topic_utf8();
     test_subscribe_family();
     test_ping_and_disconnect();
     test_reserved_header_flags();
