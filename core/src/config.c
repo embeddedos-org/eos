@@ -146,6 +146,25 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
     int dropped_options = 0; /* #148 Step 0c: options dropped at the cap */
 
     while (fgets(line, sizeof(line), fp)) {
+        /* fgets() returns a longer line in pieces, and the next piece would be
+         * parsed as a line of its own: the tail of a long comment or value
+         * became settings. Comments may be any length; anything else is an
+         * error. */
+        if (strlen(line) == sizeof(line) - 1 && !strchr(line, '\n')) {
+            int c = fgetc(fp);
+            if (c != '\n' && c != EOF) {
+                if (trim(line)[0] != '#') {
+                    fclose(fp);
+                    eos_config_dispose(cfg);
+                    EOS_ERROR("A line of %s is longer than %zu characters",
+                              path, sizeof(line) - 1);
+                    return EOS_ERR_OVERFLOW;
+                }
+                while (c != '\n' && c != EOF) c = fgetc(fp);
+                continue;
+            }
+        }
+
         char *nl = strchr(line, '\n');
         if (nl) *nl = '\0';
         nl = strchr(line, '\r');
