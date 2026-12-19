@@ -177,6 +177,19 @@ if(NOT MSVC)
     add_test(NAME test_linux_ipc_recv_len COMMAND test_linux_ipc_recv_len)
 endif()
 
+# --- test_linux_ipc_peer_close: recv returns 0 once the peer has closed ---
+# #includes the emulation source: eos_linux_ipc is off by default. Not MSVC:
+# nothing builds this layer there yet. The timeout bounds a regression that
+# blocks a recv forever.
+if(NOT MSVC)
+    add_executable(test_linux_ipc_peer_close test_linux_ipc_peer_close.c)
+    target_include_directories(test_linux_ipc_peer_close PRIVATE
+        ${EoS_SOURCE_DIR}/services/linux_ipc/include)
+    target_link_libraries(test_linux_ipc_peer_close PRIVATE eos_kernel eos_hal)
+    add_test(NAME test_linux_ipc_peer_close COMMAND test_linux_ipc_peer_close)
+    set_tests_properties(test_linux_ipc_peer_close PROPERTIES TIMEOUT 30)
+endif()
+
 # --- test_crypto: SHA-256, CRC32 ---
 add_executable(test_crypto test_crypto.c)
 target_link_libraries(test_crypto PRIVATE eos_crypto)
