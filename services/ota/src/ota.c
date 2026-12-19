@@ -56,7 +56,13 @@ void eos_ota_deinit(void) {
 
 int eos_ota_check_update(const eos_ota_source_t *source, bool *available) {
     if (!g_ota.initialized || !source || !available) return -1;
-    *available = (source->expected_size > 0);
+    /* Offer only what apply() could install: an image below the
+     * anti-rollback floor, or one with no version code once a floor is
+     * provisioned, would be downloaded in full and then refused. */
+    bool below_floor = g_ota.rollback_floor != 0 &&
+                       (source->version_code == 0 ||
+                        source->version_code < g_ota.rollback_floor);
+    *available = (source->expected_size > 0) && !below_floor;
     return 0;
 }
 
