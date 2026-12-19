@@ -640,12 +640,14 @@ static int cmd_clean(const CliArgs *args) {
                               (char *)build_dir, NULL };
     int rc = eos_exec_argv("rm", rm_argv);
 #endif
-    if (rc == 0) {
-        EOS_INFO("Clean complete");
-    } else {
-        EOS_WARN("Clean returned non-zero: %d", rc);
+    if (rc != 0) {
+        /* Report it: `eos clean && eos build` must not build on top of
+           what was left behind. */
+        EOS_ERROR("Clean failed (%d): %s was not fully removed", rc, build_dir);
+        return 1;
     }
 
+    EOS_INFO("Clean complete");
     return 0;
 }
 
