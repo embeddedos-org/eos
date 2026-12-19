@@ -298,6 +298,58 @@ TEST(test_driver_never_initialised_not_deinitialised) {
     ASSERT(deinit_calls == 1);
 }
 
+/* A suspended driver is still open: suspend_all() only suspends ACTIVE
+ * drivers, and resume_all() returns them to ACTIVE. Teardown closed only
+ * ACTIVE drivers, so one torn down while suspended was deinitialised with
+ * its open() never balanced by close(). */
+static int close_calls = 0;
+
+static int counting_close(struct eos_driver *drv) {
+    (void)drv;
+    close_calls++;
+    return 0;
+}
+
+static const eos_driver_ops_t pm_counting_ops = {
+    .init    = mock_init_ok,
+    .deinit  = mock_deinit,
+    .open    = mock_open,
+    .close   = counting_close,
+    .suspend = mock_suspend,
+    .resume  = mock_resume,
+};
+
+TEST(test_driver_suspended_driver_closed_on_teardown) {
+    eos_driver_t drv = {
+        .name = "test-pm-close",
+        .type = EOS_DRIVER_TIMER,
+        .ops  = &pm_counting_ops,
+        .instance = 0,
+    };
+
+    /* deinit_all() while suspended */
+    close_calls = 0;
+    ASSERT(eos_driver_register(&drv) == 0);
+    ASSERT(eos_driver_init_all() == 0);
+    ASSERT(eos_driver_open(&drv) == 0);
+    ASSERT(eos_driver_suspend_all() == 0);
+    ASSERT(drv.state == EOS_DRV_STATE_SUSPEND);
+    eos_driver_deinit_all();
+    ASSERT(close_calls == 1);
+    ASSERT(drv.state == EOS_DRV_STATE_UNINIT);
+    ASSERT(eos_driver_unregister("test-pm-close") == 0);
+    ASSERT(close_calls == 1);
+
+    /* unregister() while suspended */
+    close_calls = 0;
+    ASSERT(eos_driver_register(&drv) == 0);
+    ASSERT(eos_driver_init_all() == 0);
+    ASSERT(eos_driver_open(&drv) == 0);
+    ASSERT(eos_driver_suspend_all() == 0);
+    ASSERT(eos_driver_unregister("test-pm-close") == 0);
+    ASSERT(close_calls == 1);
+}
+
 int main(void) {
     printf("=== EoS: Driver Recovery & Stability Tests ===\n\n");
     run_test_driver_init_success();
@@ -308,7 +360,8 @@ int main(void) {
     run_test_driver_null_safety();
     run_test_driver_deinit_runs_once();
     run_test_driver_never_initialised_not_deinitialised();
-    tests_run = 8;
+    run_test_driver_suspended_driver_closed_on_teardown();
+    tests_run = 9;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
