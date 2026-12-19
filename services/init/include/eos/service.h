@@ -51,6 +51,10 @@ typedef struct {
     int                 pid;
     char                depends[4][EOS_SVC_NAME_MAX];
     int                 dep_count;
+    /* When eos_svc_tick() first saw the service FAILED; an automatic restart
+     * waits until restart_delay_ms has passed since then. */
+    uint32_t            failed_ms;
+    int                 failed_ms_set;
 } EosService;
 
 typedef struct {
@@ -68,6 +72,9 @@ void eos_svc_tick(EosSvcManager *mgr, uint32_t now_ms);
 
 /* Service registration */
 int  eos_svc_register(EosSvcManager *mgr, const char *name, const EosSvcOps *ops);
+/* delay_ms: eos_svc_tick() restarts a FAILED service no sooner than delay_ms
+ * after the first tick that saw it fail, and waits as long again after each
+ * failed restart. */
 int  eos_svc_set_restart_policy(EosSvcManager *mgr, const char *name,
                                  EosSvcRestartPolicy policy, uint32_t max, uint32_t delay_ms);
 int  eos_svc_set_watchdog(EosSvcManager *mgr, const char *name, uint32_t timeout_ms);
