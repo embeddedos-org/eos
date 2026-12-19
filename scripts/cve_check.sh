@@ -156,14 +156,12 @@ check_component() {
             continue
         fi
 
-        # Check if our version is <= the vulnerable version
-        if version_lte "$comp_version" "$vuln_version" 2>/dev/null; then
+        # Each entry affects versions up to and including vuln_version, so
+        # a newer version is not affected.
+        if ! version_lte "$comp_version" "$vuln_version" 2>/dev/null; then
             continue
         fi
 
-        # Actually, check if our version is <= vulnerable version means we ARE vulnerable
-        # Re-check: if vuln_version <= comp_version, we might be affected
-        # For simplicity: flag if the component matches and version is in range
         local sev_num
         sev_num=$(severity_to_num "$severity")
 
