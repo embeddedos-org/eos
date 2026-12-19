@@ -302,6 +302,11 @@ add_executable(test_firmware test_firmware.c)
 target_link_libraries(test_firmware PRIVATE eos_systems eos_core)
 add_test(NAME test_firmware COMMAND test_firmware)
 
+# --- test_systems_rootfs: the rootfs is built, or the build fails ---
+add_executable(test_systems_rootfs test_systems_rootfs.c)
+target_link_libraries(test_systems_rootfs PRIVATE eos_systems eos_core)
+add_test(NAME test_systems_rootfs COMMAND test_systems_rootfs)
+
 # --- test_backend_install: install backends must not report EOS_OK when the
 # copy moved nothing (issue #166). Negative tests fail against the old
 # "|| true" tails; positive tests pin the artifact contracts. ---
