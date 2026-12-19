@@ -192,6 +192,17 @@ add_executable(test_crypto_ecc test_crypto_ecc.c)
 target_link_libraries(test_crypto_ecc PRIVATE eos_crypto)
 add_test(NAME test_crypto_ecc COMMAND test_crypto_ecc)
 
+# --- test_linux_ipc_bind: one bind per socket, terminated names only ---
+# #includes the emulation source: eos_linux_ipc is off by default. Not MSVC:
+# nothing builds this layer there yet.
+if(NOT MSVC)
+    add_executable(test_linux_ipc_bind test_linux_ipc_bind.c)
+    target_include_directories(test_linux_ipc_bind PRIVATE
+        ${EoS_SOURCE_DIR}/services/linux_ipc/include)
+    target_link_libraries(test_linux_ipc_bind PRIVATE eos_kernel eos_hal)
+    add_test(NAME test_linux_ipc_bind COMMAND test_linux_ipc_bind)
+endif()
+
 # --- test_crypto_rsa: RSA modular exponentiation and verify ---
 add_executable(test_crypto_rsa test_crypto_rsa.c)
 target_link_libraries(test_crypto_rsa PRIVATE eos_crypto)
