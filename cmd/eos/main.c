@@ -400,6 +400,15 @@ static int cmd_system(const CliArgs *args) {
     return 0;
 }
 
+/* Whether `eos firmware <target>` selects this RTOS target: <target> names
+   its core or its provider. A target without a core is matched by provider
+   alone, not by every name. */
+static int rtos_target_selected(const EosRtosConfig *rc, const char *target) {
+    if (!target) return 1;
+    if (rc->core[0] && strcmp(rc->core, target) == 0) return 1;
+    return strcmp(eos_rtos_provider_str(rc->provider), target) == 0;
+}
+
 static int cmd_firmware(const CliArgs *args) {
     static EosConfig cfg;
     EOS_CHECK(eos_config_load(&cfg, args->config_path));
@@ -408,6 +417,21 @@ static int cmd_firmware(const CliArgs *args) {
         EOS_ERROR("No RTOS firmware targets defined in config.");
         EOS_ERROR("Add a system.rtos section to %s", args->config_path);
         return 1;
+    }
+
+    if (args->firmware_target) {
+        int selected = 0;
+        for (int i = 0; i < cfg.system.rtos_count; i++) {
+            if (rtos_target_selected(&cfg.system.rtos[i], args->firmware_target)) {
+                selected = 1;
+                break;
+            }
+        }
+        if (!selected) {
+            EOS_ERROR("No RTOS firmware target in %s has core or provider '%s'",
+                      args->config_path, args->firmware_target);
+            return 1;
+        }
     }
 
     /* Build packages first if any */
@@ -441,14 +465,9 @@ static int cmd_firmware(const CliArgs *args) {
 
     /* Build firmware targets */
     for (int i = 0; i < cfg.system.rtos_count; i++) {
-        /* If a specific target was requested, filter by core name */
-        if (args->firmware_target) {
-            const EosRtosConfig *rc = &cfg.system.rtos[i];
-            if (rc->core[0] && strcmp(rc->core, args->firmware_target) != 0 &&
-                strcmp(eos_rtos_provider_str(rc->provider), args->firmware_target) != 0) {
-                continue;
-            }
-        }
+        /* If a specific target was requested, build only what it names */
+        if (!rtos_target_selected(&cfg.system.rtos[i], args->firmware_target))
+            continue;
 
         static EosFirmware fw;
         /* A truncated path is reported, never built into. */
