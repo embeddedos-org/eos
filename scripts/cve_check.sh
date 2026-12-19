@@ -34,7 +34,7 @@ usage() {
     echo "  --report <file>     Output report file (default: cve-report.txt)"
     echo "  --severity <level>  Minimum severity to report: low|medium|high|critical (default: low)"
     echo "  --help              Show this help message"
-    exit 0
+    exit "${1:-0}"
 }
 
 log_info()  { echo -e "${CYAN}[INFO]${NC}  $*"; }
@@ -45,12 +45,16 @@ log_ok()    { echo -e "${GREEN}[OK]${NC}    $*"; }
 # Parse arguments
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --report)
-            REPORT_FILE="$2"
-            shift 2
-            ;;
-        --severity)
-            MIN_SEVERITY="$2"
+        --report|--severity)
+            if [[ $# -lt 2 ]]; then
+                log_error "$1 needs a value"
+                usage 2
+            fi
+            if [[ "$1" == --report ]]; then
+                REPORT_FILE="$2"
+            else
+                MIN_SEVERITY="$2"
+            fi
             shift 2
             ;;
         --help)
@@ -58,10 +62,18 @@ while [[ $# -gt 0 ]]; do
             ;;
         *)
             log_error "Unknown argument: $1"
-            usage
+            usage 2
             ;;
     esac
 done
+
+case "${MIN_SEVERITY,,}" in
+    low|medium|high|critical) ;;
+    *)
+        log_error "Unknown severity: $MIN_SEVERITY"
+        usage 2
+        ;;
+esac
 
 # Known third-party components and their versions
 # Format: "component_name:version:vendor:header_path"
