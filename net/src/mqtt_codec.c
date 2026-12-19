@@ -370,7 +370,9 @@ eos_mqtt_status_t eos_mqtt_decode_publish(const uint8_t *buf, size_t len,
     if ((size_t)topic_len > body_len - 2) return EOS_MQTT_MALFORMED;
     const char *topic = (const char *)(body + 2);
     for (uint16_t i = 0; i < topic_len; i++) {
-        if (topic[i] == '+' || topic[i] == '#') return EOS_MQTT_MALFORMED;
+        /* No wildcards (MQTT-3.3.2-2) and no U+0000 (MQTT-1.5.3-2). */
+        if (topic[i] == '+' || topic[i] == '#' || topic[i] == '\0')
+            return EOS_MQTT_MALFORMED;
     }
     size_t pos = 2 + (size_t)topic_len;
     uint16_t packet_id = 0;

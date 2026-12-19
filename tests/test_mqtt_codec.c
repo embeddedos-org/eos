@@ -306,6 +306,14 @@ static void test_publish_malformed(void)
               == EOS_MQTT_MALFORMED,
           "PUBLISH with a wildcard topic is malformed");
 
+    /* U+0000 must not appear in a topic (MQTT-1.5.3-2, MQTT-4.7.3-2). */
+    static const uint8_t nul[] = {
+        0x30, 0x07, 0x00, 0x03, 'a', 0x00, 'b', 'x', 'y'
+    };
+    CHECK(eos_mqtt_decode_publish(nul, sizeof(nul), &pub)
+              == EOS_MQTT_MALFORMED,
+          "PUBLISH with U+0000 in the topic is malformed");
+
     /* An inbound QoS 2 PUBLISH decodes with qos == 2 surfaced, so
      * eos_mqtt_loop (slice 3) can fail the connection on it
      * deliberately, as the design requires. */
