@@ -201,6 +201,9 @@ int pthread_rwlock_wrlock(pthread_rwlock_t *rwlock) {
     /* Drain all reader slots to ensure no readers */
     for (uint32_t i = 0; i < EOS_POSIX_RWLOCK_MAX_READERS; i++) {
         if (eos_sem_wait(rwlock->reader_sem, EOS_WAIT_FOREVER) != EOS_KERN_OK) {
+            /* Give back the slots already taken, or they are lost to every
+             * later reader and writer. */
+            while (i-- > 0) eos_sem_post(rwlock->reader_sem);
             eos_mutex_unlock(rwlock->writer_mutex);
             return EINVAL;
         }
@@ -218,12 +221,15 @@ int pthread_rwlock_unlock(pthread_rwlock_t *rwlock) {
         eos_irq_enable();
         eos_sem_post(rwlock->reader_sem);
     } else {
-        /* Writer unlock: release all reader slots + writer mutex */
+        /* Writer unlock: release writer mutex + all reader slots. The mutex
+         * goes first because it knows its owner. Posting first let any task
+         * open the lock to readers while a writer still held it. The next
+         * writer may own the mutex already; it waits for these slots. */
         eos_irq_enable();
+        if (eos_mutex_unlock(rwlock->writer_mutex) != EOS_KERN_OK) return EPERM;
         for (uint32_t i = 0; i < EOS_POSIX_RWLOCK_MAX_READERS; i++) {
             eos_sem_post(rwlock->reader_sem);
         }
-        eos_mutex_unlock(rwlock->writer_mutex);
     }
     return 0;
 }
