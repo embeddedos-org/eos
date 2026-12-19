@@ -26,6 +26,17 @@ int eos_os_adapter_register(const eos_os_adapter_t *adapter)
 {
     if (!adapter || g_adapter_count >= EOS_MAX_OS_ADAPTERS)
         return -1;
+    /* eos_os_adapter_set_active() selects by name and takes the first match,
+     * so a second adapter under a name already held could never be selected.
+     * Refusing it also keeps a repeated eos_os_adapter_init() from filling
+     * the registry with copies of the native adapter. */
+    for (int i = 0; i < g_adapter_count; i++) {
+        if (g_adapters[i] == adapter)
+            return -1;
+        if (adapter->name && g_adapters[i]->name &&
+            strcmp(g_adapters[i]->name, adapter->name) == 0)
+            return -1;
+    }
     g_adapters[g_adapter_count++] = adapter;
     if (!g_active)
         g_active = adapter;
