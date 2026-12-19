@@ -608,6 +608,54 @@ static void test_single_byte_corruption_is_safe(void)
     free(dt); free(full);
 }
 
+/* The parser only resets the tree's own fields and the nodes it claims, not
+ * the whole node array. Parsing into a tree full of garbage, or one that held
+ * a bigger tree before, must give exactly what parsing into a zeroed one does. */
+static void test_parse_into_dirty_tree(void)
+{
+    printf("test_parse_into_dirty_tree:\n");
+    uint32_t size = 0;
+    uint8_t *dtb = build_valid_dtb(&size);
+    EosDeviceTree *clean = calloc(1, sizeof(*clean));
+    EosDeviceTree *dirty = malloc(sizeof(*dirty));
+    memset(dirty, 0xA5, sizeof(*dirty));
+
+    ASSERT(eos_dt_parse(clean, dtb, size) == 0, "parse into a zeroed tree");
+    ASSERT(eos_dt_parse(dirty, dtb, size) == 0, "parse into a dirty tree");
+    ASSERT(dirty->node_count == clean->node_count, "same node count");
+    ASSERT(dirty->version == clean->version &&
+           dirty->boot_cpuid == clean->boot_cpuid, "same header fields");
+    ASSERT(memcmp(dirty->model, clean->model, sizeof(clean->model)) == 0 &&
+           memcmp(dirty->compatible, clean->compatible,
+                  sizeof(clean->compatible)) == 0,
+           "model and compatible fully reset");
+    int same = 1;
+    for (int i = 0; i < clean->node_count; i++) {
+        EosDtNode *a = &clean->nodes[i], *b = &dirty->nodes[i];
+        if (memcmp(a->name, b->name, sizeof(a->name)) != 0 ||
+            a->prop_count != b->prop_count || a->child_count != b->child_count ||
+            a->phandle != b->phandle ||
+            (a->parent ? a->parent - clean->nodes : -1) !=
+            (b->parent ? b->parent - dirty->nodes : -1) ||
+            memcmp(a->props, b->props, sizeof(a->props)) != 0)
+            same = 0;
+    }
+    ASSERT(same, "every claimed node matches the zeroed-tree parse");
+    ASSERT(eos_dt_find_by_phandle(dirty, 0xA5A5A5A5u) == NULL,
+           "stale nodes past node_count are never matched");
+    ASSERT(eos_dt_find(dirty, "/uart@40011000") == &dirty->nodes[1],
+           "lookup works after a dirty parse");
+
+    /* A failed parse still leaves the tree's own fields reset. */
+    memset(dirty, 0xA5, sizeof(*dirty));
+    dtb[0] ^= 0xFF;                           /* break the magic */
+    ASSERT(eos_dt_parse(dirty, dtb, size) == -1, "bad magic rejected");
+    ASSERT(dirty->node_count == 0 && dirty->root == NULL &&
+           dirty->model[0] == '\0', "fields reset even when the parse fails");
+
+    free(clean); free(dirty); free(dtb);
+}
+
 int main(void)
 {
     printf("=== EoS Device Tree Parser Tests ===\n\n");
@@ -622,6 +670,7 @@ int main(void)
     test_rejects_malformed_blobs();
     test_truncations_never_overrun();
     test_single_byte_corruption_is_safe();
+    test_parse_into_dirty_tree();
 
     printf("\n%d/%d assertions passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
