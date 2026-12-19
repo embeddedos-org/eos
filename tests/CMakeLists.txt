@@ -257,6 +257,11 @@ target_include_directories(test_ed25519_rfc8032_kat PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME test_ed25519_rfc8032_kat COMMAND test_ed25519_rfc8032_kat)
 
+# --- test_crypto_ed25519_sign_pubkey: the signer ignores a mismatched public key ---
+add_executable(test_crypto_ed25519_sign_pubkey test_crypto_ed25519_sign_pubkey.c)
+target_link_libraries(test_crypto_ed25519_sign_pubkey PRIVATE eos_crypto)
+add_test(NAME test_crypto_ed25519_sign_pubkey COMMAND test_crypto_ed25519_sign_pubkey)
+
 # --- test_crypto_sha512: SHA-512 against NIST vectors ---
 add_executable(test_crypto_sha512 test_crypto_sha512.c)
 target_link_libraries(test_crypto_sha512 PRIVATE eos_crypto)
