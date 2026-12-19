@@ -665,6 +665,17 @@ if(TARGET eos)
     set_tests_properties(eos_cli_version PROPERTIES
         PASS_REGULAR_EXPRESSION "EoS v${_eos_version_re} "
     )
+
+    # --- eos_cli_clean_failure: a clean that fails exits non-zero ---
+    # It warned and exited 0. The failure is injected through a path longer
+    # than MAX_PATH, which only the Windows removal refuses.
+    if(WIN32)
+        add_test(NAME eos_cli_clean_failure
+            COMMAND ${CMAKE_COMMAND}
+                -DEOS=$<TARGET_FILE:eos>
+                -DWORK=${CMAKE_CURRENT_BINARY_DIR}/eos_cli_clean_failure
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/check_cli_clean_failure.cmake)
+    endif()
 endif()
 
 # --- eos_include_guards: no two headers share an include guard ---
