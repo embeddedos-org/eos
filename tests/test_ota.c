@@ -496,6 +496,54 @@ static void test_ota_rollback_floor(void) {
     printf("[PASS] ota rollback floor\n");
 }
 
+/* check_update() said yes to any source with a size, including one whose
+ * version_code apply() is certain to refuse under the anti-rollback floor.
+ * A device polling for updates then downloaded and hashed the whole image
+ * on every poll, only for apply() to throw it away. */
+static void test_ota_check_update_honours_rollback_floor(void) {
+    eos_ota_init();
+    eos_ota_source_t src;
+    memset(&src, 0, sizeof(src));
+    src.expected_size = 64;
+    bool avail;
+
+    /* Unprovisioned floor: any versioned or unversioned image is offered. */
+    src.version_code = 0;
+    avail = false;
+    assert(eos_ota_check_update(&src, &avail) == 0);
+    assert(avail);
+
+    assert(eos_ota_set_rollback_floor(5) == 0);
+
+    src.version_code = 3;                      /* below the floor */
+    avail = true;
+    assert(eos_ota_check_update(&src, &avail) == 0);
+    assert(!avail);
+
+    src.version_code = 0;                      /* unversioned vs a set floor */
+    avail = true;
+    assert(eos_ota_check_update(&src, &avail) == 0);
+    assert(!avail);
+
+    src.version_code = 5;                      /* at the floor */
+    avail = false;
+    assert(eos_ota_check_update(&src, &avail) == 0);
+    assert(avail);
+
+    src.version_code = 9;                      /* newer */
+    avail = false;
+    assert(eos_ota_check_update(&src, &avail) == 0);
+    assert(avail);
+
+    src.expected_size = 0;                     /* nothing to download */
+    avail = true;
+    assert(eos_ota_check_update(&src, &avail) == 0);
+    assert(!avail);
+
+    eos_ota_deinit();
+    printf("[PASS] ota check_update honours the rollback floor\n");
+}
+
 int main(void) {
     printf("=== EoS OTA Tests ===\n");
     test_ota_init();
@@ -515,6 +563,7 @@ int main(void) {
     test_ota_apply_refuses_unpersisted_chunks();
     test_ota_writer_failure_blocks_apply();
     test_ota_rollback_floor();
-    printf("=== ALL OTA TESTS PASSED (17/17) ===\n");
+    test_ota_check_update_honours_rollback_floor();
+    printf("=== ALL OTA TESTS PASSED (18/18) ===\n");
     return 0;
 }

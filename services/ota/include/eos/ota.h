@@ -94,6 +94,16 @@ typedef int (*eos_ota_authenticator_cb)(const uint8_t digest[32],
 int  eos_ota_init(void);
 void eos_ota_deinit(void);
 
+/**
+ * @brief Report whether @p source is an update eos_ota_apply() could install.
+ *
+ * *available is true when the source declares a non-zero size and its
+ * version_code passes the anti-rollback floor (see
+ * eos_ota_set_rollback_floor): an image apply() is certain to refuse is not
+ * offered for download.
+ *
+ * @return 0 on success, -1 on invalid arguments or before eos_ota_init().
+ */
 int  eos_ota_check_update(const eos_ota_source_t *source, bool *available);
 int  eos_ota_begin(const eos_ota_source_t *source);
 /**
