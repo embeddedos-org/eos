@@ -150,6 +150,11 @@ add_executable(test_multicore test_multicore.c)
 target_link_libraries(test_multicore PRIVATE eos_kernel)
 add_test(NAME test_multicore COMMAND test_multicore)
 
+# --- test_kernel_shmem_name: a shmem region keeps its own copy of its name ---
+add_executable(test_kernel_shmem_name test_kernel_shmem_name.c)
+target_link_libraries(test_kernel_shmem_name PRIVATE eos_kernel)
+add_test(NAME test_kernel_shmem_name COMMAND test_kernel_shmem_name)
+
 # --- test_linux_ipc_defaults: sockets and SysV queues work at default sizes ---
 # #includes the emulation source: eos_linux_ipc is off by default. Not MSVC:
 # nothing builds this layer there yet.
