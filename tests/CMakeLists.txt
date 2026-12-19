@@ -177,6 +177,17 @@ if(NOT MSVC)
     add_test(NAME test_linux_ipc_recv_len COMMAND test_linux_ipc_recv_len)
 endif()
 
+# --- test_linux_ipc_epoll_dup: EPOLL_CTL_ADD refuses a descriptor twice ---
+# #includes the emulation source: eos_linux_ipc is off by default. Not MSVC:
+# nothing builds this layer there yet.
+if(NOT MSVC)
+    add_executable(test_linux_ipc_epoll_dup test_linux_ipc_epoll_dup.c)
+    target_include_directories(test_linux_ipc_epoll_dup PRIVATE
+        ${EoS_SOURCE_DIR}/services/linux_ipc/include)
+    target_link_libraries(test_linux_ipc_epoll_dup PRIVATE eos_kernel eos_hal)
+    add_test(NAME test_linux_ipc_epoll_dup COMMAND test_linux_ipc_epoll_dup)
+endif()
+
 # --- test_crypto: SHA-256, CRC32 ---
 add_executable(test_crypto test_crypto.c)
 target_link_libraries(test_crypto PRIVATE eos_crypto)

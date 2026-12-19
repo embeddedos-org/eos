@@ -633,8 +633,14 @@ int eos_epoll_ctl(int epfd, int op, int fd, eos_epoll_event_t *event) {
 
     switch (op) {
     case EOS_EPOLL_CTL_ADD:
-        if (set->count >= EOS_EPOLL_MAX_EVENTS) return -1;
         if (!event) return -1;
+        /* Already in the set: refused, as epoll_ctl(2) does with EEXIST.
+         * A second entry made epoll_wait() report the fd twice, and one DEL
+         * then left it watched. MOD is the way to change its events. */
+        for (uint8_t i = 0; i < set->count; i++) {
+            if (set->tracked_fds[i] == (uint16_t)fd) return -1;
+        }
+        if (set->count >= EOS_EPOLL_MAX_EVENTS) return -1;
         set->tracked_fds[set->count]    = (uint16_t)fd;
         set->tracked_events[set->count] = event->events;
         set->tracked_data[set->count]   = event->data;
