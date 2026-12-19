@@ -99,11 +99,37 @@ static void test_ima_paths_that_do_not_fit_are_refused(void) {
     CHECK(strcmp(ima.key_file, path) == 0);
 }
 
+/* eos_dmverity_create() reported success when root_hash was not empty, and did
+ * not clear it first: creating a second image that could not be formatted
+ * returned 0 with the first image's hash. These images do not exist, so the
+ * format fails with or without veritysetup. */
+static void test_dmverity_create_does_not_reuse_a_root_hash(void) {
+    EosDmVerity dv;
+    char path[sizeof(dv.data_device) + 1];
+
+    printf("  test_dmverity_create_does_not_reuse_a_root_hash\n");
+    eos_dmverity_init(&dv);
+    strcpy(dv.root_hash, "0123456789abcdef");
+    dv.verified = 1;
+    CHECK(eos_dmverity_create(&dv, "no-such-dir/image", "no-such-dir/hash") == -1);
+    CHECK(dv.root_hash[0] == '\0');
+    CHECK(dv.verified == 0);
+
+    /* Paths that do not fit are refused, not cut. */
+    make_path(path, sizeof(dv.data_device));
+    eos_dmverity_init(&dv);
+    CHECK(eos_dmverity_create(&dv, path, "hash") == -1);
+    CHECK(dv.data_device[0] == '\0');
+    CHECK(eos_dmverity_create(&dv, "image", path) == -1);
+    CHECK(dv.hash_device[0] == '\0');
+}
+
 int main(void) {
     printf("test_linux_security_fit\n");
     test_selinux_policy_that_does_not_fit_is_refused();
     test_selinux_policy_that_fits_is_stored();
     test_ima_paths_that_do_not_fit_are_refused();
+    test_dmverity_create_does_not_reuse_a_root_hash();
     if (failures) {
         printf("test_linux_security_fit: %d check(s) failed\n", failures);
         return 1;
