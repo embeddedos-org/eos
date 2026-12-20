@@ -4,16 +4,9 @@
 
 #include "eos/toolchain.h"
 #include "eos/log.h"
+#include "eos/strutil.h"
 #include <stdio.h>
 #include <string.h>
-#include <ctype.h>
-
-static char *tc_trim(char *s) {
-    while (*s && isspace((unsigned char)*s)) s++;
-    char *end = s + strlen(s) - 1;
-    while (end > s && isspace((unsigned char)*end)) *end-- = '\0';
-    return s;
-}
 
 static EosArch arch_from_target(const char *target) {
     if (strstr(target, "aarch64") || strstr(target, "arm64"))
@@ -38,30 +31,27 @@ EosResult eos_toolchain_load(EosToolchain *tc, const char *yaml_path) {
     char line[1024];
 
     while (fgets(line, sizeof(line), fp)) {
-        char *nl = strchr(line, '\n');
-        if (nl) *nl = '\0';
-        nl = strchr(line, '\r');
-        if (nl) *nl = '\0';
+        eos_str_strip_eol(line);
 
-        char *trimmed = tc_trim(line);
+        char *trimmed = eos_str_trim(line);
         if (trimmed[0] == '\0' || trimmed[0] == '#') continue;
 
         char *colon = strchr(trimmed, ':');
         if (!colon) continue;
 
         *colon = '\0';
-        char *key = tc_trim(trimmed);
-        char *val = tc_trim(colon + 1);
+        char *key = eos_str_trim(trimmed);
+        char *val = eos_str_trim(colon + 1);
 
-        if (strcmp(key, "name") == 0)           strncpy(tc->name, val, EOS_MAX_NAME - 1);
-        else if (strcmp(key, "target") == 0)    strncpy(tc->target_triple, val, EOS_MAX_NAME - 1);
-        else if (strcmp(key, "cc") == 0)        strncpy(tc->cc, val, EOS_MAX_PATH - 1);
-        else if (strcmp(key, "cxx") == 0)       strncpy(tc->cxx, val, EOS_MAX_PATH - 1);
-        else if (strcmp(key, "ar") == 0)        strncpy(tc->ar, val, EOS_MAX_PATH - 1);
-        else if (strcmp(key, "ld") == 0)        strncpy(tc->ld, val, EOS_MAX_PATH - 1);
-        else if (strcmp(key, "sysroot") == 0)   strncpy(tc->sysroot, val, EOS_MAX_PATH - 1);
-        else if (strcmp(key, "cflags") == 0)    strncpy(tc->cflags, val, EOS_MAX_PATH - 1);
-        else if (strcmp(key, "ldflags") == 0)   strncpy(tc->ldflags, val, EOS_MAX_PATH - 1);
+        if (strcmp(key, "name") == 0)           EOS_STR_COPY(tc->name, val);
+        else if (strcmp(key, "target") == 0)    EOS_STR_COPY(tc->target_triple, val);
+        else if (strcmp(key, "cc") == 0)        EOS_STR_COPY(tc->cc, val);
+        else if (strcmp(key, "cxx") == 0)       EOS_STR_COPY(tc->cxx, val);
+        else if (strcmp(key, "ar") == 0)        EOS_STR_COPY(tc->ar, val);
+        else if (strcmp(key, "ld") == 0)        EOS_STR_COPY(tc->ld, val);
+        else if (strcmp(key, "sysroot") == 0)   EOS_STR_COPY(tc->sysroot, val);
+        else if (strcmp(key, "cflags") == 0)    EOS_STR_COPY(tc->cflags, val);
+        else if (strcmp(key, "ldflags") == 0)   EOS_STR_COPY(tc->ldflags, val);
     }
 
     fclose(fp);
@@ -75,27 +65,27 @@ EosResult eos_toolchain_load(EosToolchain *tc, const char *yaml_path) {
 
 EosResult eos_toolchain_detect_host(EosToolchain *tc) {
     memset(tc, 0, sizeof(*tc));
-    strncpy(tc->name, "host", EOS_MAX_NAME - 1);
+    EOS_STR_COPY(tc->name, "host");
     tc->arch = EOS_ARCH_HOST;
 
 #ifdef _WIN32
-    strncpy(tc->target_triple, "x86_64-pc-windows-msvc", EOS_MAX_NAME - 1);
-    strncpy(tc->cc, "cl.exe", EOS_MAX_PATH - 1);
-    strncpy(tc->cxx, "cl.exe", EOS_MAX_PATH - 1);
-    strncpy(tc->ar, "lib.exe", EOS_MAX_PATH - 1);
-    strncpy(tc->ld, "link.exe", EOS_MAX_PATH - 1);
+    EOS_STR_COPY(tc->target_triple, "x86_64-pc-windows-msvc");
+    EOS_STR_COPY(tc->cc, "cl.exe");
+    EOS_STR_COPY(tc->cxx, "cl.exe");
+    EOS_STR_COPY(tc->ar, "lib.exe");
+    EOS_STR_COPY(tc->ld, "link.exe");
 #elif defined(__APPLE__)
-    strncpy(tc->target_triple, "x86_64-apple-darwin", EOS_MAX_NAME - 1);
-    strncpy(tc->cc, "cc", EOS_MAX_PATH - 1);
-    strncpy(tc->cxx, "c++", EOS_MAX_PATH - 1);
-    strncpy(tc->ar, "ar", EOS_MAX_PATH - 1);
-    strncpy(tc->ld, "ld", EOS_MAX_PATH - 1);
+    EOS_STR_COPY(tc->target_triple, "x86_64-apple-darwin");
+    EOS_STR_COPY(tc->cc, "cc");
+    EOS_STR_COPY(tc->cxx, "c++");
+    EOS_STR_COPY(tc->ar, "ar");
+    EOS_STR_COPY(tc->ld, "ld");
 #else
-    strncpy(tc->target_triple, "x86_64-linux-gnu", EOS_MAX_NAME - 1);
-    strncpy(tc->cc, "gcc", EOS_MAX_PATH - 1);
-    strncpy(tc->cxx, "g++", EOS_MAX_PATH - 1);
-    strncpy(tc->ar, "ar", EOS_MAX_PATH - 1);
-    strncpy(tc->ld, "ld", EOS_MAX_PATH - 1);
+    EOS_STR_COPY(tc->target_triple, "x86_64-linux-gnu");
+    EOS_STR_COPY(tc->cc, "gcc");
+    EOS_STR_COPY(tc->cxx, "g++");
+    EOS_STR_COPY(tc->ar, "ar");
+    EOS_STR_COPY(tc->ld, "ld");
 #endif
 
     EOS_INFO("Detected host toolchain: %s", tc->target_triple);
