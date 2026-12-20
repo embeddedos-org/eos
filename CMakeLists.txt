@@ -95,6 +95,23 @@ add_library(eos_hal STATIC
     hal/src/hal_extended_stubs.c
 )
 
+# PR-EOS-10 (2026-12-03): the STM32F4 register-level Flash/DMA/WDT/RTC/
+# ADC implementation in hal/src/hal_extended.c used to be excluded from
+# every build, so the declared extended HAL was stubs on every target.
+# It is compiled into libeos_hal on STM32F4 builds, and the stubs yield
+# those five peripherals to it (EOS_HAL_EXTENDED_REAL) so the two
+# translation units never define the same symbol. EOS_MCU_STM32F4 is
+# also defined for this target: the ARM toolchain file sets it as a
+# CMake variable, but nothing ever turned it into a compile definition,
+# so hal_rtos.c's STM32F4 sections were dead under CMake too.
+if(EOS_MCU_STM32F4)
+    target_sources(eos_hal PRIVATE hal/src/hal_extended.c)
+    target_compile_definitions(eos_hal PRIVATE
+        EOS_MCU_STM32F4
+        EOS_HAL_EXTENDED_REAL=1
+    )
+endif()
+
 # Which backend source is compiled, and which one eos_hal_init() falls back to,
 # have to be the same decision. hal_common.c used to make it independently with
 # `#ifdef __linux__`, which disagrees with this condition on any non-Linux host
