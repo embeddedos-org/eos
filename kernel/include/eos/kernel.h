@@ -242,6 +242,32 @@ typedef uint8_t eos_queue_handle_t;
 
 int eos_queue_create(eos_queue_handle_t *out, size_t item_size, uint32_t capacity);
 int eos_queue_send(eos_queue_handle_t handle, const void *item, uint32_t timeout_ms);
+/**
+ * Send a message shorter than the queue's item size.
+ *
+ * Reads exactly @p len bytes from @p item and zero-fills the rest of the
+ * slot, so the receiver never sees bytes from past the end of the sender's
+ * buffer. eos_queue_send() always reads the full item size; use this when
+ * the sender's buffer may be smaller.
+ *
+ * @param handle     Queue from eos_queue_create().
+ * @param item       Message bytes; must not be NULL.
+ * @param len        Bytes to read from @p item; at most the item size.
+ * @param timeout_ms As for eos_queue_send().
+ * @return EOS_KERN_OK, or EOS_KERN_INVALID (bad handle, NULL item,
+ *         len > item size, or the queue was deleted while this task was
+ *         blocked on it), EOS_KERN_FULL, EOS_KERN_TIMEOUT,
+ *         EOS_KERN_NO_MEMORY as for eos_queue_send().
+ *
+ * Example:
+ * @code
+ *   eos_queue_handle_t q;
+ *   eos_queue_create(&q, 16, 4);
+ *   eos_queue_send_len(q, "hi", 3, EOS_NO_WAIT);  // slot = "hi\0" + 13 zeros
+ * @endcode
+ */
+int eos_queue_send_len(eos_queue_handle_t handle, const void *item, size_t len,
+                       uint32_t timeout_ms);
 int eos_queue_receive(eos_queue_handle_t handle, void *item, uint32_t timeout_ms);
 int eos_queue_peek(eos_queue_handle_t handle, void *item);
 int eos_queue_delete(eos_queue_handle_t handle);

@@ -84,15 +84,41 @@ int eos_queue_create(eos_queue_handle_t *out, size_t item_size, uint32_t capacit
     return EOS_KERN_NO_MEMORY;
 }
 
+/* Copy len bytes of item into the head slot and zero the rest of it, so a
+ * short message never carries bytes from beyond the sender's buffer or from
+ * an earlier message that occupied the slot. Caller holds the critical
+ * section and has checked len <= item_size. */
+static void q_put(queue_t *q, const void *item, size_t len)
+{
+    uint8_t *slot = q->buf + q->head * q->item_size;
+    memcpy(slot, item, len);
+    memset(slot + len, 0, q->item_size - len);
+}
+
 int eos_queue_send(eos_queue_handle_t h, const void *item, uint32_t timeout_ms)
 {
-    if (h >= EOS_MAX_QUEUES || !g_q[h].in_use || !item) return EOS_KERN_INVALID;
+    if (h >= EOS_MAX_QUEUES || !g_q[h].in_use) return EOS_KERN_INVALID;
+    return eos_queue_send_len(h, item, g_q[h].item_size, timeout_ms);
+}
 
+int eos_queue_send_len(eos_queue_handle_t h, const void *item, size_t len,
+                       uint32_t timeout_ms)
+{
+    if (h >= EOS_MAX_QUEUES || !item) return EOS_KERN_INVALID;
+
+    /* in_use and item_size are read under the lock, and again after every
+     * wakeup: eos_queue_delete() wakes blocked senders, and the slot can be
+     * re-created with a smaller item_size before this task runs, which would
+     * make q_put() write past the slot. */
     uint32_t crit = eos_port_enter_critical();
+    if (!g_q[h].in_use || len > g_q[h].item_size) {
+        eos_port_exit_critical(crit);
+        return EOS_KERN_INVALID;
+    }
 
     /* Try to enqueue */
     if (g_q[h].count < g_q[h].capacity) {
-        memcpy(g_q[h].buf + g_q[h].head * g_q[h].item_size, item, g_q[h].item_size);
+        q_put(&g_q[h], item, len);
         g_q[h].head = (g_q[h].head + 1) % g_q[h].capacity;
         g_q[h].count++;
 
@@ -133,10 +159,14 @@ int eos_queue_send(eos_queue_handle_t h, const void *item, uint32_t timeout_ms)
         eos_port_yield();
 
         crit = eos_port_enter_critical();
+        if (!g_q[h].in_use || len > g_q[h].item_size) {
+            eos_port_exit_critical(crit);
+            return EOS_KERN_INVALID;
+        }
         int still_queued = q_remove_waiter(g_q[h].send_waiters,
                                            &g_q[h].send_waiter_count, caller);
         if (g_q[h].count < g_q[h].capacity) {
-            memcpy(g_q[h].buf + g_q[h].head * g_q[h].item_size, item, g_q[h].item_size);
+            q_put(&g_q[h], item, len);
             g_q[h].head = (g_q[h].head + 1) % g_q[h].capacity;
             g_q[h].count++;
             eos_port_exit_critical(crit);
