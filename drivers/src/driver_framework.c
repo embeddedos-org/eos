@@ -46,6 +46,7 @@ int eos_driver_unregister(const char *name)
                 driver_table[i]->ops->deinit) {
                 driver_table[i]->ops->deinit(driver_table[i]);
             }
+            driver_table[i]->state = EOS_DRV_STATE_UNINIT;
 
             /* Shift remaining entries */
             for (uint32_t j = i; j < driver_count - 1; j++) {

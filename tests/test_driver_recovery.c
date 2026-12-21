@@ -133,6 +133,23 @@ TEST(test_driver_init_failure_sets_error) {
     eos_driver_unregister("test-fail");
 }
 
+/* unregister() runs deinit, so the driver is no longer ready to open. */
+TEST(test_driver_unregistered_cannot_be_opened) {
+    eos_driver_t drv = {
+        .name = "test-unreg",
+        .type = EOS_DRIVER_SPI,
+        .ops  = &ok_ops,
+        .instance = 0,
+    };
+
+    ASSERT(eos_driver_register(&drv) == 0);
+    ASSERT(eos_driver_init_all() == 0);
+    ASSERT(drv.state == EOS_DRV_STATE_READY);
+    ASSERT(eos_driver_unregister("test-unreg") == 0);
+    ASSERT(eos_driver_open(&drv) != 0);
+    ASSERT(drv.state == EOS_DRV_STATE_UNINIT);
+}
+
 TEST(test_driver_open_requires_ready) {
     eos_driver_t drv = {
         .name = "test-state",
@@ -302,13 +319,14 @@ int main(void) {
     printf("=== EoS: Driver Recovery & Stability Tests ===\n\n");
     run_test_driver_init_success();
     run_test_driver_init_failure_sets_error();
+    run_test_driver_unregistered_cannot_be_opened();
     run_test_driver_open_requires_ready();
     run_test_driver_read_write_active();
     run_test_driver_suspend_resume();
     run_test_driver_null_safety();
     run_test_driver_deinit_runs_once();
     run_test_driver_never_initialised_not_deinitialised();
-    tests_run = 8;
+    tests_run = 9;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
