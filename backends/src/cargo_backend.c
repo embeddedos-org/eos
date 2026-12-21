@@ -47,11 +47,12 @@ static EosResult cargo_install(EosBackend *self, const char *build_dir,
     EosShellCmd cmd;
     eos_shell_cmd_init(&cmd);
 #ifdef _WIN32
-    eos_shell_cmd_text(&cmd, "if not exist ");
+    /* Parenthesised: "if C X && Y" runs Y only when C holds. */
+    eos_shell_cmd_text(&cmd, "(if not exist ");
     eos_shell_cmd_arg(&cmd, install_dir);
     eos_shell_cmd_text(&cmd, "\\bin mkdir ");
     eos_shell_cmd_arg(&cmd, install_dir);
-    eos_shell_cmd_text(&cmd, "\\bin && copy /Y ");
+    eos_shell_cmd_text(&cmd, "\\bin) && copy /Y ");
     eos_shell_cmd_arg(&cmd, build_dir);
     eos_shell_cmd_text(&cmd, "\\target\\release\\*.exe ");
     eos_shell_cmd_arg(&cmd, install_dir);
