@@ -93,6 +93,10 @@ The nightly workflow runs additional checks not required for PRs but monitored f
 - All 6 product profile builds
 - Cross-compilation for AArch64, ARM hard-float, and RISC-V 64
 
+### Workflow files
+
+- Do not add GitHub Actions workflow files. This repository may only have the workflow files listed in governance/workflows.json in embeddedos-org/.github (ci.yml, pr-policy.yml, codeql.yml, scorecard.yml, scheduled.yml, release.yml, docs.yml). Add a job to one of those files; CI's workflow-guard job fails on any other file.
+
 ## Code Guidelines
 
 ### C Style

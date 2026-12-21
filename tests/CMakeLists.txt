@@ -39,7 +39,8 @@ endif()
 # Promoting it to an error here catches the next one at the same place.
 #
 # Test targets only, and only for the compiler families that spell the flag
-# this way -- MSVC uses /we4013 and nightly.yml builds these tests on
+# this way -- MSVC uses /we4013 and the nightly jobs in scheduled.yml (was
+# nightly.yml) build these tests on
 # windows-latest. Mirrors the guard at CMakeLists.txt:14.
 # ---------------------------------------------------------------------------
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")

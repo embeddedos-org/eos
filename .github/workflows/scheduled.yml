@@ -1,0 +1,566 @@
+name: Scheduled
+
+# Every cron-triggered job for this repository: nightly regression, weekly
+# build, upstream drift, and the EoSim artifact watch.
+#
+# governance/workflows.json in embeddedos-org/.github limits this repository
+# to a fixed set of workflow files; add a job to an existing file instead of
+# adding a file.
+#
+# Was nightly.yml, weekly.yml, upstream-drift.yml, and eosim-sanity.yml's
+# published-artifact-watch job (that job ran only on schedule and dispatch;
+# eosim-sanity.yml's other jobs, which also ran on pull requests, are in
+# ci.yml). Each job runs on its original cron only; a manual run picks one
+# original workflow's jobs with `only` (default: all of them).
+#
+# Concurrency is per job, keeping each original workflow's group semantics
+# (cancel-in-progress: false); upstream-drift.yml had none.
+#
+# From upstream-drift.yml (it now lives here, still without a pull_request
+# trigger):
+# EoS Full-Stack Simulation compiles eBoot and checks out ebuild at pinned
+# commits rather than at `master`, so that no eos pull request can be turned
+# red by a break it did not cause. That pin has a cost: an eBoot master which
+# stops compiling becomes invisible from here, and the pin itself would sit
+# where it is indefinitely, because nothing would ever ask.
+#
+# This workflow is the other half of that trade. It builds eBoot at master and
+# compares both pins against their master, so an upstream break still surfaces
+# -- loudly, attributed to the repository responsible, and on a run that blocks
+# no pull request.
+#
+# It deliberately does not trigger on `pull_request`, and it lives in its own
+# file rather than as a skipped job inside the simulation workflow: a skipped
+# check still appears on every PR, and a required-check gate that treats any
+# non-success as a failure would then trip on it.
+#
+# It is deliberately not `continue-on-error`. A job that reports success over a
+# failure is the fail-open shape this repository keeps filing against; this one
+# is free to fail honestly precisely because it gates nothing.
+
+on:
+  schedule:
+    # Was nightly.yml: 2:00 AM UTC daily.
+    - cron: "0 2 * * *"
+    # Was weekly.yml.
+    - cron: "0 6 * * 1"
+    # Was upstream-drift.yml.
+    - cron: "17 6 * * *"
+    # Was eosim-sanity.yml (published-artifact-watch; the rest of that
+    # workflow runs on this cron from ci.yml).
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Jobs to run by hand: all, or one original workflow's jobs."
+        type: choice
+        default: all
+        options:
+          - all
+          - nightly
+          - weekly
+          - upstream-drift
+          - eosim-artifact-watch
+
+# Every source workflow had exactly this.
+permissions:
+  contents: read
+
+jobs:
+  # Was nightly.yml.
+  native-build:
+    name: Native (${{ matrix.os }})
+    if: >-
+      ((github.event_name == 'schedule' && github.event.schedule == '0 2 * * *') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","nightly"]'), inputs.only)))
+    concurrency:
+      group: nightly-native-build-${{ github.ref }}-${{ strategy.job-index }}
+      cancel-in-progress: false
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Configure
+        run: cmake -B build -DEOS_BUILD_TESTS=ON -DEOS_PRODUCT=vbox_test
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --no-tests=error -C Release
+
+  # Was nightly.yml.
+  product-builds:
+    name: Product (${{ matrix.product }})
+    if: >-
+      ((github.event_name == 'schedule' && github.event.schedule == '0 2 * * *') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","nightly"]'), inputs.only)))
+    concurrency:
+      group: nightly-product-builds-${{ github.ref }}-${{ strategy.job-index }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        product: [robot, gateway, medical, automotive, iot, aerospace]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build ${{ matrix.product }}
+        run: |
+          cmake -B build -DEOS_PRODUCT=${{ matrix.product }}
+          cmake --build build
+
+  # Was nightly.yml.
+  cross-compile:
+    name: Cross (${{ matrix.arch }})
+    if: >-
+      ((github.event_name == 'schedule' && github.event.schedule == '0 2 * * *') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","nightly"]'), inputs.only)))
+    concurrency:
+      group: nightly-cross-compile-${{ github.ref }}-${{ strategy.job-index }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64-linux
+            toolchain: toolchains/aarch64-linux-gnu.cmake
+            packages: gcc-aarch64-linux-gnu
+          - arch: arm-linux-gnueabihf
+            toolchain: toolchains/arm-linux-gnueabihf.cmake
+            packages: gcc-arm-linux-gnueabihf
+          - arch: riscv64-linux
+            toolchain: toolchains/riscv64-linux-gnu.cmake
+            packages: gcc-riscv64-linux-gnu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install cross-compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ${{ matrix.packages }}
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_TOOLCHAIN_FILE=${{ matrix.toolchain }} -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Verify artifacts
+        run: |
+          echo "=== Static libraries ==="
+          find build -name "*.a" | sort
+          LIB_COUNT=$(find build -name "*.a" | wc -l)
+          echo "Found $LIB_COUNT libraries"
+          if [ "$LIB_COUNT" -lt 1 ]; then
+            echo "ERROR: No libraries produced"
+            exit 1
+          fi
+
+  # Was nightly.yml.
+  sanitizers:
+    name: Sanitizers (ASan + UBSan)
+    if: >-
+      ((github.event_name == 'schedule' && github.event.schedule == '0 2 * * *') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","nightly"]'), inputs.only)))
+    concurrency:
+      group: nightly-sanitizers-${{ github.ref }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build with AddressSanitizer + UndefinedBehaviorSanitizer
+        run: |
+          cmake -B build-san \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DEOS_BUILD_TESTS=ON \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+          cmake --build build-san -j$(nproc)
+
+      - name: Run tests under sanitizers
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1:abort_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: ctest --test-dir build-san --output-on-failure
+
+  # Was nightly.yml.
+  report:
+    name: Nightly Report
+    runs-on: ubuntu-latest
+    needs: [native-build, product-builds, cross-compile, sanitizers]
+    if: >-
+      always()
+      && ((github.event_name == 'schedule' && github.event.schedule == '0 2 * * *') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","nightly"]'), inputs.only)))
+    concurrency:
+      group: nightly-report-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Check results
+        run: |
+          echo "## Nightly Regression Report — EoS"
+          echo "Date: $(date -u '+%Y-%m-%d %H:%M UTC')"
+          echo ""
+          echo "| Job | Status |"
+          echo "|---|---|"
+          echo "| Native builds | ${{ needs.native-build.result }} |"
+          echo "| Product builds | ${{ needs.product-builds.result }} |"
+          echo "| Cross-compile | ${{ needs.cross-compile.result }} |"
+          echo "| Sanitizers | ${{ needs.sanitizers.result }} |"
+          if [ "${{ needs.native-build.result }}" != "success" ] || \
+             [ "${{ needs.product-builds.result }}" != "success" ] || \
+             [ "${{ needs.cross-compile.result }}" != "success" ] || \
+             [ "${{ needs.sanitizers.result }}" != "success" ]; then
+            echo ""
+            echo "❌ REGRESSION DETECTED"
+            exit 1
+          fi
+          echo ""
+          echo "✅ All checks passed"
+
+  # Was weekly.yml.
+  full-build:
+    name: Full Build (${{ matrix.os }})
+    if: >-
+      ((github.event_name == 'schedule' && github.event.schedule == '0 6 * * 1') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","weekly"]'), inputs.only)))
+    concurrency:
+      group: weekly-full-build-${{ github.ref }}-${{ strategy.job-index }}
+      cancel-in-progress: false
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install tools (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+
+      - name: Install tools (macOS)
+        if: runner.os == 'macOS'
+        run: brew install cmake ninja
+
+      - name: Configure
+        run: cmake -B build -DEOS_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -C Release
+
+  # Was weekly.yml.
+  weekly-product-builds:
+    name: Product (${{ matrix.product }})
+    if: >-
+      ((github.event_name == 'schedule' && github.event.schedule == '0 6 * * 1') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","weekly"]'), inputs.only)))
+    concurrency:
+      group: weekly-weekly-product-builds-${{ github.ref }}-${{ strategy.job-index }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        product: [robot, gateway, medical, automotive, iot, aerospace, watch, gaming, drone, satellite, server, telecom]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build ${{ matrix.product }}
+        run: |
+          cmake -B build -DEOS_PRODUCT=${{ matrix.product }}
+          cmake --build build
+
+  # Was weekly.yml.
+  weekly-cross-compile:
+    name: Cross (${{ matrix.arch }})
+    if: >-
+      ((github.event_name == 'schedule' && github.event.schedule == '0 6 * * 1') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","weekly"]'), inputs.only)))
+    concurrency:
+      group: weekly-weekly-cross-compile-${{ github.ref }}-${{ strategy.job-index }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64-linux
+            toolchain: toolchains/aarch64-linux-gnu.cmake
+            packages: gcc-aarch64-linux-gnu
+          - arch: arm-linux-gnueabihf
+            toolchain: toolchains/arm-linux-gnueabihf.cmake
+            packages: gcc-arm-linux-gnueabihf
+          - arch: riscv64-linux
+            toolchain: toolchains/riscv64-linux-gnu.cmake
+            packages: gcc-riscv64-linux-gnu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install cross-compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ${{ matrix.packages }}
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_TOOLCHAIN_FILE=${{ matrix.toolchain }} -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+
+  # Was weekly.yml.
+  valgrind:
+    name: Valgrind Memcheck
+    if: >-
+      ((github.event_name == 'schedule' && github.event.schedule == '0 6 * * 1') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","weekly"]'), inputs.only)))
+    concurrency:
+      group: weekly-valgrind-${{ github.ref }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake build-essential valgrind
+
+      - name: Build (Debug)
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Debug -DEOS_BUILD_TESTS=ON
+          cmake --build build -j$(nproc)
+
+      - name: Run tests under Valgrind
+        run: |
+          ctest --test-dir build --output-on-failure \
+            -T memcheck \
+            --overwrite MemoryCheckCommand=valgrind \
+            --overwrite "MemoryCheckCommandOptions=--leak-check=full --show-leak-kinds=all --error-exitcode=1 --track-origins=yes" \
+            || true
+
+      - name: Run Valgrind directly on test binaries
+        run: |
+          for test in $(find build -name "eos_test_*" -o -name "test_*" -type f -executable 2>/dev/null); do
+            echo "=== Valgrind: $(basename $test) ==="
+            valgrind --leak-check=full --show-leak-kinds=all --error-exitcode=1 \
+              --track-origins=yes "$test" || true
+          done
+
+  # Was weekly.yml.
+  weekly-report:
+    name: Weekly Report
+    runs-on: ubuntu-latest
+    needs: [full-build, weekly-product-builds, weekly-cross-compile, valgrind]
+    if: >-
+      always()
+      && ((github.event_name == 'schedule' && github.event.schedule == '0 6 * * 1') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","weekly"]'), inputs.only)))
+    concurrency:
+      group: weekly-weekly-report-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Summary
+        run: |
+          echo "## Weekly Report — EoS"
+          echo "Date: $(date -u '+%Y-%m-%d %H:%M UTC')"
+          echo "| Job | Status |"
+          echo "|---|---|"
+          echo "| Full builds | ${{ needs.full-build.result }} |"
+          echo "| Product builds | ${{ needs.weekly-product-builds.result }} |"
+          echo "| Cross-compile | ${{ needs.weekly-cross-compile.result }} |"
+          echo "| Valgrind | ${{ needs.valgrind.result }} |"
+          if [ "${{ needs.full-build.result }}" != "success" ] || \
+             [ "${{ needs.weekly-product-builds.result }}" != "success" ] || \
+             [ "${{ needs.weekly-cross-compile.result }}" != "success" ] || \
+             [ "${{ needs.valgrind.result }}" != "success" ]; then
+            echo "❌ REGRESSION DETECTED"
+            exit 1
+          fi
+          echo "✅ All checks passed"
+
+  # Was upstream-drift.yml.
+  drift:
+    name: "Upstream drift (eBoot/ebuild master)"
+    if: >-
+      ((github.event_name == 'schedule' && github.event.schedule == '17 6 * * *') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","upstream-drift"]'), inputs.only)))
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout eos
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: eos
+
+      - name: Checkout eBoot at master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: embeddedos-org/eBoot
+          ref: master
+          path: eBoot
+          fetch-depth: 0
+
+      - name: Checkout ebuild at master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: embeddedos-org/ebuild
+          ref: master
+          path: ebuild
+          fetch-depth: 0
+
+      - name: Read the pins from the simulation workflow
+        id: pins
+        run: |
+          # One source of truth: the pins live in ci.yml (the jobs that were
+          # eos-simulation.yml, env anchor eos-simulation-env) and are
+          # read out of it here. If that ever stops parsing -- renamed key,
+          # moved file, reformatted value -- this fails rather than quietly
+          # checking a pin of "".
+          wf="eos/.github/workflows/ci.yml"
+          for key in EBOOT_COMMIT EBUILD_COMMIT; do
+            val=$(sed -n "s/^[[:space:]]*${key}:[[:space:]]*\"\([0-9a-f]\{40\}\)\".*/\1/p" "$wf" | head -1)
+            if [ -z "$val" ]; then
+              echo "::error::could not read $key as a 40-character SHA from $wf. The pin may have been renamed or reformatted; this job cannot report drift against a pin it cannot find."
+              exit 1
+            fi
+            echo "${key}=${val}" >> "$GITHUB_OUTPUT"
+            echo "read ${key}=${val}"
+          done
+
+      - name: Report how far each pin is behind master
+        env:
+          EBOOT_COMMIT: ${{ steps.pins.outputs.EBOOT_COMMIT }}
+          EBUILD_COMMIT: ${{ steps.pins.outputs.EBUILD_COMMIT }}
+        run: |
+          {
+            echo "### Pinned dependency drift"
+            echo
+            echo "eBoot is built at master below. ebuild is compared only --"
+            echo "the simulation workflow checks it out but does not build it."
+            echo
+            echo "| repository | pinned | master | commits behind |"
+            echo "| --- | --- | --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for repo in eBoot ebuild; do
+            case "$repo" in
+              eBoot)  pin="$EBOOT_COMMIT" ;;
+              ebuild) pin="$EBUILD_COMMIT" ;;
+            esac
+            head=$(git -C "$repo" rev-parse HEAD)
+            if git -C "$repo" cat-file -e "${pin}^{commit}" 2>/dev/null; then
+              behind=$(git -C "$repo" rev-list --count "${pin}..HEAD")
+            else
+              behind="unknown"
+            fi
+            echo "| $repo | ${pin:0:9} | ${head:0:9} | $behind |" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$behind" = "unknown" ]; then
+              echo "::warning::$repo pin ${pin:0:9} is not an ancestor of master -- it may have been force-pushed away. Check it before bumping."
+            elif [ "$behind" != "0" ]; then
+              echo "::warning::$repo is pinned $behind commit(s) behind master. Bump it once this run shows master building."
+            fi
+          done
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu \
+            binutils-aarch64-linux-gnu \
+            libc6-dev-arm64-cross \
+            cmake \
+            ninja-build
+
+      - name: Build eBoot at master
+        id: eboot
+        run: |
+          # The same configuration ci.yml's build-kernel job (was
+          # eos-simulation.yml) builds the pin with, so
+          # a pass here means the pin can be bumped to this master.
+          cd eBoot
+          # EBLDR_ALLOW_DEV_KEY: this job builds eBoot master to see whether it
+          # still builds; nothing it produces reaches a device. Never use this
+          # flag in a workflow that publishes an artifact -- it is the opt-out
+          # from eBoot's refusal to build a real board on the RFC 8032 test key.
+          cmake -B build_drift -S . \
+            -DCMAKE_TOOLCHAIN_FILE=toolchains/aarch64-linux-gnu.cmake \
+            -DEBLDR_BOARD=qemu_arm64 \
+            -DEBLDR_VERIFY_STAGE1=OFF \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DEBLDR_ALLOW_DEV_KEY=ON
+          cmake --build build_drift --parallel "$(nproc)"
+
+      - name: Say what a failure here means
+        # Scoped to the build step's own outcome. A checkout, apt or pin-read
+        # failure is an infrastructure or configuration problem, and must not
+        # report itself as evidence about eBoot's master.
+        if: failure() && steps.eboot.outcome == 'failure'
+        run: |
+          {
+            echo
+            echo "**embeddedos-org/eBoot@master does not build.**"
+            echo
+            echo "No eos pull request is affected -- the simulation jobs build the"
+            echo "pinned commit, not master. This is a defect in eBoot and has to"
+            echo "be repaired there before the pin can be bumped."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::eBoot master does not build. eos PRs are unaffected (they build the pin); fix eBoot, then bump EBOOT_COMMIT in ci.yml (eos-simulation-env)."
+
+  # Was eosim-sanity.yml.
+  # Every install in this workflow is now `git clone` + `pip install <path>`,
+  # because no EoSim release ships a Python artifact. Verified against the
+  # remote on 2026-09-03: 13 releases, assets are promo .mp4 files, a
+  # manifest.json and EoSim-guide.pdf -- no wheel, no sdist at any tag -- and
+  # https://pypi.org/pypi/eosim/json returns 404.
+  #
+  # That means this workflow no longer exercises the path a developer outside
+  # the org would take. Master design §17 makes EoSim an adoption primitive
+  # ("Discover -> Install -> ebuild run --sim", "in minutes, not hours") and
+  # §10 says repositories should not be the dependency API; today a git URL is
+  # the only route that exists.
+  #
+  # Converting to a clone is the right immediate move -- a permanent 404 is
+  # not a useful red -- but it would also make the gap green and invisible.
+  # This job keeps it visible: it does not fail the workflow, and it says out
+  # loud, on every run, that the packaging debt is still open. It starts
+  # failing the day EoSim publishes something, which is when it should be
+  # deleted and the installs pointed at the artifact.
+  published-artifact-watch:
+    name: EoSim artifact publication (informational)
+    # Neither branch of this job can fail -- it is a notice, not a check --
+    # so it sits outside sanity-gate's needs and runs only on the schedule
+    # and on manual dispatch: a permanently-green status named for a
+    # deficiency on every pull request helps nobody.
+    if: >-
+      (
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+      ) &&
+      ((github.event_name == 'schedule' && github.event.schedule == '0 4 * * *') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","eosim-artifact-watch"]'), inputs.only)))
+    concurrency:
+      group: eosim-sanity-published-artifact-watch-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      # Was eosim-sanity.yml's workflow-level env, which this job
+      # inherited; the note on these pins ("this workflow's env block"
+      # below) is on ci.yml's eosim-sanity-env.
+      EOSIM_COMMIT: "7dec3460cba76083b6645eb4a867e39aa2af97df"   # v1.5.0 as of 2026-09-03
+      EOSIM_EXPECTED_DIST: "3.0.1"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Look for a wheel or sdist on any release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          assets=$(gh api repos/embeddedos-org/EoSim/releases --paginate \
+                     --jq '[.[].assets[].name] | map(select(test("\\.(whl|tar\\.gz)$"))) | join(" ")')
+          pypi=$(curl -s -o /dev/null -w '%{http_code}' https://pypi.org/pypi/eosim/json)
+
+          echo "release assets matching *.whl / *.tar.gz: ${assets:-<none>}"
+          echo "pypi.org/pypi/eosim/json: HTTP $pypi"
+
+          if [ -n "$assets" ] || [ "$pypi" = "200" ]; then
+            echo "::notice::EoSim now publishes an installable artifact."
+            echo "The clone-and-install steps in this workflow should be"
+            echo "switched to it, and this job deleted."
+          else
+            echo "::warning::EoSim publishes no wheel or sdist, and is not on"
+            echo "PyPI. Every job here installs from a git clone, so the"
+            echo "published-artifact path is untested across the org. Tracked"
+            echo "against EoSim; see the note in this workflow's env block."
+          fi

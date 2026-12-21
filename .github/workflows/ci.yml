@@ -1,31 +1,159 @@
 name: CI — eos
 
+# Every push and pull-request check for this repository: build, test, lint,
+# static analysis, simulation, third-party policy, and the workflow guard.
+#
+# governance/workflows.json in embeddedos-org/.github limits this repository
+# to a fixed set of workflow files; add a job to an existing file instead of
+# adding a file.
+#
+# Pull requests get CI/CD only after review ("Only approved PRs go to CI/CD;
+# before that, code review is done by agents and people"). On a pull request
+# only the workflow guard runs (and pr-policy.yml) until the pull request has
+# an approving review (embeddedos-org/.github reusable-approval-gate.yml); the
+# approval itself (pull_request_review) then starts the CI/CD jobs, and later
+# pushes to an approved pull request run them again. Push, tag, schedule and
+# workflow_dispatch runs are not gated.
+#
+# This file merges what were ci.yml, build.yml, python-tests.yml,
+# third-party.yml, eos-simulation.yml, eosim-sanity.yml, simulation-test.yml
+# and cross-repo-dispatch.yml. Each job keeps the events, branches and paths
+# of its original workflow through its `if:`: pushes to master/main/develop
+# and v* tags reach this file, and each job filters to what its original
+# workflow listed. The two EoSim jobs sets keep their nightly crons and run on
+# a pull request that changes this file (they used to run on a pull request
+# that changed their own workflow file). workflow_dispatch runs only the jobs
+# whose original workflow had workflow_dispatch; `only` picks one of them.
+#
+# Every pull-request base branch reaches this file (pull_request_review has
+# no branch filter); jobs check github.event.pull_request.base.ref, because
+# github.base_ref is empty on pull_request_review.
+#
+# Concurrency is set per job, keeping each original workflow's group and
+# cancel-in-progress (they differed, so no one workflow-level group fits).
+# Each group gets a '-review-<run id>' suffix on a pull_request_review that is
+# not an approval: such a run skips every job and must never cancel a CI run
+# that is in progress.
+#
+# Permissions are per job: a job whose original workflow had no permissions
+# block keeps the repository default token, the others keep theirs.
 on:
   push:
     branches: [master, main, develop]
     tags: ["v*"]
   pull_request:
-    branches: [master, main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted]
+  schedule:
+    # Was eosim-sanity.yml.
+    - cron: '0 4 * * *'
+    # Was simulation-test.yml.
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      only:
+        description: >-
+          Jobs to run by hand (only these had workflow_dispatch before the
+          merge): all, or one original workflow's jobs.
+        type: choice
+        default: all
+        options:
+          - all
+          - eos-simulation
+          - eosim-sanity
+          - simulation-test
+          - third-party
 
-# Every other workflow in this repo declares a concurrency group; ci.yml,
-# the heaviest one, did not. Pushing twice to a PR left the earlier run
-# queued, and both competed for the same scarce windows/macos runners --
-# three superseded runs sat ahead of the current one for over an hour.
-# cancel-in-progress because a superseded commit's result is not wanted.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+jobs:
+  # CI/CD gate: 'true' for every event except a pull request without an
+  # approving review (embeddedos-org/.github scripts/check_pr_approval.py).
+  # On a pull request only the review-stage checks run before approval.
+  approval:
+    if: github.event_name != 'pull_request_review' || github.event.review.state == 'approved'
+    # The gate reads the pull request's reviews; a called workflow cannot
+    # have more permissions than its caller grants.
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: embeddedos-org/.github/.github/workflows/reusable-approval-gate.yml@master
+
+  # Path filters for the jobs below. A workflow has one `paths:` list, so
+  # per-job filters are computed here from the commit range instead. Pushes
+  # with no usable `before` commit, and every other event, select every job.
+  changes:
+    name: Detect changed paths
+    needs: approval
+    if: needs.approval.outputs.approved == 'true'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      simulation: ${{ steps.diff.outputs.simulation }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          all=false
+          case "$EVENT" in
+            pull_request|pull_request_review) range="HEAD^1..HEAD" ;;
+            push)
+              if [[ "$BEFORE" =~ ^0+$ ]] || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+                all=true
+              else
+                range="$BEFORE..$GITHUB_SHA"
+              fi ;;
+            *) all=true ;;
+          esac
+          changed() {
+            if $all; then echo true; return; fi
+            if [ -n "$(git diff --name-only "$range" -- "$@")" ]; then echo true; else echo false; fi
+          }
+          {
+            # Was the pull_request paths filter of eosim-sanity.yml and simulation-test.yml (their own two files, now this one).
+            echo "simulation=$(changed .github/workflows/ci.yml)"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  # Fails when .github/workflows/ holds a file governance/workflows.json in
+  # embeddedos-org/.github does not allow. Runs on every pull request,
+  # approved or not, and on every push; not again for a review.
+  workflow-guard:
+    uses: embeddedos-org/.github/.github/workflows/reusable-workflow-guard.yml@master
+
+  # ════════ Was ci.yml ══════════════════════════════════════════════════════
+
+  # From ci.yml (its workflow-level concurrency, now on each of its jobs
+  # below with a per-job group; BUILD_TYPE, its workflow-level env, is the
+  # ci-env anchor on its first job):
+  # Every other workflow in this repo declares a concurrency group; ci.yml,
+  # the heaviest one, did not. Pushing twice to a PR left the earlier run
+  # queued, and both competed for the same scarce windows/macos runners --
+  # three superseded runs sat ahead of the current one for over an hour.
+  # cancel-in-progress because a superseded commit's result is not wanted.
   # Cancel superseded runs on PR branches, but never on master: cancelling
   # master's runs on every merge is how a hanging test stayed invisible --
   # no master run had been allowed to finish since 08-30.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
-env:
-  BUILD_TYPE: Release
-
-jobs:
   # ── Unit & Integration Tests ──────────────────────────────────────────────
   test:
     name: Build & Test (Linux x86_64)
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && (github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["master","main"]'), github.event.pull_request.base.ref)))
+    concurrency:
+      group: ci-test-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+    env: &ci-env
+      BUILD_TYPE: Release
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,6 +213,14 @@ jobs:
   # job because the dependency and command-line tools differ by platform.
   windows-test:
     name: Build & Test (Windows MSVC)
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && (github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["master","main"]'), github.event.pull_request.base.ref)))
+    concurrency:
+      group: ci-windows-test-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+    env: *ci-env
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -116,6 +252,14 @@ jobs:
   # README's own two commands, plus two product profiles that leave eNet off.
   default-config:
     name: Default configuration (no tests, no product)
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && (github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["master","main"]'), github.event.pull_request.base.ref)))
+    concurrency:
+      group: ci-default-config-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+    env: *ci-env
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -172,6 +316,14 @@ jobs:
   # here instead of three releases later.
   optional-features:
     name: Optional features (EOS_ENABLE_POSIX=ON)
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && (github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["master","main"]'), github.event.pull_request.base.ref)))
+    concurrency:
+      group: ci-optional-features-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}-${{ strategy.job-index }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+    env: *ci-env
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
@@ -211,7 +363,14 @@ jobs:
   build-arm:
     name: Cross-compile ARM Cortex-M4
     runs-on: ubuntu-22.04
-    needs: test
+    needs: [test, approval]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && (github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["master","main"]'), github.event.pull_request.base.ref)))
+    concurrency:
+      group: ci-build-arm-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+    env: *ci-env
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -248,6 +407,14 @@ jobs:
   # ── Static Analysis ───────────────────────────────────────────────────────
   static-analysis:
     name: Static Analysis (cppcheck + clang-tidy)
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && (github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["master","main"]'), github.event.pull_request.base.ref)))
+    concurrency:
+      group: ci-static-analysis-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+    env: *ci-env
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -280,8 +447,15 @@ jobs:
   release:
     name: Create GitHub Release
     runs-on: ubuntu-22.04
-    needs: [test, build-arm]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, build-arm, approval]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && (github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["master","main"]'), github.event.pull_request.base.ref)))
+      && (startsWith(github.ref, 'refs/tags/v'))
+    concurrency:
+      group: ci-release-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+    env: *ci-env
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -334,8 +508,15 @@ jobs:
   ci-gate:
     name: CI Gate
     runs-on: ubuntu-22.04
-    needs: [test, windows-test, default-config, optional-features, build-arm, static-analysis]
-    if: always()
+    needs: [test, windows-test, default-config, optional-features, build-arm, static-analysis, approval]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && always()
+      && (github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["master","main"]'), github.event.pull_request.base.ref)))
+    concurrency:
+      group: ci-ci-gate-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+    env: *ci-env
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Every job in this workflow must have succeeded
@@ -343,3 +524,1402 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
           GATE_NAME: "CI Gate"
         run: printf '%s' "$RESULTS" | .github/scripts/ci-gate-check.sh
+
+  # ════════ Was build.yml ═══════════════════════════════════════════════════
+
+  # Was build.yml.
+  # ──────────────────────────────────────────────
+  # Host build — compile + run ALL tests on x86_64
+  # ──────────────────────────────────────────────
+  test-host:
+    name: Host Tests (x86_64)
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'push' && contains(fromJSON('["refs/heads/master","refs/heads/main"]'), github.ref)) || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["master","main"]'), github.event.pull_request.base.ref)))
+    permissions:
+      contents: read
+    concurrency:
+      group: build-test-host-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y gcc g++ cppcheck
+
+      - name: Build end-to-end integration test
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -O0 -g \
+            -Ikernel/include -Iinclude \
+            -o build_e2e tests/test_e2e.c \
+            kernel/src/task.c kernel/src/sync.c \
+            kernel/src/ipc.c kernel/src/mem/heap.c
+          echo "✓ E2E test compiled"
+
+      - name: Run end-to-end test (88 checks)
+        run: ./build_e2e
+
+      - name: Build network integration test
+        run: |
+          gcc -std=c11 -Wall -Wextra -O0 -g \
+            -DEOS_ENABLE_NET=1 -Iinclude -Inet/include \
+            -o build_net tests/test_net_integration.c net/src/net.c net/src/mqtt_codec.c
+          echo "✓ Net test compiled"
+
+      - name: Run network test (24 checks)
+        run: ./build_net
+
+      - name: Build STM32F4 peripheral test
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -O0 -g \
+            -Iboards/stm32f407_discovery \
+            -o build_hal_stm tests/test_hal_stm32f4.c
+          echo "✓ STM32F4 test compiled"
+
+      - name: Run STM32F4 peripheral test (21 checks)
+        run: ./build_hal_stm
+
+      - name: Static analysis (cppcheck)
+        run: |
+          # The defines must match sim/qemu_esp32/sim.yaml's cflags. Without
+          # EOS_ENABLE_ADC/DAC/PWM/AUDIO the bodies they guard --
+          # hal_esp32_analog.c lines 104-446 and all of hal_esp32_i2s.c --
+          # preprocess away, so the scan would silently cover almost none of
+          # the peripheral code it is here to check. hal_common.c is in
+          # sim.yaml's sources and so belongs in the scan too.
+          scan() {
+            cppcheck --enable=warning,style,performance \
+              --suppress=missingIncludeSystem \
+              --suppress=missingInclude \
+              --inline-suppr --error-exitcode=1 \
+              -D__XTENSA__ -DEOS_HAL_BACKEND_ESP32 \
+              -DEOS_ENABLE_ADC=1 -DEOS_ENABLE_DAC=1 \
+              -DEOS_ENABLE_PWM=1 -DEOS_ENABLE_AUDIO=1 \
+              "$@" \
+              -Ikernel/include -Iinclude -Ihal/include -Iboards/esp32 \
+              -Ikernel/src/arch/xtensa_lx6 -Ihal/src/hal_esp32 \
+              kernel/src/*.c kernel/src/mem/*.c kernel/src/arch \
+              boards/esp32 hal/src/hal_esp32 hal/src/hal_rtos.c \
+              hal/src/hal_common.c
+          }
+          # Single core, then the ESP32's two. EOS_SMP_CORES > 1 guards real
+          # code in kernel/src/arch/xtensa_lx6/port.c (the kernel lock, the
+          # IPI paths); one pass can only ever see one side of it.
+          echo "::group::cppcheck (EOS_SMP_CORES=1)"
+          scan -DEOS_SMP_CORES=1
+          echo "::endgroup::"
+          echo "::group::cppcheck (EOS_SMP_CORES=2)"
+          scan -DEOS_SMP_CORES=2
+          echo "::endgroup::"
+
+  # Was build.yml.
+  # ──────────────────────────────────────────────
+  # ARM Cortex-M4 cross-compile
+  # ──────────────────────────────────────────────
+  build-build-arm:
+    name: Cross-compile ARM Cortex-M4
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'push' && contains(fromJSON('["refs/heads/master","refs/heads/main"]'), github.ref)) || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["master","main"]'), github.event.pull_request.base.ref)))
+    permissions:
+      contents: read
+    concurrency:
+      group: build-build-build-arm-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install ARM toolchain
+        run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi
+
+      - name: Cross-compile kernel + system test
+        run: |
+          CC=arm-none-eabi-gcc
+          CF="-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 \
+              -std=c11 -Wall -Os -g -ffunction-sections -fdata-sections \
+              -fno-common -specs=nosys.specs -DEOS_MCU_STM32F4 \
+              -Ikernel/include -Iinclude -Ihal/include -Iboards/stm32f407_discovery"
+          LF="-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 \
+              -Tboards/stm32f407vg.ld -Wl,--gc-sections \
+              -specs=nosys.specs -specs=nano.specs -lc -lnosys"
+
+          mkdir -p _build_arm
+
+          for src in boards/startup_stm32f407.S \
+                     kernel/src/task.c kernel/src/sync.c kernel/src/ipc.c \
+                     kernel/src/mem/heap.c \
+                     kernel/src/arch/arm_cm/context_switch.S \
+                     kernel/src/arch/arm_cm/port.c \
+                     kernel/src/arch/arm_cm/systick.c \
+                     kernel/src/arch/arm_cm/nvic.c \
+                     boards/stm32f407_discovery/board_stm32f407vg.c \
+                     hal/src/hal_rtos.c \
+                     tests/main_system_test.c; do
+            name=$(basename "$src" | sed 's/\.[cS]$/.o/')
+            $CC $CF -c "$src" -o "_build_arm/$name"
+            echo "  CC $name"
+          done
+
+          $CC $LF _build_arm/*.o -o _build_arm/eos_system_test.elf
+          arm-none-eabi-objcopy -O binary _build_arm/eos_system_test.elf _build_arm/eos_system_test.bin
+          arm-none-eabi-size _build_arm/eos_system_test.elf
+          echo "✓ ARM Cortex-M4 build complete"
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: eos-stm32f4-firmware
+          path: |
+            _build_arm/eos_system_test.elf
+            _build_arm/eos_system_test.bin
+
+  # Was build.yml.
+  # ──────────────────────────────────────────────
+  # QEMU boot test (ARM Cortex-M3)
+  # ──────────────────────────────────────────────
+  test-qemu:
+    name: QEMU Boot Test
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'push' && contains(fromJSON('["refs/heads/master","refs/heads/main"]'), github.ref)) || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["master","main"]'), github.event.pull_request.base.ref)))
+    permissions:
+      contents: read
+    concurrency:
+      group: build-test-qemu-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi qemu-system-arm
+
+      - name: Build for QEMU
+        run: |
+          CC=arm-none-eabi-gcc
+          CF="-mcpu=cortex-m3 -mthumb -std=c11 -Wall -Os -g \
+              -ffunction-sections -fdata-sections -fno-common \
+              -specs=nosys.specs -DEOS_MCU_STM32F4 -DEOS_NO_FPU \
+              -Ikernel/include -Iinclude -Iboards/stm32f407_discovery -Ihal/include"
+          LF="-mcpu=cortex-m3 -mthumb -Tboards/lm3s6965evb.ld \
+              -Wl,--gc-sections -specs=nosys.specs -specs=rdimon.specs \
+              -lc -lrdimon"
+
+          mkdir -p _build_qemu
+          $CC $CF -c boards/startup_stm32f407.S -o _build_qemu/startup.o
+          $CC $CF -c kernel/src/task.c -o _build_qemu/task.o
+          $CC $CF -c kernel/src/sync.c -o _build_qemu/sync.o
+          $CC $CF -c kernel/src/ipc.c -o _build_qemu/ipc.o
+          $CC $CF -c kernel/src/mem/heap.c -o _build_qemu/heap.o
+          $CC $CF -c kernel/src/arch/arm_cm/nvic.c -o _build_qemu/nvic.o
+          $CC $CF -c kernel/src/arch/arm_cm/port.c -o _build_qemu/port.o
+          $CC $CF -c tests/main_system_test.c -o _build_qemu/main.o
+
+          $CC $LF _build_qemu/*.o -o _build_qemu/eos_qemu.elf
+          arm-none-eabi-size _build_qemu/eos_qemu.elf
+
+      - name: Run on QEMU (expect ALL SYSTEM TESTS PASSED)
+        run: |
+          output=$(timeout 10 qemu-system-arm -M lm3s6965evb -nographic \
+            -semihosting -kernel _build_qemu/eos_qemu.elf 2>&1 || true)
+          echo "$output"
+          if echo "$output" | grep -q "ALL SYSTEM TESTS PASSED"; then
+            echo "✓ QEMU boot test PASSED"
+          else
+            echo "✗ QEMU boot test FAILED"
+            exit 1
+          fi
+
+      # main_system_test never starts the scheduler, so it cannot catch a
+      # broken context switch. This test starts the kernel, and its tasks only
+      # make progress through SysTick and PendSV. QEMU's exit status is the
+      # guest's exit() status, so 0 means it passed and anything else fails.
+      - name: Scheduler on QEMU (sim/qemu_cortex_m3)
+        run: |
+          python3 -m pip install --quiet pyyaml
+          sim/qemu_cortex_m3/build.sh _build_qemu/scheduler.elf sim/qemu_cortex_m3/scheduler_test.c
+          timeout 30 qemu-system-arm -M lm3s6965evb -nographic -semihosting \
+            -kernel _build_qemu/scheduler.elf
+
+      # The Cortex-M3 target has no FPU, so PendSV's FPU half (s16-s31 lazy
+      # stacking, used by every Cortex-M4F board) is compiled out there. This
+      # runs it: the test fails if any task's s16-s31 change across a switch.
+      - name: FPU context switch on QEMU (sim/qemu_cortex_m33)
+        run: |
+          sim/qemu_cortex_m33/build.sh _build_qemu/fpu.elf sim/qemu_cortex_m33/fpu_context_test.c
+          timeout 30 qemu-system-arm -M mps2-an505 -nographic -semihosting \
+            -kernel _build_qemu/fpu.elf
+          sim/qemu_cortex_m33/build.sh _build_qemu/scheduler_m33.elf sim/qemu_cortex_m3/scheduler_test.c
+          timeout 30 qemu-system-arm -M mps2-an505 -nographic -semihosting \
+            -kernel _build_qemu/scheduler_m33.elf
+
+  # Was build.yml.
+  # ──────────────────────────────────────────────
+  # QEMU boot test (ESP32, Xtensa LX6)
+  # ──────────────────────────────────────────────
+  # Boots the image through QEMU's copy of the ESP32 boot ROM, the same way a
+  # board loads it from flash. Neither Ubuntu nor upstream QEMU ships an esp32
+  # machine or an Xtensa ESP32 compiler, so both come from Espressif's
+  # releases, pinned to the versions and SHA-256 sums ESP-IDF v5.4.2 records in
+  # tools/tools.json. A checksum mismatch fails the job.
+  test-qemu-esp32:
+    name: QEMU ESP32 Boot Test
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'push' && contains(fromJSON('["refs/heads/master","refs/heads/main"]'), github.ref)) || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["master","main"]'), github.event.pull_request.base.ref)))
+    permissions:
+      contents: read
+    concurrency:
+      group: build-test-qemu-esp32-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
+    runs-on: ubuntu-22.04
+    env:
+      XTENSA_URL: https://github.com/espressif/crosstool-NG/releases/download/esp-14.2.0_20241119/xtensa-esp-elf-14.2.0_20241119-x86_64-linux-gnu.tar.xz
+      XTENSA_SHA256: e3e6dcf3d275c3c9ab0e4c8a9d93fd10e7efc035d435460576c9d95b4140c676
+      QEMU_URL: https://github.com/espressif/qemu/releases/download/esp-develop-9.0.0-20240606/qemu-xtensa-softmmu-esp_develop_9.0.0_20240606-x86_64-linux-gnu.tar.xz
+      QEMU_SHA256: 071d117c44a6e9a1bc8664ab63b592d3e17ceb779119dcb46c59571a4a7a88c9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Ubuntu 22.04's own pip mis-builds esptool 5.6.0's metadata ("project
+      # name unknown") and then refuses it; a current Python and pip do not.
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-2.0-0 libslirp0 libpixman-1-0 libgcrypt20 libglib2.0-0 ninja-build
+          python3 -m pip install --quiet pyyaml esptool==5.6.0
+          mkdir -p "$RUNNER_TEMP/esp"
+          cd "$RUNNER_TEMP/esp"
+          curl -fsSL -o xtensa.tar.xz "$XTENSA_URL"
+          curl -fsSL -o qemu.tar.xz "$QEMU_URL"
+          echo "$XTENSA_SHA256  xtensa.tar.xz" | sha256sum -c -
+          echo "$QEMU_SHA256  qemu.tar.xz" | sha256sum -c -
+          tar xf xtensa.tar.xz
+          tar xf qemu.tar.xz
+          echo "$RUNNER_TEMP/esp/xtensa-esp-elf/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/esp/qemu/bin" >> "$GITHUB_PATH"
+
+      # The kernel starts and two workers make progress only through the
+      # CCOMPARE0 tick and the software-interrupt context switch. QEMU does
+      # not feed GPIO outputs back into GPIO_IN, so the LED pad readback that a
+      # board enforces is reported here but not required.
+      - name: Scheduler on QEMU (sim/qemu_esp32)
+        run: |
+          mkdir -p _build_esp32
+          EOS_EXTRA_CFLAGS=-DEOS_TEST_PAD_READBACK=0 \
+            sim/qemu_esp32/build.sh _build_esp32/scheduler.elf sim/qemu_esp32/scheduler_test.c
+          xtensa-esp32-elf-size _build_esp32/scheduler.elf
+          sim/qemu_esp32/run.sh _build_esp32/scheduler.flash.bin 60
+
+      # toolchains/xtensa-esp32.cmake and sim/qemu_esp32/build.sh are two ways
+      # to build the same image. Both read their flags, sources, linker script
+      # and image parameters from sim.yaml, but nothing proved they stay in
+      # step until this compared the bytes they produce. Both run the same
+      # esptool here, so the comparison does not depend on its version.
+      - name: The CMake toolchain file builds the same image as build.sh
+        run: |
+          cmake -S sim/qemu_esp32 -B _build_esp32/cmake -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/toolchains/xtensa-esp32.cmake" \
+            -DEOS_ESP32_APP_SOURCES=sim/qemu_esp32/scheduler_test.c \
+            -DEOS_ESP32_EXTRA_CFLAGS=-DEOS_TEST_PAD_READBACK=0
+          cmake --build _build_esp32/cmake
+          for f in bin flash.bin; do
+            a=$(sha256sum "_build_esp32/scheduler.$f" | cut -d' ' -f1)
+            b=$(sha256sum "_build_esp32/cmake/esp32_image.$f" | cut -d' ' -f1)
+            echo "$f: build.sh $a  cmake $b"
+            if [ "$a" != "$b" ]; then
+              echo "::error::build.sh and toolchains/xtensa-esp32.cmake produced different .$f --"\
+                   "one of them has drifted from sim/qemu_esp32/sim.yaml"
+              exit 1
+            fi
+          done
+
+      # Secure Boot V2 and flash encryption, with keys made on this runner
+      # for this run only: secure_burn.sh (the script a board is burned with)
+      # burns QEMU's emulated eFuses, then the ROM must boot the signed,
+      # encrypted scheduler image and refuse an unsigned one, a tampered one
+      # and an unencrypted one.
+      - name: Secure boot and flash encryption on QEMU (sim/qemu_esp32)
+        run: |
+          keys=$(mktemp -d)
+          espsecure generate_signing_key --version 2 --scheme rsa3072 "$keys/signing.pem"
+          espsecure generate_flash_encryption_key "$keys/flash.bin"
+          sim/qemu_esp32/secure_rehearse.sh _build_esp32/scheduler.bin \
+            "$keys/signing.pem" "$keys/flash.bin"
+          rm -rf "$keys"
+
+      # The scheduler test's tasks block almost at once, so the tick seldom
+      # interrupts a task with live registers. Here three tasks never block
+      # and check a0..a15, SAR and a zero-overhead loop while the tick
+      # preempts them; a frame that loses any of them fails.
+      - name: Context integrity on QEMU (sim/qemu_esp32)
+        run: |
+          sim/qemu_esp32/build.sh _build_esp32/context.elf \
+            sim/qemu_esp32/context_test.c sim/qemu_esp32/context_regcheck.S
+          sim/qemu_esp32/run.sh _build_esp32/context.flash.bin 60 "CONTEXT TEST PASSED"
+
+      # The kernel on both CPUs (EOS_SMP_CORES=2): Espressif's QEMU models
+      # the APP CPU and the cross-CPU interrupts. Lost unlocked updates prove
+      # both CPUs ran at once; a mutex count, migrating tasks' register and
+      # window checks, cross-CPU semaphores and pinning must all hold.
+      - name: SMP on QEMU (sim/qemu_esp32)
+        run: |
+          EOS_EXTRA_CFLAGS="-DEOS_SMP_CORES=2 -DEOS_TASK_STACK_POOL_SIZE=32768 -DEOS_MAX_TASKS=32" \
+            sim/qemu_esp32/build.sh _build_esp32/smp.elf \
+            sim/qemu_esp32/smp_test.c sim/qemu_esp32/context_regcheck.S
+          sim/qemu_esp32/run.sh _build_esp32/smp.flash.bin 90 "SMP TEST PASSED"
+
+      # periph_test.c, bus_test.c and rtc_test.c check drivers through
+      # loopbacks QEMU does not model, so they run on a board (results in
+      # sim/qemu_esp32/README.md). CI builds them, so they cannot rot.
+      - name: Build the on-board peripheral tests (sim/qemu_esp32)
+        run: |
+          for t in periph bus rtc; do
+            sim/qemu_esp32/build.sh _build_esp32/$t.elf sim/qemu_esp32/${t}_test.c
+            xtensa-esp32-elf-size _build_esp32/$t.elf
+          done
+
+      # A fault must stop the system, not be returned from: a task that
+      # returns has to produce its own fatal report (code 7), and nothing may
+      # run after it.
+      - name: Fault stops the system on QEMU (sim/qemu_esp32)
+        run: |
+          sim/qemu_esp32/build.sh _build_esp32/fault.elf sim/qemu_esp32/fault_test.c
+          sim/qemu_esp32/run.sh _build_esp32/fault.flash.bin 60 "EOS FATAL code=7"
+
+  # Was build.yml.
+  # ── Required check ────────────────────────────────────────────────────────
+  # See https://github.com/embeddedos-org/.github/blob/master/STANDARDS.md --
+  # the org-wide file, not a local one; there is no .github/STANDARDS.md in
+  # this repository. One requirable name per workflow: this workflow
+  # produces three PR statuses and branch protection can only name checks, so
+  # without this there is no single name that is red when any of them fails.
+  build-gate:
+    name: Build Gate
+    runs-on: ubuntu-22.04
+    needs: [test-host, build-build-arm, test-qemu, test-qemu-esp32, approval]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && always()
+      && ((github.event_name == 'push' && contains(fromJSON('["refs/heads/master","refs/heads/main"]'), github.ref)) || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["master","main"]'), github.event.pull_request.base.ref)))
+    permissions:
+      contents: read
+    concurrency:
+      group: build-build-gate-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Every job in this workflow must have succeeded
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          GATE_NAME: "Build Gate"
+        run: printf '%s' "$RESULTS" | .github/scripts/ci-gate-check.sh
+
+  # ════════ Was python-tests.yml ════════════════════════════════════════════
+
+  # Was python-tests.yml.
+  python-tests-test:
+    name: "Run Python tests"
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'push' && github.ref == 'refs/heads/master') || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["master"]'), github.event.pull_request.base.ref)))
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          # pyyaml: tests/unit/test_ci_gate.py parses .github/workflows/ci.yml
+          pip install pytest pytest-cov pyyaml
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi
+
+      - name: Run tests with coverage
+        run: |
+          python3 -m pytest tests/ -v --tb=short \
+            --cov=. --cov-report=term-missing \
+            --cov-fail-under=0 \
+            --junitxml=test-results.xml
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: test-results
+          path: test-results.xml
+
+  # ════════ Was third-party.yml ═════════════════════════════════════════════
+
+  # From third-party.yml:
+  # Enforces ADR-017: external source lives only under third_party/, at a pinned
+  # revision, with its licence recorded in NOTICE and in the generated SBOM.
+  #
+  # §26 requires an SBOM and a dependency/licence inventory. This job is what makes
+  # that requirement enforceable rather than aspirational.
+
+  # Was third-party.yml.
+  policy:
+    name: Validate third_party/ and the SBOM
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'push' && contains(fromJSON('["refs/heads/master","refs/heads/main"]'), github.ref)) || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["master","main"]'), github.event.pull_request.base.ref)) || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","third-party"]'), inputs.only)))
+    permissions:
+      contents: read
+    concurrency:
+      group: third-party-policy-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+
+      - name: Check dependency records
+        run: python3 scripts/check_third_party.py
+
+      - name: Check the SBOM is current
+        run: python3 scripts/generate_sbom.py --check
+
+      - name: Reject vendored source outside third_party/
+        run: |
+          # A dependency added anywhere else escapes the licence inventory, which is
+          # exactly how PR #57 reached review with 4,815 unattributed lines.
+          hits=$(git ls-files \
+                   ':(glob)**/vendor/**' \
+                   ':(glob)**/third-party/**' \
+                   ':(glob)**/3rdparty/**' \
+                   ':(glob)**/external/**' \
+                 | grep -v '^third_party/' || true)
+          if [ -n "$hits" ]; then
+            echo "External source found outside third_party/:"
+            echo "$hits"
+            echo
+            echo "ADR-017: third_party/<name>/ is the only location for external source."
+            echo "See third_party/README.md for how to import it properly."
+            exit 1
+          fi
+          echo "OK: no vendored source outside third_party/."
+
+      - name: Explain a failure
+        if: failure()
+        run: |
+          echo "::notice::A dependency does not conform to ADR-017."
+          echo "::notice::third_party/README.md documents the required layout:"
+          echo "::notice::  UPSTREAM  — pinned full 40-char SHA, licence, purpose, owner"
+          echo "::notice::  LICENSE   — copied verbatim from upstream"
+          echo "::notice::  NOTICE    — updated in the same commit"
+          echo "::notice::  sbom.json — regenerated with scripts/generate_sbom.py --write"
+
+  # ════════ Was eos-simulation.yml ══════════════════════════════════════════
+
+  # Was eos-simulation.yml.
+  # ── Job 1: Build eBoot + EoS kernel (ARM64 cross-compile) ─────────────────
+  build-kernel:
+    name: "Cross-compile ARM64 kernel"
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'push' && github.ref == 'refs/heads/master') || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["master"]'), github.event.pull_request.base.ref)) || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","eos-simulation"]'), inputs.only)))
+    env: &eos-simulation-env
+      # Was eos-simulation.yml's workflow-level env; every job from that
+      # file uses this block (YAML alias). upstream-drift (scheduled.yml)
+      # reads EBOOT_COMMIT and EBUILD_COMMIT from these lines.
+      #
+      # The kernel job compiles eBoot and checks out ebuild. Those used to float on
+      # `ref: master`, so the moment either repo's master stopped compiling, every
+      # open eos PR went red for a reason no eos change caused and no eos change
+      # could fix (2026-09-03: eBoot master's eos_image.h asserts a member that no
+      # longer exists, and its ed25519_verify.c has a redefined helper -- eBoot #94
+      # repairs it). A dependency is pinned and bumped deliberately; when eBoot #94
+      # lands, bump EBOOT_COMMIT to that merge and CI will say whether it holds.
+      EBOOT_COMMIT: "a172a6d6e1e66877413ed546401a65ee4f4f90db"
+      EBUILD_COMMIT: "e5d8052f3e2cfdcb1c91bab8300087aa07e02679"
+      CROSS_COMPILE: "aarch64-linux-gnu-"
+      QEMU_MACHINE: "virt"
+      QEMU_CPU: "cortex-a57"
+      QEMU_MEM: "512M"
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout eos
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: eos
+
+      - name: Checkout eBoot
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: embeddedos-org/eBoot
+          ref: ${{ env.EBOOT_COMMIT }}
+          path: eBoot
+
+      - name: Checkout ebuild
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: embeddedos-org/ebuild
+          ref: ${{ env.EBUILD_COMMIT }}
+          path: ebuild
+
+      # embeddedos-org/eFab does not exist -- the checkout 404s and takes this
+      # job, and everything downstream of it, with it. Restore this block and
+      # the CAD step below once the repository is published.
+      # - name: Checkout eFab (CAD pipeline)
+      #   uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      #   with:
+      #     repository: embeddedos-org/eFab
+      #     ref: master
+      #     path: eFab
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu \
+            binutils-aarch64-linux-gnu \
+            libc6-dev-arm64-cross \
+            cmake \
+            ninja-build \
+            qemu-system-arm \
+            python3 \
+            python3-pytest
+
+      # - name: Run eFab CAD pipeline (KiCad → linker script + DTS)
+      #   run: |
+      #     python3 ebuild/tools/cad_pipeline.py \
+      #       eFab/samples/eos_reference_board.kicad_pcb \
+      #       sim_artifacts/
+      #     echo "=== Generated artifacts ==="
+      #     ls -la sim_artifacts/
+      #     cat sim_artifacts/board_manifest.json
+      - name: Prepare artifact directory
+        run: |
+          # Normally populated by the eFab CAD pipeline above. Created empty so
+          # the upload step below still has a path to collect.
+          mkdir -p sim_artifacts
+
+      - name: Build eBoot (ARM64 qemu_arm64 board)
+        # EBLDR_ALLOW_DEV_KEY: eBoot refuses to configure a Release build of a
+        # real board without a production trust anchor (eBoot#120). This build
+        # exists to run the simulation, and nothing it produces reaches a
+        # device, so it says so. On an eBoot pin that predates the option the
+        # flag is an unused-variable warning, not an error.
+        run: |
+          cd eBoot
+          mkdir -p build_ci
+          cmake -B build_ci -S . \
+            -DCMAKE_TOOLCHAIN_FILE=toolchains/aarch64-linux-gnu.cmake \
+            -DEBLDR_BOARD=qemu_arm64 \
+            -DEBLDR_VERIFY_STAGE1=OFF \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DEBLDR_ALLOW_DEV_KEY=ON
+          cmake --build build_ci --parallel $(nproc)
+          echo "eBoot artifacts:"
+          find build_ci -name '*.a' -o -name '*.elf' | head -20
+
+      - name: Build EoS kernel (ARM64)
+        run: |
+          cd eos
+          mkdir -p build_ci
+          cmake -B build_ci -S . \
+            -DCMAKE_TOOLCHAIN_FILE=toolchains/aarch64-linux-gnu.cmake \
+            -DTARGET_ARCH=aarch64 \
+            -DTARGET_CPU=cortex-a57 \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build_ci --parallel $(nproc)
+          echo "EoS kernel artifacts:"
+          find build_ci -name '*.a' -o -name '*.elf' | head -20
+
+      - name: Link EoS simulation image
+        run: |
+          EOS_LIBS=$(find eos/build_ci -name '*.a' | tr '\n' ' ')
+          EBOOT_LIBS=$(find eBoot/build_ci -name '*.a' | tr '\n' ' ')
+
+          aarch64-linux-gnu-as -march=armv8-a \
+            eos/sim/qemu_arm64/start.S -o start.o
+
+          aarch64-linux-gnu-gcc -c eos/sim/qemu_arm64/eos_entry.c -o eos_entry.o \
+            -O0 -ffreestanding -nostdlib -fno-pic -march=armv8-a \
+            -I eos/core/include -I eos/include -I eBoot/include \
+            -I eos/build_ci/generated
+
+          aarch64-linux-gnu-gcc \
+            -T eos/sim/qemu_arm64/eos_qemu_ram.ld \
+            -nostdlib -ffreestanding -fno-pic -no-pie -static -march=armv8-a \
+            start.o eos_entry.o \
+            -Wl,--start-group $EOS_LIBS $EBOOT_LIBS -Wl,--end-group \
+            -lgcc -Wl,--build-id=none -Wl,--strip-all \
+            -o eos_qemu.elf
+
+          aarch64-linux-gnu-objcopy -O binary eos_qemu.elf eos_qemu.bin
+          echo "Kernel image: $(wc -c < eos_qemu.bin) bytes"
+
+      - name: Upload kernel image artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: eos-kernel-arm64
+          path: |
+            eos_qemu.elf
+            eos_qemu.bin
+            sim_artifacts/
+
+  # Was eos-simulation.yml.
+  # ── Job 2: Run QEMU simulation and validate all 13 test cases ─────────────
+  simulate-qemu:
+    # Normal runtime ~1 min; 30 min is generous. A hung step must fail fast
+    # instead of burning the 6h GitHub job maximum (run 45768522149 stalled
+    # in "Install QEMU" for the full 6h on a hung apt-get update).
+    timeout-minutes: 30
+    name: "QEMU ARM64 simulation (13 TCs)"
+    runs-on: ubuntu-22.04
+    needs: [build-kernel, approval]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'push' && github.ref == 'refs/heads/master') || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["master"]'), github.event.pull_request.base.ref)) || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","eos-simulation"]'), inputs.only)))
+    env: *eos-simulation-env
+    steps:
+      - name: Install QEMU
+        timeout-minutes: 10
+        run: |
+          for i in 1 2 3; do sudo apt-get update -qq && break || sleep 15; done
+          sudo apt-get install -y --no-install-recommends qemu-system-arm
+
+      - name: Download kernel image
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: eos-kernel-arm64
+
+      - name: Run EoS in QEMU (ARM64 virt, Cortex-A57)
+        run: |
+          # No version here: the image prints its own (project VERSION).
+          echo "=== Booting EoS in QEMU ==="
+          ls -la eos_qemu.elf eos_qemu.bin
+          file eos_qemu.elf || true
+          # Do NOT discard stderr: the last run exited in ~20ms with an empty
+          # serial log and no visible reason, because the one message that said
+          # why went to /dev/null. QEMU's own errors are the diagnostic.
+          # timeout(1) exits 124 when it kills a still-running guest -- that is
+          # the expected way a bare-metal image "finishes", so treat 124 as
+          # success and anything else as QEMU refusing to run.
+          rc=0
+          timeout 30 qemu-system-aarch64 \
+            -machine virt \
+            -cpu cortex-a57 \
+            -m 512M \
+            -serial file:eos_serial.log \
+            -display none \
+            -nic none \
+            -kernel eos_qemu.bin \
+            -no-reboot 2>qemu_stderr.log || rc=$?
+          echo "qemu exit code: ${rc}"
+          if [ -s qemu_stderr.log ]; then
+            echo "=== QEMU stderr ==="
+            cat qemu_stderr.log
+          fi
+          if [ "${rc}" -ne 0 ] && [ "${rc}" -ne 124 ]; then
+            echo "::error::qemu-system-aarch64 exited ${rc} without running the guest"
+            exit 1
+          fi
+          echo "=== Serial console output ==="
+          cat eos_serial.log
+
+      - name: Validate all 13 test cases
+        run: |
+          echo "=== Validating test results ==="
+          PASS=0
+          FAIL=0
+          for tc in TC-01 TC-02 TC-03 TC-04 TC-05 TC-06 TC-07 TC-08 TC-09 TC-10 TC-11 TC-12 TC-13; do
+            if grep -q "${tc}.*PASS" eos_serial.log; then
+              echo "  [PASS] ${tc}"
+              PASS=$((PASS + 1))
+            else
+              echo "  [FAIL] ${tc} — not found or did not output PASS"
+              FAIL=$((FAIL + 1))
+            fi
+          done
+          echo ""
+          echo "Results: ${PASS}/13 PASS, ${FAIL}/13 FAIL"
+          if [ "$FAIL" -gt 0 ]; then
+            echo "::error::${FAIL} test case(s) failed in QEMU simulation"
+            exit 1
+          fi
+          echo "All 13 test cases passed."
+
+      - name: Validate boot sequence
+        run: |
+          echo "=== Validating boot sequence ==="
+          grep -q "eBoot.*Stage-1 complete" eos_serial.log && echo "[PASS] eBoot stage-1" || (echo "[FAIL] eBoot stage-1 not found"; exit 1)
+          grep -q "EoS kernel handoff OK" eos_serial.log && echo "[PASS] Kernel handoff" || (echo "[FAIL] Kernel handoff not found"; exit 1)
+          grep -q "HAL init.*OK" eos_serial.log && echo "[PASS] HAL init" || (echo "[FAIL] HAL init not found"; exit 1)
+          grep -q "IPC bus init.*OK" eos_serial.log && echo "[PASS] IPC bus init" || (echo "[FAIL] IPC bus init not found"; exit 1)
+          grep -q "11 processes" eos_serial.log && echo "[PASS] 11 processes launched" || (echo "[FAIL] Process count mismatch"; exit 1)
+          echo "Boot sequence validated."
+
+      - name: Upload simulation report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: eos-simulation-report
+          path: eos_serial.log
+
+  # Was eos-simulation.yml.
+  # ── Job 3: Python unit tests for all middleware layers ─────────────────────
+  test-middleware:
+    name: "Python unit tests (eAI, eNI, eosllm, eDB, eBrowser, eIPC)"
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'push' && github.ref == 'refs/heads/master') || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["master"]'), github.event.pull_request.base.ref)) || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","eos-simulation"]'), inputs.only)))
+    env: *eos-simulation-env
+    runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        # eVera removed: embeddedos-org/eVera does not exist, so its checkout
+        # 404s. Add it back when the repository is published.
+        repo: [eAI, eNI, eosllm, eDB, eBrowser, eIPC, eOffice, EoStudio, EoSim, eApps]
+    steps:
+      - name: Checkout ${{ matrix.repo }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: embeddedos-org/${{ matrix.repo }}
+          ref: master
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.11"
+          # No cache: pip. setup-python errors out with "No file ... matched to
+          # [**/requirements.txt or **/pyproject.toml]" when the repository it
+          # is caching for has neither, which is the case for most of the
+          # matrix below. The cache is an optimisation; failing the job over it
+          # is not a trade worth making.
+
+      - name: Install dependencies
+        run: |
+          pip install pytest pytest-cov 2>/dev/null || true
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi
+
+      - name: Run tests
+        run: |
+          python3 -m pytest tests/ -v --tb=short \
+            --junitxml=test-results-${{ matrix.repo }}.xml 2>&1 | tee test_output.txt
+          echo "Exit code: $?"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: test-results-${{ matrix.repo }}
+          path: test-results-${{ matrix.repo }}.xml
+
+  # Was eos-simulation.yml.
+  # ── Job 4: CAD pipeline validation ─────────────────────────────────────────
+  test-cad-pipeline:
+    name: "eFab CAD pipeline validation"
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'push' && github.ref == 'refs/heads/master') || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["master"]'), github.event.pull_request.base.ref)) || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","eos-simulation"]'), inputs.only)))
+    env: *eos-simulation-env
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout ebuild
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: embeddedos-org/ebuild
+          ref: ${{ env.EBUILD_COMMIT }}
+
+      # Same missing repository as in build-kernel.
+      # - name: Checkout eFab
+      #   uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      #   with:
+      #     repository: embeddedos-org/eFab
+      #     ref: master
+      #     path: eFab
+
+      # Every step below reads eFab/samples/eos_reference_board.kicad_pcb, which
+      # cannot be checked out. Restore them together with the checkout above.
+      # - name: Run CAD pipeline
+      #   run: |
+      #     python3 tools/cad_pipeline.py \
+      #       eFab/samples/eos_reference_board.kicad_pcb \
+      #       cad_output/
+      #     echo "=== Validating generated artifacts ==="
+      #     test -f cad_output/eos_generated.ld   && echo "[PASS] Linker script" || exit 1
+      #     test -f cad_output/eos_generated.dts  && echo "[PASS] Device tree" || exit 1
+      #     test -f cad_output/eos_recipe.yaml    && echo "[PASS] ebuild recipe" || exit 1
+      #     test -f cad_output/eos_toolchain.cmake && echo "[PASS] CMake toolchain" || exit 1
+      #     test -f cad_output/board_manifest.json && echo "[PASS] Board manifest" || exit 1
+      #
+      # - name: Validate memory map completeness
+      #   run: |
+      #     python3 - <<'EOF'
+      #     import json
+      #     with open("cad_output/board_manifest.json") as f:
+      #         m = json.load(f)
+      #     regions = {r["name"] for r in m["memory_regions"]}
+      #     required = {"FLASH_NOR", "RAM_LPDDR4", "UART0_PL011", "HEAP_REGION", "OTA_SCRATCH"}
+      #     missing = required - regions
+      #     if missing:
+      #         print(f"[FAIL] Missing memory regions: {missing}")
+      #         exit(1)
+      #     print(f"[PASS] All required memory regions present: {required}")
+      #     print(f"[PASS] Total regions: {len(regions)}")
+      #     print(f"[PASS] Peripherals: {len(m['peripherals'])}")
+      #     EOF
+      - name: Skip CAD pipeline (eFab unavailable)
+        run: |
+          echo "embeddedos-org/eFab does not exist; the CAD pipeline cannot be"
+          echo "validated. Re-enable the steps above once it is published."
+
+  # Was eos-simulation.yml.
+  # ── Job 5: Full stack integration summary ──────────────────────────────────
+  integration-summary:
+    name: "Full-stack integration summary"
+    runs-on: ubuntu-22.04
+    needs: [build-kernel, simulate-qemu, test-middleware, test-cad-pipeline, approval]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && always()
+      && ((github.event_name == 'push' && github.ref == 'refs/heads/master') || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["master"]'), github.event.pull_request.base.ref)) || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","eos-simulation"]'), inputs.only)))
+    env: *eos-simulation-env
+    steps:
+      # The gate rule lives in .github/scripts/ci-gate-check.sh, so this job
+      # needs the repository in its workspace. Without the checkout the step
+      # exits 127 on a missing file -- red for a reason that has nothing to do
+      # with its dependencies, and never green, so requiring this name would
+      # make master permanently unmergeable.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Report final status
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          GATE_NAME: "Full-stack integration summary"
+        run: |
+          echo "╔══════════════════════════════════════════════════════╗"
+          echo "║   EoS CI Full-Stack Integration Summary              ║"
+          echo "╠══════════════════════════════════════════════════════╣"
+          echo "║  Build kernel (ARM64 cross-compile)  ${{ needs.build-kernel.result == 'success' && 'PASS' || 'FAIL' }}          ║"
+          echo "║  QEMU simulation (13 TCs)            ${{ needs.simulate-qemu.result == 'success' && 'PASS' || 'FAIL' }}          ║"
+          echo "║  Middleware Python tests             ${{ needs.test-middleware.result == 'success' && 'PASS' || 'FAIL' }}          ║"
+          echo "║  CAD pipeline validation             ${{ needs.test-cad-pipeline.result == 'success' && 'PASS' || 'FAIL' }}          ║"
+          echo "╚══════════════════════════════════════════════════════╝"
+          # This job already had the shape of a gate -- the right `needs`, `if:
+          # always()`, and a printed PASS/FAIL per dependency -- but it only
+          # exited non-zero for simulate-qemu. The other three could fail while
+          # it reported success, so a maintainer requiring this check would
+          # believe the ARM64 kernel build, the middleware tests and the CAD
+          # pipeline were gated when they were not. Now any non-success fails
+          # it, using the same rule as every other gate.
+          printf '%s' "$RESULTS" | .github/scripts/ci-gate-check.sh
+
+  # ════════ Was eosim-sanity.yml ════════════════════════════════════════════
+
+  # From eosim-sanity.yml's pull_request trigger (its paths filter is the
+  # changes job's `simulation` output: this file now holds these jobs):
+  # A change to this file tests itself. Without this the workflow was
+  # schedule- and dispatch-only, so a pull request editing it produced no run
+  # of it at all -- every green check on such a PR was some other workflow,
+  # and the only evidence for the change was whatever the author did locally.
+  #
+  # Its published-artifact-watch job, which ran only on schedule and
+  # workflow_dispatch, is in scheduled.yml.
+
+  # Was eosim-sanity.yml.
+  install-validate:
+    name: Install & Validate (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    needs: [approval, changes]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'schedule' && github.event.schedule == '0 4 * * *') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","eosim-sanity"]'), inputs.only)) || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && needs.changes.outputs.simulation == 'true'))
+    permissions:
+      contents: read
+    concurrency:
+      group: eosim-sanity-install-validate-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}-${{ strategy.job-index }}
+      cancel-in-progress: false
+    env: &eosim-sanity-env
+      # Was eosim-sanity.yml's workflow-level env; every job from that
+      # file uses this block (YAML alias).
+      #
+      # Pinned by commit, not by tag name.
+      #
+      # v0.1.0 has never existed -- embeddedos-org/EoSim tags v1.0.0 through
+      # v3.0.1 -- so `git clone --branch v0.1.0` failed with "Remote branch
+      # v0.1.0 not found in upstream origin" and this workflow has never had a
+      # green run.
+      #
+      # The obvious replacement, v1.5.0, is a label rather than a version. Checked
+      # against the remote on 2026-09-03:
+      #
+      #   tag      commit    committed     commit subject          pyproject  __init__
+      #   v1.5.0   7dec3460  2026-05-27    "production-ready v1.4.0"   3.0.1     3.0.1
+      #   v3.0.1   b297ec26  2026-05-16    "v3.0.1 — unified ..."      3.0.1     2.0.0
+      #
+      # v1.5.0 is the release GitHub marks Latest, is the newest tag by commit
+      # date, tags a commit whose own message claims v1.4.0, and installs a dist
+      # declaring 3.0.1. The tag namespace is neither ordered nor descriptive of
+      # its contents, so `EOSIM_VERSION: "1.5.0"` would tell a reader that eos is
+      # simulated against EoSim 1.5.0 -- which is not true, and which no amount of
+      # re-reading this file would reveal.
+      #
+      # A SHA says exactly what is installed and cannot be moved under us. Switch
+      # back to a tag once EoSim's tags mean something; see the EoSim issue linked
+      # from the PR.
+      EOSIM_COMMIT: "7dec3460cba76083b6645eb4a867e39aa2af97df"   # v1.5.0 as of 2026-09-03
+      # The version that commit's pyproject.toml declares to pip. Asserted after
+      # install, because the CLI's own version flag cannot detect a wrong install:
+      # EoSim hardcodes it (eosim/cli/main.py:49,
+      # @click.version_option(version="2.0.0")), so it prints 2.0.0 from every
+      # tag. Dist metadata is the only version the commit pin actually controls.
+      EOSIM_EXPECTED_DIST: "3.0.1"
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        # 3.10 is EOL (final release 3.10.22, no more security updates);
+        # EoSim's own CI already verifies 3.13, so the sanity matrix follows it.
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install EoSim (pinned)
+        uses: ./.github/actions/install-eosim
+        with:
+          commit: ${{ env.EOSIM_COMMIT }}
+          expected-dist: ${{ env.EOSIM_EXPECTED_DIST }}
+      - name: Verify installation
+        # shell: bash -- this job also runs on windows-latest, where the
+        # runner default is pwsh. `VAR=$(...)`, `cp -r` and a leading `#`
+        # comment are all invalid there, which is how the first real run
+        # of this workflow failed on all three Windows legs while ubuntu
+        # and macOS passed.
+        shell: bash
+        run: |
+          eosim --version
+          # dist-version assert lives in the install-eosim composite action
+          eosim list
+      - name: Validate all platform configs
+        # shell: bash -- this job also runs on windows-latest, where the
+        # runner default is pwsh. `VAR=$(...)`, `cp -r` and a leading `#`
+        # comment are all invalid there, which is how the first real run
+        # of this workflow failed on all three Windows legs while ubuntu
+        # and macOS passed.
+        shell: bash
+        run: eosim list && eosim doctor
+
+  # Was eosim-sanity.yml.
+  nested-simulation:
+    name: Nested Simulation (${{ matrix.platform }})
+    needs: [install-validate, approval, changes]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'schedule' && github.event.schedule == '0 4 * * *') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","eosim-sanity"]'), inputs.only)) || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && needs.changes.outputs.simulation == 'true'))
+    permissions:
+      contents: read
+    concurrency:
+      group: eosim-sanity-nested-simulation-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}-${{ strategy.job-index }}
+      cancel-in-progress: false
+    env: *eosim-sanity-env
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - x86_64-linux
+          - arm64-linux
+          - riscv64-linux
+          - stm32f4
+          - raspi4
+          - esp32
+          - nrf52
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Install EoSim (pinned)
+        uses: ./.github/actions/install-eosim
+        with:
+          commit: ${{ env.EOSIM_COMMIT }}
+          expected-dist: ${{ env.EOSIM_EXPECTED_DIST }}
+      - name: Simulate ${{ matrix.platform }}
+        run: |
+          eosim run ${{ matrix.platform }} --headless --timeout 10
+          echo "${{ matrix.platform }}: PASSED"
+
+  # Was eosim-sanity.yml.
+  nested-guest-install:
+    name: Guest OS Install (${{ matrix.guest }})
+    needs: [install-validate, approval, changes]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'schedule' && github.event.schedule == '0 4 * * *') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","eosim-sanity"]'), inputs.only)) || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && needs.changes.outputs.simulation == 'true'))
+    permissions:
+      contents: read
+    concurrency:
+      group: eosim-sanity-nested-guest-install-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}-${{ strategy.job-index }}
+      cancel-in-progress: false
+    env: *eosim-sanity-env
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - guest: Linux x86_64
+            platform: x86_64-linux
+          - guest: Linux aarch64
+            platform: arm64-linux
+          - guest: Linux riscv64
+            platform: riscv64-linux
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Install EoSim (pinned)
+        uses: ./.github/actions/install-eosim
+        with:
+          commit: ${{ env.EOSIM_COMMIT }}
+          expected-dist: ${{ env.EOSIM_EXPECTED_DIST }}
+      - name: Boot guest and test EoSim inside
+        run: |
+          echo "=== Nested Guest: ${{ matrix.guest }} ==="
+          eosim run ${{ matrix.platform }} --headless --timeout 15
+          echo "${{ matrix.guest }}: PASSED"
+
+  # Was eosim-sanity.yml.
+  windows-sanity:
+    name: Windows Sanity
+    needs: [install-validate, approval, changes]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'schedule' && github.event.schedule == '0 4 * * *') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","eosim-sanity"]'), inputs.only)) || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && needs.changes.outputs.simulation == 'true'))
+    permissions:
+      contents: read
+    concurrency:
+      group: eosim-sanity-windows-sanity-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: false
+    env: *eosim-sanity-env
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Install EoSim (pinned)
+        uses: ./.github/actions/install-eosim
+        with:
+          commit: ${{ env.EOSIM_COMMIT }}
+          expected-dist: ${{ env.EOSIM_EXPECTED_DIST }}
+      - name: Test EoSim on Windows
+        # shell: bash -- this job also runs on windows-latest, where the
+        # runner default is pwsh. `VAR=$(...)`, `cp -r` and a leading `#`
+        # comment are all invalid there, which is how the first real run
+        # of this workflow failed on all three Windows legs while ubuntu
+        # and macOS passed.
+        shell: bash
+        run: |
+          # No EoSim release ships a wheel, so this URL 404s. The other jobs
+          # in this workflow already install from a clone; these two were
+          # missed.
+          # platforms/ is data, not package data: eosim/cli/main.py sets
+          # PLATFORMS_DIR to <site-packages>/platforms, while the package
+          # ships only eosim/platforms/__init__.py. Without this copy every
+          # `eosim run` fails with
+          #   FileNotFoundError: .../site-packages/platforms
+          # which is what the first real run of this workflow showed -- the
+          # missing v0.1.0 tag was the first blocker, not the only one.
+          eosim --version
+          # dist-version assert lives in the install-eosim composite action
+          eosim list && eosim doctor
+          eosim list
+
+  # Was eosim-sanity.yml.
+  macos-sanity:
+    name: macOS Sanity
+    needs: [install-validate, approval, changes]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'schedule' && github.event.schedule == '0 4 * * *') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","eosim-sanity"]'), inputs.only)) || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && needs.changes.outputs.simulation == 'true'))
+    permissions:
+      contents: read
+    concurrency:
+      group: eosim-sanity-macos-sanity-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: false
+    env: *eosim-sanity-env
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Install EoSim (pinned)
+        uses: ./.github/actions/install-eosim
+        with:
+          commit: ${{ env.EOSIM_COMMIT }}
+          expected-dist: ${{ env.EOSIM_EXPECTED_DIST }}
+      - name: Test EoSim on macOS
+        run: |
+          # No EoSim release ships a wheel, so this URL 404s. The other jobs
+          # in this workflow already install from a clone; these two were
+          # missed.
+          # platforms/ is data, not package data: eosim/cli/main.py sets
+          # PLATFORMS_DIR to <site-packages>/platforms, while the package
+          # ships only eosim/platforms/__init__.py. Without this copy every
+          # `eosim run` fails with
+          #   FileNotFoundError: .../site-packages/platforms
+          # which is what the first real run of this workflow showed -- the
+          # missing v0.1.0 tag was the first blocker, not the only one.
+          eosim --version
+          # dist-version assert lives in the install-eosim composite action
+          eosim list && eosim doctor
+          eosim list
+
+  # Was eosim-sanity.yml.
+  sanity-gate:
+    name: EoSim Sanity Gate
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && always()
+      && ((github.event_name == 'schedule' && github.event.schedule == '0 4 * * *') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","eosim-sanity"]'), inputs.only)) || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && needs.changes.outputs.simulation == 'true'))
+    permissions:
+      contents: read
+    concurrency:
+      group: eosim-sanity-sanity-gate-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: false
+    env: *eosim-sanity-env
+    needs: [install-validate, nested-simulation, nested-guest-install, windows-sanity, macos-sanity, approval, changes]
+    runs-on: ubuntu-latest
+    steps:
+      # Iterates toJSON(needs) rather than naming one dependency. The previous
+      # body tested install-validate alone and then printed "All EoSim sanity
+      # checks passed" -- which it would do with the other four jobs red. This
+      # workflow has never had a green run, so the gate is about to start
+      # mattering for the first time; a summary that asserts more than it
+      # checked is the wrong thing to start with. This form cannot fall out of
+      # step with `needs:`.
+      - name: Every job in this workflow must have succeeded
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          # Refuse to conclude anything from nothing. An empty or null
+          # RESULTS previously printed "all succeeded" and exited 0 here,
+          # where eos#121's extracted ci-gate-check.sh refuses -- measured
+          # side by side. Once #121's script is on master this body should
+          # become a call to it; until then the guards are replicated inline
+          # so the two cannot disagree on the inputs that matter.
+          if [ -z "${RESULTS:-}" ] || [ "$RESULTS" = "null" ]; then
+            echo "::error::gate received no results to check"
+            exit 1
+          fi
+          printf '%s\n' "$RESULTS"
+          bad=$(printf '%s' "$RESULTS" | jq -r '
+            to_entries[]
+            | select(.value.result != "success")
+            | "  \(.key): \(.value.result)"')
+          if [ -n "$bad" ]; then
+            echo "::error::EoSim Sanity Gate failed. These jobs did not succeed:"
+            printf '%s\n' "$bad"
+            exit 1
+          fi
+          echo "All EoSim sanity jobs succeeded."
+
+  # ════════ Was simulation-test.yml ═════════════════════════════════════════
+
+  # From simulation-test.yml's pull_request trigger (same `simulation`
+  # output as above):
+  # A change to this file tests itself; see the note in eosim-sanity.yml.
+
+  # Was simulation-test.yml.
+  simulate:
+    name: Simulate (${{ matrix.platform }})
+    needs: [approval, changes]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'schedule' && github.event.schedule == '0 3 * * *') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","simulation-test"]'), inputs.only)) || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && needs.changes.outputs.simulation == 'true'))
+    permissions:
+      contents: read
+    concurrency:
+      group: simulation-test-simulate-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}-${{ strategy.job-index }}
+      cancel-in-progress: false
+    env: &simulation-test-env
+      # Was simulation-test.yml's workflow-level env; every job from that
+      # file uses this block (YAML alias).
+      #
+      # A SHA, not a tag, because EoSim's tag names do not identify their
+      # contents: the v1.5.0 tag installs a dist declaring 3.0.1, and the v3.0.1
+      # tag ships an __init__ claiming 2.0.0. This commit is what v1.5.0 resolved
+      # to on 2026-09-03; switch back to a tag once EoSim's tags mean something.
+      EOSIM_COMMIT: "7dec3460cba76083b6645eb4a867e39aa2af97df"   # v1.5.0 as of 2026-09-03
+      # What that commit's pyproject.toml declares to pip; asserted by the
+      # install-eosim composite action.
+      EOSIM_EXPECTED_DIST: "3.0.1"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - x86_64-linux
+          - arm64-linux
+          - riscv64-linux
+          - stm32f4
+          - raspi4
+          - esp32
+          - nrf52
+          - vexpress-a9
+          - sifive_u
+          - imx8m
+          - jetson-nano
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Install EoSim (pinned)
+        uses: ./.github/actions/install-eosim
+        with:
+          commit: ${{ env.EOSIM_COMMIT }}
+          expected-dist: ${{ env.EOSIM_EXPECTED_DIST }}
+      - name: Validate platform
+        run: eosim list
+      - name: Run simulation
+        run: eosim run ${{ matrix.platform }} --headless --timeout 15
+      - name: Run platform tests
+        run: eosim test ${{ matrix.platform }}
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: sim-${{ matrix.platform }}
+          path: out/
+          retention-days: 7
+
+  # Was simulation-test.yml.
+  cross-platform:
+    name: Cross-Platform (${{ matrix.os }})
+    needs: [approval, changes]
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && ((github.event_name == 'schedule' && github.event.schedule == '0 3 * * *') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","simulation-test"]'), inputs.only)) || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && needs.changes.outputs.simulation == 'true'))
+    permissions:
+      contents: read
+    concurrency:
+      group: simulation-test-cross-platform-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}-${{ strategy.job-index }}
+      cancel-in-progress: false
+    env: *simulation-test-env
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Install EoSim (pinned)
+        uses: ./.github/actions/install-eosim
+        with:
+          commit: ${{ env.EOSIM_COMMIT }}
+          expected-dist: ${{ env.EOSIM_EXPECTED_DIST }}
+      - name: Validate all platforms
+        # shell: bash -- the cross-platform matrix includes
+        # windows-latest, where the runner default is pwsh and the bash
+        # below is not valid. Same fix as eosim-sanity.yml; this file
+        # needed it too and the first two runs only reached it after the
+        # earlier blockers were cleared.
+        shell: bash
+        run: eosim list && eosim doctor
+
+  # Was simulation-test.yml.
+  simulation-test-sanity-gate:
+    name: Simulation Gate
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && always()
+      && ((github.event_name == 'schedule' && github.event.schedule == '0 3 * * *') || (github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","simulation-test"]'), inputs.only)) || ((github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && needs.changes.outputs.simulation == 'true'))
+    permissions:
+      contents: read
+    concurrency:
+      group: simulation-test-simulation-test-sanity-gate-${{ github.ref }}${{ github.event_name == 'pull_request_review' && github.event.review.state != 'approved' && format('-review-{0}', github.run_id) || '' }}
+      cancel-in-progress: false
+    env: *simulation-test-env
+    needs: [simulate, cross-platform, approval, changes]
+    runs-on: ubuntu-latest
+    steps:
+      # Iterates toJSON(needs) rather than naming one dependency: the
+      # previous body tested `simulate` alone and then printed "All
+      # simulation tests passed", which it would also do with all three
+      # cross-platform legs red. Same guards as eosim-sanity's gate; both
+      # should become a call to eos#121's ci-gate-check.sh once that lands.
+      - name: Every job in this workflow must have succeeded
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RESULTS:-}" ] || [ "$RESULTS" = "null" ]; then
+            echo "::error::gate received no results to check"
+            exit 1
+          fi
+          printf '%s\n' "$RESULTS"
+          bad=$(printf '%s' "$RESULTS" | jq -r '
+            to_entries[]
+            | select(.value.result != "success")
+            | "  \(.key): \(.value.result)"')
+          if [ -n "$bad" ]; then
+            echo "::error::Simulation Gate failed. These jobs did not succeed:"
+            printf '%s\n' "$bad"
+            exit 1
+          fi
+          echo "All simulation jobs succeeded."
+
+  # ════════ Was cross-repo-dispatch.yml ═════════════════════════════════════
+
+  # Was cross-repo-dispatch.yml.
+  notify-dependents:
+    name: Trigger dependent repos
+    needs: approval
+    if: >-
+      needs.approval.outputs.approved == 'true'
+      && (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch to dependents
+        env:
+          GH_TOKEN: ${{ secrets.CROSS_REPO_PAT }}
+        run: |
+          echo "========================================"
+          echo "  Cross-Repo CI Dispatch"
+          echo "  Source: eos @ ${{ github.sha }}"
+          echo "========================================"
+          for repo in eboot eai eni ebuild eipc eApps eosim EoStudio; do
+            echo "Dispatching to $repo..."
+            gh api repos/embeddedos-org/$repo/dispatches \
+              -X POST -f event_type=dependency-update \
+              -f client_payload[source]=eos \
+              -f client_payload[sha]=${{ github.sha }} \
+              -f client_payload[ref]=${{ github.ref }} 2>&1 || echo "  (dispatch to $repo skipped — may need PAT)"
+          done
+          echo "All dispatches sent"
