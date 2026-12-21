@@ -396,6 +396,26 @@ static void test_subscribe_family(void)
           "SUBSCRIBE into a too-small buffer is rejected");
     CHECK(eos_mqtt_encode_unsubscribe(buf, 6, 7, "eos/temp") == -1,
           "UNSUBSCRIBE into a too-small buffer is rejected");
+
+    /* '#' must be the last level and '+' a whole level (MQTT-4.7.1-2, -3). */
+    static const char *const bad_filters[] = {
+        "a/#/b", "a#", "#/a", "a+/b", "+a", "a/+b", "a/b+"
+    };
+    for (size_t i = 0; i < sizeof(bad_filters) / sizeof(bad_filters[0]); i++) {
+        CHECK(eos_mqtt_encode_subscribe(buf, sizeof(buf), 7, bad_filters[i], 1)
+                  == -1, bad_filters[i]);
+        CHECK(eos_mqtt_encode_unsubscribe(buf, sizeof(buf), 7, bad_filters[i])
+                  == -1, bad_filters[i]);
+    }
+    static const char *const good_filters[] = {
+        "#", "a/#", "/#", "+", "+/b", "a/+", "a/+/c", "+/+/#"
+    };
+    for (size_t i = 0; i < sizeof(good_filters) / sizeof(good_filters[0]); i++) {
+        CHECK(eos_mqtt_encode_subscribe(buf, sizeof(buf), 7, good_filters[i], 1)
+                  > 0, good_filters[i]);
+        CHECK(eos_mqtt_encode_unsubscribe(buf, sizeof(buf), 7, good_filters[i])
+                  > 0, good_filters[i]);
+    }
 }
 
 static void test_ping_and_disconnect(void)
