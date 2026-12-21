@@ -177,7 +177,7 @@ int eos_raid_rebuild(EosRaidArray *arr, int failed_id, int spare_id) {
     arr->disks[failed_id].state = EOS_DISK_SPARE;
     arr->rebuilding = 0;
     arr->rebuild_pct = 100;
-    arr->degraded = 0;
+    (void)eos_raid_check_health(arr);  /* another disk may still be failed */
     return 0;
 }
 

@@ -71,11 +71,27 @@ static void test_raid6_capacity_small_array(void)
     ASSERT(arr.usable_capacity == 2000, "four disks: two disks of data");
 }
 
+/* RAID 6 survives two failures. Rebuilding one of them leaves the other. */
+static void test_raid_rebuild_keeps_degraded_for_second_failure(void)
+{
+    printf("test_raid_rebuild_keeps_degraded_for_second_failure:\n");
+    static EosRaidArray arr;
+    eos_raid_init(&arr, EOS_RAID_6, 5);
+    for (int i = 0; i < 5; i++) eos_raid_add_disk(&arr, 1000, "d");
+    eos_raid_remove_disk(&arr, 0);
+    eos_raid_remove_disk(&arr, 1);
+    ASSERT(eos_raid_rebuild(&arr, 0, 3) == 0, "first failure rebuilt");
+    ASSERT(arr.degraded == 1, "still degraded: disk 1 is failed");
+    ASSERT(eos_raid_rebuild(&arr, 1, 4) == 0, "second failure rebuilt");
+    ASSERT(arr.degraded == 0, "healthy once no disk is failed");
+}
+
 int main(void)
 {
     printf("=== EoS Datacenter Tests ===\n\n");
     test_raid_rebuild_rejects_bad_ids();
     test_raid6_capacity_small_array();
+    test_raid_rebuild_keeps_degraded_for_second_failure();
     printf("\n%d/%d assertions passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
