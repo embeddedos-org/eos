@@ -137,6 +137,7 @@ static void clean_fixture(void)
     remove_tree_best_effort(ESCAPE_DIR, "payload");
     snprintf(p, sizeof(p), "%s/%s", APPS_DIR, GOOD_ID);
     remove_tree_best_effort(p, GOOD_NAME);
+    remove_tree_best_effort(APPS_DIR "/.eapp_db", GOOD_NAME);
     remove_tree_best_effort(APPS_DIR, ".eapp_db");
 }
 
@@ -267,6 +268,23 @@ TEST(test_install_refuses_dot_and_dotdot)
     write_eapp_with_strings("..", GOOD_ID);
     ASSERT(eos_pkg_install(&db, EAPP_PATH) != 0);
     ASSERT(db.count == 0);
+}
+
+/* APPS_DIR/.eapp_db is the package database. A package with that id was
+ * installed as a directory there, so no later save could open the file. */
+TEST(test_install_refuses_the_database_file_name)
+{
+    static const char *const ids[] = { ".eapp_db", ".EAPP_DB" };
+    for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); i++) {
+        eapp_db_t db;
+        fresh_db(&db);
+        write_eapp_with_strings(GOOD_NAME, ids[i]);
+
+        ASSERT(eos_pkg_install(&db, EAPP_PATH) != 0);
+        ASSERT(db.count == 0);
+        ASSERT(!path_exists(APPS_DIR "/.eapp_db/" GOOD_NAME));
+        ASSERT(eos_pkg_verify(EAPP_PATH) != 0);
+    }
 }
 
 /* A leading '-' is refused with the rest of the name rule: names are path
@@ -511,6 +529,7 @@ int main(void)
     run_test_install_refuses_dot_and_dotdot();
     run_test_install_refuses_shell_metacharacters_in_package_id();
     run_test_install_refuses_a_leading_dash();
+    run_test_install_refuses_the_database_file_name();
     run_test_unterminated_name_fields_are_refused();
     run_test_empty_name_fields_are_refused();
     run_test_update_refuses_a_bad_package_id_before_looking_it_up();
