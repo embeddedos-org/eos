@@ -874,11 +874,20 @@ int eos_pkg_install(eapp_db_t *db, const char *eapp_path)
         snprintf(res_file, EAPP_MAX_PATH, "%s%cdata.bin",
                  res_path, EOS_PATH_SEP);
         FILE *fres = fopen(res_file, "wb");
-        if (fres) {
-            if (fwrite(res_data, 1, hdr.resources_size, fres) != hdr.resources_size)
-                fprintf(stderr, "eos-pkg: warning -- short write on resources\n");
-            fclose(fres);
+        if (!fres) {
+            fprintf(stderr, "eos-pkg: cannot create resources '%s'\n", res_file);
+            free(res_data);
+            free(binary_data);
+            return -1;
         }
+        if (fwrite(res_data, 1, hdr.resources_size, fres) != hdr.resources_size) {
+            fprintf(stderr, "eos-pkg: failed to write resources\n");
+            fclose(fres);
+            free(res_data);
+            free(binary_data);
+            return -1;
+        }
+        fclose(fres);
     }
 
     free(res_data);

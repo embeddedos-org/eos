@@ -301,6 +301,29 @@ TEST(test_verify_and_install_refuse_resources_over_the_cap)
     ASSERT(!path_exists(APPS_DIR "/" GOOD_ID "/" GOOD_NAME));
 }
 
+/* A binary named "resources" occupies the path of the resources directory,
+ * so the blob cannot be written. Install must say so, not report success. */
+TEST(test_install_fails_when_resources_cannot_be_written)
+{
+    static const uint8_t res[4] = { 1, 2, 3, 4 };
+    eapp_db_t db;
+    fresh_db(&db);
+    write_eapp_caps("resources", GOOD_ID, 0, T2_MSG, (uint32_t)sizeof(T2_MSG),
+                    res, (uint32_t)sizeof(res), 0, 0);
+    int rc = eos_pkg_install(&db, EAPP_PATH);
+    remove(APPS_DIR "/" GOOD_ID "/resources");
+    ASSERT(rc != 0);
+    ASSERT(db.count == 0);
+
+    /* The control: the same blob beside an ordinary binary name. */
+    fresh_db(&db);
+    write_eapp_caps(GOOD_NAME, GOOD_ID, 0, T2_MSG, (uint32_t)sizeof(T2_MSG),
+                    res, (uint32_t)sizeof(res), 0, 0);
+    ASSERT(eos_pkg_install(&db, EAPP_PATH) == 0);
+    ASSERT(db.count == 1);
+    ASSERT(path_exists(APPS_DIR "/" GOOD_ID "/resources/data.bin"));
+}
+
 TEST(test_run_refuses_a_package_with_an_unenforceable_capability)
 {
     /* The defect as found, stated as a test: a genuinely signed package
@@ -407,6 +430,7 @@ int main(void)
     run_test_payload_size_bound_refuses_over_cap();
     run_test_verify_and_install_refuse_a_binary_over_the_cap();
     run_test_verify_and_install_refuse_resources_over_the_cap();
+    run_test_install_fails_when_resources_cannot_be_written();
     run_test_run_refuses_a_package_with_an_unenforceable_capability();
     run_test_run_refuses_unknown_capability_bits();
     run_test_run_refuses_every_defined_capability();
