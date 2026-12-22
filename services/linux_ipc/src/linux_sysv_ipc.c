@@ -146,6 +146,11 @@ int eos_semctl(int semid, int semnum, int cmd, eos_semun_t arg) {
 
 #include "eos/multicore.h"
 
+/* The largest count a kernel semaphore takes: eos_sem_create() keeps the
+ * count in an int32_t and refuses a larger maximum. Asking for UINT32_MAX
+ * made every semaphore here fail to create. */
+#define IPC_SEM_COUNT_MAX ((uint32_t)INT32_MAX)
+
 /* ============================================================
  * Internal tables
  * ============================================================ */
@@ -526,7 +531,7 @@ int eos_semget(eos_key_t key, int nsems, int semflg) {
     e->perm  = (uint16_t)(semflg & 0x1FF);
 
     for (int i = 0; i < nsems; i++) {
-        if (eos_sem_create(&e->sems[i], 0, UINT32_MAX) == EOS_KERN_OK) {
+        if (eos_sem_create(&e->sems[i], 0, IPC_SEM_COUNT_MAX) == EOS_KERN_OK) {
             e->sem_valid[i] = true;
         } else {
             for (int j = 0; j < i; j++) {
@@ -560,10 +565,12 @@ int eos_semop(int semid, eos_sembuf_t *sops, size_t nsops) {
                 }
             }
         } else if (op < 0) {
-            int16_t abs_op = (int16_t)(-op);
+            /* int32_t: -(-32768) does not fit an int16_t, and wrapped back
+             * to -32768 made this loop take nothing. */
+            int32_t abs_op = -(int32_t)op;
             uint32_t timeout = (sops[i].sem_flg & EOS_IPC_NOWAIT) ?
                                EOS_NO_WAIT : EOS_WAIT_FOREVER;
-            for (int16_t j = 0; j < abs_op; j++) {
+            for (int32_t j = 0; j < abs_op; j++) {
                 if (eos_sem_wait(e->sems[num], timeout) != EOS_KERN_OK) {
                     return -1;
                 }
@@ -623,7 +630,7 @@ int eos_semctl(int semid, int semnum, int cmd, eos_semun_t arg) {
         eos_sem_delete(e->sems[semnum]);
         e->sem_valid[semnum] = false;
         if (eos_sem_create(&e->sems[semnum], (uint32_t)arg.val,
-                           UINT32_MAX) == EOS_KERN_OK) {
+                           IPC_SEM_COUNT_MAX) == EOS_KERN_OK) {
             e->sem_valid[semnum] = true;
             return 0;
         }
@@ -649,7 +656,7 @@ int eos_semctl(int semid, int semnum, int cmd, eos_semun_t arg) {
                 e->sem_valid[i] = false;
             }
             if (eos_sem_create(&e->sems[i], (uint32_t)arg.array[i],
-                               UINT32_MAX) == EOS_KERN_OK) {
+                               IPC_SEM_COUNT_MAX) == EOS_KERN_OK) {
                 e->sem_valid[i] = true;
             } else {
                 return -1;
