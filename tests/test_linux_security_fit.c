@@ -99,11 +99,48 @@ static void test_ima_paths_that_do_not_fit_are_refused(void) {
     CHECK(strcmp(ima.key_file, path) == 0);
 }
 
+/* The table must describe the hash device `veritysetup format` built: its
+ * data block count, the random salt it chose, and a hash tree that starts
+ * after the one-block superblock. The table said 0 blocks, salt "-" and
+ * hash start 0, so the kernel mapped nothing and every hash mismatched. */
+static void test_dmverity_table_matches_format_output(void) {
+    static const char out[] =
+        "VERITY header information for hash.img\n"
+        "UUID:            \t3f0c5a8e-1111-2222-3333-444455556666\n"
+        "Hash type:       \t1\n"
+        "Data blocks:     \t256\n"
+        "Data block size: \t4096\n"
+        "Hash block size: \t4096\n"
+        "Hash algorithm:  \tsha256\n"
+        "Salt:            \t6f1c0a2b3c4d5e6f\n"
+        "Root hash:      \tabcdef0123456789\n";
+    EosDmVerity dv;
+    char table[1024];
+
+    eos_dmverity_init(&dv);
+    strcpy(dv.data_device, "/dev/sda1");
+    strcpy(dv.hash_device, "/dev/sda2");
+    CHECK(eos_dmverity_parse_format_output(&dv, out) == 0);
+    CHECK(dv.data_blocks == 256);
+    CHECK(strcmp(dv.salt, "6f1c0a2b3c4d5e6f") == 0);
+    CHECK(strcmp(dv.root_hash, "abcdef0123456789") == 0);
+
+    CHECK(eos_dmverity_generate_table(&dv, table, sizeof(table)) == 0);
+    CHECK(strcmp(table, "0 2048 verity 1 /dev/sda1 /dev/sda2 4096 4096 256 1 "
+                        "sha256 abcdef0123456789 6f1c0a2b3c4d5e6f") == 0);
+
+    /* Output without a root hash is a failed format. */
+    eos_dmverity_init(&dv);
+    CHECK(eos_dmverity_parse_format_output(&dv, "Data blocks: 8\n") == -1);
+    CHECK(dv.root_hash[0] == '\0');
+}
+
 int main(void) {
     printf("test_linux_security_fit\n");
     test_selinux_policy_that_does_not_fit_is_refused();
     test_selinux_policy_that_fits_is_stored();
     test_ima_paths_that_do_not_fit_are_refused();
+    test_dmverity_table_matches_format_output();
     if (failures) {
         printf("test_linux_security_fit: %d check(s) failed\n", failures);
         return 1;

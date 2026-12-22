@@ -85,6 +85,9 @@ typedef struct {
 void eos_dmverity_init(EosDmVerity *dv);
 int  eos_dmverity_create(EosDmVerity *dv, const char *image_path,
                          const char *hash_output);
+/* Fill root_hash, salt and data_blocks from the text `veritysetup format`
+ * prints. Returns 0 if a root hash was found, -1 otherwise. */
+int  eos_dmverity_parse_format_output(EosDmVerity *dv, const char *output);
 int  eos_dmverity_generate_table(const EosDmVerity *dv, char *table, size_t table_sz);
 int  eos_dmverity_generate_kernel_params(const EosDmVerity *dv,
                                          char *params, size_t params_sz);
