@@ -28,6 +28,15 @@
 #endif
 #define DEFAULT_CONFIG "eos.yaml"
 
+/* The triple the backends cross-compile for, or NULL for a native build.
+ * eos_toolchain_detect_host() names its toolchain "host" and fills in the
+ * host's triple for display; handing that triple on made the CMake-family
+ * backends pass it as -DCMAKE_TOOLCHAIN_FILE, which CMake rejects ("Could
+ * not find toolchain file"), so every native CMake package failed. */
+static const char *backend_target(const EosToolchain *tc) {
+    return strcmp(tc->name, "host") == 0 ? NULL : tc->target_triple;
+}
+
 static void print_banner(void) {
     printf("\n");
     printf("  _____ ___  ____   ____ _____ ___  ____  \n");
@@ -338,7 +347,7 @@ static int cmd_build(const CliArgs *args) {
     static EosScheduler sched;
     eos_scheduler_init(&sched, &graph);
     sched.build_dir = cfg.workspace.build_dir;
-    sched.toolchain_target = tc.target_triple;
+    sched.toolchain_target = backend_target(&tc);
     sched.packages = &pkgs;
     sched.dry_run = args->dry_run;
     sched.verbose = args->verbose;
@@ -374,7 +383,7 @@ static int cmd_system(const CliArgs *args) {
         static EosScheduler sched;
         eos_scheduler_init(&sched, &graph);
         sched.build_dir = cfg.workspace.build_dir;
-        sched.toolchain_target = tc.target_triple;
+        sched.toolchain_target = backend_target(&tc);
         sched.packages = &pkgs;
         sched.dry_run = args->dry_run;
         sched.parallel_jobs = args->jobs;
@@ -431,7 +440,7 @@ static int cmd_firmware(const CliArgs *args) {
         static EosScheduler sched;
         eos_scheduler_init(&sched, &graph);
         sched.build_dir = cfg.workspace.build_dir;
-        sched.toolchain_target = tc.target_triple;
+        sched.toolchain_target = backend_target(&tc);
         sched.packages = &pkgs;
         sched.dry_run = args->dry_run;
         sched.parallel_jobs = args->jobs;
@@ -494,7 +503,7 @@ static int cmd_hybrid(const CliArgs *args) {
         static EosScheduler sched;
         eos_scheduler_init(&sched, &graph);
         sched.build_dir = cfg.workspace.build_dir;
-        sched.toolchain_target = tc.target_triple;
+        sched.toolchain_target = backend_target(&tc);
         sched.packages = &pkgs;
         sched.dry_run = args->dry_run;
         sched.parallel_jobs = args->jobs;

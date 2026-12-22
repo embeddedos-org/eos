@@ -643,6 +643,13 @@ if(TARGET eos)
     set_tests_properties(eos_cli_version PROPERTIES
         PASS_REGULAR_EXPRESSION "EoS v${_eos_version_re} "
     )
+
+    # --- eos_cli_native_build: no toolchain.target means no toolchain file ---
+    add_test(NAME eos_cli_native_build
+        COMMAND ${CMAKE_COMMAND}
+            -DEOS=$<TARGET_FILE:eos>
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli_native_build
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/check_cli_native_build.cmake)
 endif()
 
 # --- eos_include_guards: no two headers share an include guard ---
