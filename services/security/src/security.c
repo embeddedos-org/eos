@@ -183,6 +183,11 @@ int eos_keystore_add(EosKeyStore *ks, const char *id, EosKeyType type,
     if (ks->count >= EOS_KEY_MAX_KEYS) return -1;
     if (strlen(id) >= EOS_KEY_MAX_ID) return -1;
     if (len > sizeof(ks->keys[0].data)) return -1;
+    /* eos_keystore_dump() indexes a table by type: only EosKeyType values.
+     * Compared as int so a negative value is caught whatever type the
+     * compiler gives the enum. */
+    if ((int)type < (int)EOS_KEY_AES128 || (int)type > (int)EOS_KEY_ECC_P384)
+        return -1;
 
     EosKeyEntry *e = &ks->keys[ks->count];
     strncpy(e->id, id, EOS_KEY_MAX_ID - 1);

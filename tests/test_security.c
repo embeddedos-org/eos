@@ -117,6 +117,20 @@ TEST(test_keystore_multiple_keys) {
     ASSERT(eos_keystore_find(&ks, "aes256-key")->type == EOS_KEY_AES256);
 }
 
+TEST(test_keystore_refuses_unknown_type) {
+    /* eos_keystore_dump() names a key by indexing a six-entry table with
+     * its type. add() stored any value, so a type outside EosKeyType made
+     * dump read past the table and print through a stray pointer. */
+    EosKeyStore ks;
+    eos_keystore_init(&ks, NULL);
+    uint8_t key_data[16] = {0};
+    ASSERT(eos_keystore_add(&ks, "bad", (EosKeyType)(EOS_KEY_ECC_P384 + 1),
+                            key_data, 16) == -1);
+    ASSERT(eos_keystore_add(&ks, "neg", (EosKeyType)-1, key_data, 16) == -1);
+    ASSERT(ks.count == 0);
+    ASSERT(eos_keystore_add(&ks, "p384", EOS_KEY_ECC_P384, key_data, 16) == 0);
+}
+
 TEST(test_acl_allow_deny) {
     EosAcl acl;
     eos_acl_init(&acl);
@@ -216,13 +230,14 @@ int main(void) {
     run_test_keystore_rejects_overlong_id();
     run_test_keystore_not_found();
     run_test_keystore_multiple_keys();
+    run_test_keystore_refuses_unknown_type();
     run_test_acl_allow_deny();
     run_test_acl_default_deny();
     run_test_acl_wildcard();
     run_test_acl_last_match_wins();
     run_test_acl_rejects_overlong_fields();
     run_test_acl_overlong_allow_does_not_grant_prefix();
-    tests_run = 13;
+    tests_run = 14;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
