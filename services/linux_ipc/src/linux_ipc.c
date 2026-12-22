@@ -455,6 +455,11 @@ int eos_unix_accept(int fd, eos_sockaddr_un_t *addr) {
 int eos_unix_connect(int fd, const eos_sockaddr_un_t *addr) {
     if (!valid_fd(fd) || !addr) return -1;
     if (fd_table[fd].type != FD_TYPE_UNIX_SOCK) return -1;
+    /* Only a socket that is not yet connected or listening may connect
+     * (EISCONN / EINVAL in connect(2)). Queuing it on the listener again
+     * gave the server a second connection to the same client. */
+    if (fd_table[fd].state != SOCK_STATE_INIT &&
+        fd_table[fd].state != SOCK_STATE_BOUND) return -1;
 
     int bi = find_bind_entry(addr->sun_path);
     if (bi < 0) return -1;
