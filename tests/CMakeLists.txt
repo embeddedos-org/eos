@@ -177,6 +177,18 @@ if(NOT MSVC)
     add_test(NAME test_linux_ipc_recv_len COMMAND test_linux_ipc_recv_len)
 endif()
 
+# --- test_linux_ipc_send_empty: an empty send on a stream sends nothing ---
+# #includes the emulation source: eos_linux_ipc is off by default. Not MSVC:
+# nothing builds this layer there yet.
+if(NOT MSVC)
+    add_executable(test_linux_ipc_send_empty test_linux_ipc_send_empty.c)
+    target_include_directories(test_linux_ipc_send_empty PRIVATE
+        ${EoS_SOURCE_DIR}/services/linux_ipc/include)
+    target_link_libraries(test_linux_ipc_send_empty PRIVATE eos_kernel eos_hal)
+    add_test(NAME test_linux_ipc_send_empty COMMAND test_linux_ipc_send_empty)
+    set_tests_properties(test_linux_ipc_send_empty PROPERTIES TIMEOUT 30)
+endif()
+
 # --- test_crypto: SHA-256, CRC32 ---
 add_executable(test_crypto test_crypto.c)
 target_link_libraries(test_crypto PRIVATE eos_crypto)
