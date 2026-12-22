@@ -297,6 +297,29 @@ static void test_sleep_and_timer_take_64bit_timespec(void) {
     printf("[PASS] sleep and timers take the 64-bit timespec\n");
 }
 
+/* A new timer is disarmed, so the old_value timer_settime() hands back for
+ * it is all zero. timer_create() reused a deleted timer's slot without
+ * clearing its spec, and reported the deleted timer's settings. */
+static void test_new_timer_reports_disarmed_old_value(void) {
+    timer_t id;
+    assert(timer_create(CLOCK_MONOTONIC, NULL, &id) == 0);
+    struct itimerspec spec = { .it_interval = { .tv_sec = 3, .tv_nsec = 0 },
+                               .it_value = { .tv_sec = 3, .tv_nsec = 0 } };
+    assert(timer_settime(id, 0, &spec, NULL) == 0);
+    assert(timer_delete(id) == 0);
+
+    timer_t id2;
+    assert(timer_create(CLOCK_MONOTONIC, NULL, &id2) == 0);
+    assert(id2 == id);                      /* the same slot, reused */
+    struct itimerspec old;
+    memset(&old, 0xA5, sizeof(old));
+    assert(timer_settime(id2, 0, NULL, &old) == 0);
+    assert(old.it_value.tv_sec == 0 && old.it_value.tv_nsec == 0);
+    assert(old.it_interval.tv_sec == 0 && old.it_interval.tv_nsec == 0);
+    assert(timer_delete(id2) == 0);
+    printf("[PASS] a new timer reports a disarmed old_value\n");
+}
+
 int main(void) {
     test_timespec_is_64_bit();
     test_rtc_2038_boundary();
@@ -306,6 +329,7 @@ int main(void) {
     test_clock_gettime_full_tick_range();
     test_timespec_beyond_tick_range();
     test_sleep_and_timer_take_64bit_timespec();
+    test_new_timer_reports_disarmed_old_value();
     printf("All test_posix_time tests passed.\n");
     return 0;
 }
