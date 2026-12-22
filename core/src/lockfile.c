@@ -84,6 +84,20 @@ static char *lf_trim(char *s) {
     return s;
 }
 
+/* fgets() returns a line longer than the buffer in pieces, and the next piece
+ * would be parsed as a line of its own: the tail of a long comment became a
+ * setting. Returns 0 for a line that fits, 1 after consuming the rest of an
+ * over-long comment (skip it), and -1 for any other over-long line. Same rule
+ * as eos_config_load(). */
+static int lf_long_line(char *line, size_t size, FILE *fp) {
+    if (strlen(line) != size - 1 || strchr(line, '\n')) return 0;
+    int c = fgetc(fp);
+    if (c == '\n' || c == EOF) return 0;
+    if (lf_trim(line)[0] != '#') return -1;
+    while (c != '\n' && c != EOF) c = fgetc(fp);
+    return 1;
+}
+
 EosResult eos_lockfile_load(EosLockfile *lock, const char *path) {
     FILE *fp = fopen(path, "r");
     if (!fp) return EOS_ERR_NOT_FOUND;
@@ -94,6 +108,14 @@ EosResult eos_lockfile_load(EosLockfile *lock, const char *path) {
     int entry_idx = -1;
 
     while (fgets(line, sizeof(line), fp)) {
+        int lng = lf_long_line(line, sizeof(line), fp);
+        if (lng > 0) continue;
+        if (lng < 0) {
+            fclose(fp);
+            EOS_ERROR("A line of %s is longer than %zu characters",
+                      path, sizeof(line) - 1);
+            return EOS_ERR_OVERFLOW;
+        }
         char *nl = strchr(line, '\n');
         if (nl) *nl = '\0';
         nl = strchr(line, '\r');
