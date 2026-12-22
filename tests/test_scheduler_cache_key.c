@@ -180,6 +180,95 @@ static int test_no_hash_still_keys_and_toolchain_separates(void)
     printf("[PASS]\n"); \
 } while (0)
 
+/* A backend that succeeds without doing anything. */
+static EosResult cd_configure(EosBackend *self, const char *src,
+                              const char *build, const char *tc,
+                              const EosPackage *pkg)
+{
+    (void)self; (void)src; (void)build; (void)tc; (void)pkg;
+    return EOS_OK;
+}
+
+static EosResult cd_build(EosBackend *self, const char *build, int jobs)
+{
+    (void)self; (void)build; (void)jobs;
+    return EOS_OK;
+}
+
+static EosResult cd_install(EosBackend *self, const char *build,
+                            const char *install)
+{
+    (void)self; (void)build; (void)install;
+    return EOS_OK;
+}
+
+static int cd_dir_exists(const char *path)
+{
+    struct stat st;
+    return stat(path, &st) == 0;
+}
+
+static void cd_remove_tree(void)
+{
+#ifdef _WIN32
+    (void)system("if exist test_sched_cachedir rmdir /s /q test_sched_cachedir");
+#else
+    (void)system("rm -rf test_sched_cachedir");
+#endif
+}
+
+/* eos_scheduler_execute() re-initialised sched->cache to
+ * "<build_dir>/../cache" on every run, so a cache directory the caller had
+ * set -- eos build sets workspace.cache_dir -- was overwritten and never
+ * used. */
+static int test_configured_cache_dir_is_used(void)
+{
+    static EosPackageSet set;
+    static EosGraph graph;
+    static EosBackend be;
+    EosScheduler sched;
+
+    cd_remove_tree();
+    MKDIR("test_sched_cachedir");
+    MKDIR("test_sched_cachedir/build");
+
+    memset(&be, 0, sizeof(be));
+    strncpy(be.name, "cachedir-fake", EOS_MAX_NAME - 1);
+    be.type = EOS_BUILD_CMAKE;
+    be.configure = cd_configure;
+    be.build = cd_build;
+    be.install = cd_install;
+    eos_backend_registry_init();
+    eos_backend_register(&be);
+
+    memset(&set, 0, sizeof(set));
+    strcpy(set.packages[0].name, "cdpkg");
+    strcpy(set.packages[0].version, "1.0");
+    set.packages[0].build_type = EOS_BUILD_CMAKE;
+    strcpy(set.packages[0].src_dir, "test_sched_cachedir/src");
+    strcpy(set.packages[0].build_dir, "test_sched_cachedir/pkg");
+    set.count = 1;
+
+    ASSERT(eos_package_build_graph(&set, &graph) == EOS_OK);
+    eos_scheduler_init(&sched, &graph);
+    sched.build_dir = "test_sched_cachedir/build";
+    sched.packages = &set;
+    eos_cache_init(&sched.cache, "test_sched_cachedir/custom");
+
+    EosResult first = eos_scheduler_execute(&sched);
+    int used_custom = cd_dir_exists("test_sched_cachedir/custom");
+    int used_derived = cd_dir_exists("test_sched_cachedir/cache");
+    EosResult second = eos_scheduler_execute(&sched);
+    int cached = sched.cached_count;
+    cd_remove_tree();
+
+    ASSERT(first == EOS_OK && second == EOS_OK);
+    ASSERT(used_custom);
+    ASSERT(!used_derived);
+    ASSERT(cached == 1);
+    return 0;
+}
+
 int main(void)
 {
     printf("=== EoS: scheduler cache-key tests ===\n\n");
@@ -188,6 +277,7 @@ int main(void)
     RUN(test_hash_still_separates_packages_at_the_reserve_boundary);
     RUN(test_key_is_produced_and_stable_for_every_option_count);
     RUN(test_no_hash_still_keys_and_toolchain_separates);
+    RUN(test_configured_cache_dir_is_used);
 
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
