@@ -30,6 +30,18 @@ static int auth_accept(const uint8_t digest[32], const uint8_t *sig,
     return 0;
 }
 
+/* Records the signature apply() hands the authenticator. */
+static uint8_t g_auth_sig[EOS_OTA_MAX_SIGNATURE_LEN];
+static size_t g_auth_sig_len;
+static int auth_record_sig(const uint8_t digest[32], const uint8_t *sig,
+                           size_t sig_len, void *ctx) {
+    (void)digest; (void)ctx;
+    g_auth_calls++;
+    g_auth_sig_len = sig_len;
+    if (sig && sig_len <= sizeof(g_auth_sig)) memcpy(g_auth_sig, sig, sig_len);
+    return 0;
+}
+
 static int auth_reject(const uint8_t digest[32], const uint8_t *sig,
                        size_t sig_len, void *ctx) {
     (void)digest; (void)sig; (void)sig_len; (void)ctx;
@@ -496,6 +508,54 @@ static void test_ota_rollback_floor(void) {
     printf("[PASS] ota rollback floor\n");
 }
 
+/* Everything else in eos_ota_source_t is copied by begin(); the signature
+ * must be too. The download outlives the call that started it, and a
+ * signature the caller has since reused or freed is not the one the update
+ * came with: the authenticator would judge other bytes, or freed memory. */
+static void test_ota_authenticator_sees_the_signature_given_to_begin(void) {
+    eos_ota_init();
+    uint8_t fw[48]; memset(fw, 0x3C, sizeof(fw));
+    uint8_t hash[32]; sha256_of(fw, sizeof(fw), hash);
+    install_ram_writer();
+
+    uint8_t sig[64]; memset(sig, 0x5A, sizeof(sig));
+    eos_ota_source_t src; memset(&src, 0, sizeof(src));
+    src.expected_size = sizeof(fw);
+    src.version_code = 2;
+    memcpy(src.expected_sha256, hash, 32);
+    src.signature = sig;
+    src.signature_len = sizeof(sig);
+    assert(eos_ota_begin(&src) == 0);
+    memset(sig, 0x00, sizeof(sig));          /* the caller reuses its buffer */
+
+    assert(eos_ota_write_chunk(fw, sizeof(fw)) == 0);
+    assert(eos_ota_finish() == 0);
+    assert(eos_ota_verify() == 0);
+    assert(eos_ota_set_authenticator(auth_record_sig, NULL) == 0);
+    g_auth_sig_len = 0;
+    assert(eos_ota_apply() == 0);
+    assert(g_auth_sig_len == 64);
+    for (size_t i = 0; i < 64; i++) assert(g_auth_sig[i] == 0x5A);
+    eos_ota_set_authenticator(NULL, NULL);
+    eos_ota_deinit();
+
+    /* A signature too long to keep is refused before anything changes. */
+    eos_ota_init();
+    static uint8_t big[EOS_OTA_MAX_SIGNATURE_LEN + 1];
+    src.signature = big;
+    src.signature_len = sizeof(big);
+    assert(eos_ota_begin(&src) == -1);
+    eos_ota_status_t st;
+    assert(eos_ota_get_status(&st) == 0);
+    assert(st.state == EOS_OTA_STATE_IDLE);
+    /* Nor is a length with no bytes behind it. */
+    src.signature = NULL;
+    src.signature_len = 8;
+    assert(eos_ota_begin(&src) == -1);
+    eos_ota_deinit();
+    printf("[PASS] ota authenticator sees the signature given to begin\n");
+}
+
 int main(void) {
     printf("=== EoS OTA Tests ===\n");
     test_ota_init();
@@ -515,6 +575,7 @@ int main(void) {
     test_ota_apply_refuses_unpersisted_chunks();
     test_ota_writer_failure_blocks_apply();
     test_ota_rollback_floor();
-    printf("=== ALL OTA TESTS PASSED (17/17) ===\n");
+    test_ota_authenticator_sees_the_signature_given_to_begin();
+    printf("=== ALL OTA TESTS PASSED (18/18) ===\n");
     return 0;
 }

@@ -18,7 +18,9 @@ static struct {
     uint32_t         total_size;
     uint8_t          expected_hash[32];
     uint8_t          actual_hash[32];
-    const uint8_t   *signature;
+    /* A copy, not the source's pointer: the download outlives the begin()
+     * call, and apply() must judge the signature the update came with. */
+    uint8_t          signature[EOS_OTA_MAX_SIGNATURE_LEN];
     size_t           signature_len;
     int              in_progress;
     int              integrity_ok;   /* bytes received hash to expected_hash */
@@ -62,6 +64,10 @@ int eos_ota_check_update(const eos_ota_source_t *source, bool *available) {
 
 int eos_ota_begin(const eos_ota_source_t *source) {
     if (!g_ota.initialized || !source || g_ota.in_progress) return -1;
+    /* Checked before anything changes: a refused begin() leaves the slots
+     * as they were. */
+    if (source->signature_len > sizeof(g_ota.signature)) return -1;
+    if (source->signature_len > 0 && !source->signature) return -1;
     g_ota.update_slot = (g_ota.active_slot == EOS_OTA_SLOT_A) ? EOS_OTA_SLOT_B : EOS_OTA_SLOT_A;
     /* The slot is about to be overwritten: it stops being a rollback or
      * set_active_slot() target now, not when the new image is applied. */
@@ -75,7 +81,8 @@ int eos_ota_begin(const eos_ota_source_t *source) {
     g_ota.in_progress = 1;
     memcpy(g_ota.expected_hash, source->expected_sha256, 32);
     memset(g_ota.actual_hash, 0, sizeof(g_ota.actual_hash));
-    g_ota.signature = source->signature;
+    if (source->signature_len > 0)
+        memcpy(g_ota.signature, source->signature, source->signature_len);
     g_ota.signature_len = source->signature_len;
     g_ota.update_version_code = source->version_code;
     memcpy(g_ota.update_version, source->version, sizeof(g_ota.update_version));
@@ -166,7 +173,8 @@ int eos_ota_apply(void) {
     if (g_ota.auth_cb) {
         /* The authenticator is given the digest this service computed, never
          * the one the update declared. */
-        if (g_ota.auth_cb(g_ota.actual_hash, g_ota.signature,
+        if (g_ota.auth_cb(g_ota.actual_hash,
+                          g_ota.signature_len ? g_ota.signature : NULL,
                           g_ota.signature_len, g_ota.auth_ctx) != 0) {
             g_ota.authenticated = 0;
             return -1;
