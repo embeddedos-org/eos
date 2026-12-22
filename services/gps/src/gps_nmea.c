@@ -14,6 +14,8 @@
 int eos_gps_parse_gprmc(const char *nmea, eos_gps_data_t *data) {
     if (!nmea || !data) return -1;
     if (strncmp(nmea, "$GPRMC", 6) != 0) return -1;
+    /* A sentence corrupted on the wire must not become a fix. */
+    if (!eos_gps_nmea_checksum_ok(nmea)) return -3;
     
     char buf[128];
     strncpy(buf, nmea, sizeof(buf)-1);

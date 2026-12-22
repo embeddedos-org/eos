@@ -60,6 +60,38 @@ static inline bool eos_gps_coord_from_nmea(double raw, double max_raw,
     return true;
 }
 
+static inline int eos_gps_hex_nibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+/**
+ * Check the "*hh" checksum of an NMEA 0183 sentence.
+ *
+ * The checksum is the XOR of every character between the leading '$'
+ * and the '*', written as two hex digits; only a line terminator may
+ * follow it. A sentence that carries no '*' has no checksum to check
+ * and passes, so sources that omit it keep working; one that carries
+ * a checksum must match it, so a sentence corrupted on the wire is not
+ * taken as a fix. Both NMEA parsers use this one helper.
+ *
+ * @param s Sentence starting with '$'.
+ * @return true if there is no checksum or it matches, false otherwise.
+ */
+static inline bool eos_gps_nmea_checksum_ok(const char *s) {
+    unsigned char sum = 0;
+    const char *p = s + 1;              /* after '$' */
+    while (*p && *p != '*') sum ^= (unsigned char)*p++;
+    if (*p != '*') return true;         /* no checksum carried */
+    int hi = eos_gps_hex_nibble(p[1]);
+    int lo = (hi < 0) ? -1 : eos_gps_hex_nibble(p[2]);
+    if (lo < 0) return false;
+    if (p[3] != '\0' && p[3] != '\r' && p[3] != '\n') return false;
+    return sum == (unsigned char)((hi << 4) | lo);
+}
+
 #ifdef __cplusplus
 }
 #endif

@@ -7,6 +7,8 @@
 int eos_gps_parse_gga(const char *nmea, eos_gps_data_t *out_data) {
     if (!nmea || !out_data) return -1;
     if (strncmp(nmea, "$GPGGA", 6) != 0) return -2; // Not a GPGGA sentence
+    /* A sentence corrupted on the wire must not become a fix. */
+    if (!eos_gps_nmea_checksum_ok(nmea)) return -4;
 
     char buf[128];
     strncpy(buf, nmea, sizeof(buf) - 1);
