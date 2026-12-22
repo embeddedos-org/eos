@@ -84,6 +84,35 @@ int main(void)
     remove(path);
     assert(lines == 2);
 
+    /* A module filter on a name longer than the stored 31 characters
+     * applies to that module, and setting it again updates the same
+     * entry instead of taking another slot. */
+    {
+        const char *long_mod = "a_module_name_longer_than_31_characters";
+        eos_log_set_output(EOS_LOG_OUTPUT_UART);
+        eos_log_set_level(EOS_LOG_TRACE);
+
+        eos_log_set_module_level(long_mod, EOS_LOG_ERROR);
+        g_uart_len = 0;
+        g_uart[0] = '\0';
+        eos_log_module(EOS_LOG_WARN, long_mod, "filtered");
+        assert(g_uart_len == 0);
+        eos_log_module(EOS_LOG_ERROR, long_mod, "kept");
+        assert(strstr(g_uart, "kept") != NULL);
+
+        /* 20 more sets of the same name must not use up the 16 slots, so a
+         * filter on another module still takes effect afterwards. */
+        for (int i = 0; i < 20; i++)
+            eos_log_set_module_level(long_mod, EOS_LOG_ERROR);
+        eos_log_set_module_level("hal", EOS_LOG_ERROR);
+        g_uart_len = 0;
+        g_uart[0] = '\0';
+        eos_log_module(EOS_LOG_WARN, "hal", "filtered");
+        assert(g_uart_len == 0);
+
+        eos_log_set_level(EOS_LOG_INFO);
+    }
+
     printf("test_log: all checks passed\n");
     return 0;
 }
