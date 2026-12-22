@@ -442,6 +442,25 @@ TEST(test_ota_url_check_accepts_url_characters) {
     ASSERT(ota.local_path[0] != '\0');
 }
 
+/* RFC 3986 section 3.1: a scheme is case-insensitive, so HTTPS:// and
+ * Http:// name the same resource as https:// and http://. The check
+ * compared the scheme case-sensitively and refused them before the fetch
+ * started. */
+TEST(test_ota_url_check_accepts_a_scheme_in_any_case) {
+    const char *urls[] = {
+        "HTTPS://example.invalid/fw.bin",
+        "Http://example.invalid/fw.bin",
+        "hTtPs://example.invalid/fw.bin",
+    };
+    for (size_t i = 0; i < sizeof(urls) / sizeof(urls[0]); i++) {
+        EosOtaUpdate ota;
+        eos_ota_update_init(&ota);
+        ASSERT(eos_ota_set_source(&ota, urls[i], NULL) == 0);
+        (void)eos_ota_download(&ota);
+        ASSERT(ota.local_path[0] != '\0');
+    }
+}
+
 /* A URL longer than the url field used to be cut to fit and accepted: the
  * prefix is still an http(s) URL, so download would fetch a different
  * resource than the one asked for. */
@@ -825,6 +844,7 @@ int main(void) {
     run_test_storage_rejects_a_key_that_does_not_fit();
     run_test_ota_download_refuses_a_url_that_is_not_an_http_url();
     run_test_ota_url_check_accepts_url_characters();
+    run_test_ota_url_check_accepts_a_scheme_in_any_case();
     run_test_ota_set_source_rejects_a_url_that_does_not_fit();
     run_test_ota_set_source_rejects_a_hash_that_does_not_fit();
     run_test_ota_install_copies_the_file_and_runs_nothing();

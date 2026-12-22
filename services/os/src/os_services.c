@@ -177,12 +177,24 @@ int eos_ota_set_source(EosOtaUpdate *ota, const char *url,
  * local file, and it cannot smuggle a control character into a log line.
  */
 
+/* Nonzero if url starts with prefix, comparing ASCII letters without regard
+ * to case. */
+static int starts_with_nocase(const char *url, const char *prefix) {
+    for (; *prefix; url++, prefix++) {
+        unsigned char u = (unsigned char)*url, c = (unsigned char)*prefix;
+        if (u >= 'A' && u <= 'Z') u = (unsigned char)(u - 'A' + 'a');
+        if (u != c) return 0;
+    }
+    return 1;
+}
+
 static int url_is_fetchable(const char *url) {
     /* RFC 3986: unreserved, reserved (gen-delims and sub-delims), and %. */
     static const char extra[] = "-._~:/?#[]@!$&'()*+,;=%";
     const unsigned char *p;
     if (!url) return 0;
-    if (strncmp(url, "https://", 8) != 0 && strncmp(url, "http://", 7) != 0) return 0;
+    /* RFC 3986 section 3.1: the scheme is case-insensitive. */
+    if (!starts_with_nocase(url, "https://") && !starts_with_nocase(url, "http://")) return 0;
     for (p = (const unsigned char *)url; *p; p++) {
         if (*p <= 0x20 || *p >= 0x7F) return 0;
         if (!((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'z') ||
