@@ -510,6 +510,8 @@ int eos_semget(eos_key_t key, int nsems, int semflg) {
             if ((semflg & EOS_IPC_CREAT) && (semflg & EOS_IPC_EXCL)) {
                 return -1;
             }
+            /* More semaphores than the set has (EINVAL in semget(2)). */
+            if (nsems > sem_table[i].nsems) return -1;
             return i;
         }
     }
@@ -517,6 +519,9 @@ int eos_semget(eos_key_t key, int nsems, int semflg) {
     if (!(semflg & EOS_IPC_CREAT) && key != EOS_IPC_PRIVATE) {
         return -1;
     }
+    /* nsems 0 means "any size" when finding a set; a new one needs at
+     * least one semaphore (EINVAL in semget(2)). */
+    if (nsems == 0) return -1;
 
     int slot = -1;
     for (int i = 0; i < EOS_SYSV_SEM_MAX; i++) {
