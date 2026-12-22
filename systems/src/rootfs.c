@@ -25,6 +25,9 @@ static void mkdirs(const char *base, const char *sub) {
     MKDIR(path);
 }
 
+/* Every file below is read by the target's Linux userland, so it is opened
+ * in binary mode: in text mode a Windows host turns each '\n' into "\r\n",
+ * and the target reads "#!/bin/sh\r" and a login shell of "/bin/sh\r". */
 EosResult eos_system_build_rootfs(EosSystem *sys) {
     EOS_INFO("Building rootfs: %s", sys->rootfs_dir);
 
@@ -47,7 +50,7 @@ EosResult eos_system_build_rootfs(EosSystem *sys) {
     /* Create /etc/hostname */
     char path[EOS_MAX_PATH];
     snprintf(path, sizeof(path), "%s%setc%shostname", sys->rootfs_dir, PATH_SEP, PATH_SEP);
-    FILE *fp = fopen(path, "w");
+    FILE *fp = fopen(path, "wb");
     if (fp) {
         fprintf(fp, "%s\n", sys->hostname);
         fclose(fp);
@@ -55,7 +58,7 @@ EosResult eos_system_build_rootfs(EosSystem *sys) {
 
     /* Create /etc/fstab */
     snprintf(path, sizeof(path), "%s%setc%sfstab", sys->rootfs_dir, PATH_SEP, PATH_SEP);
-    fp = fopen(path, "w");
+    fp = fopen(path, "wb");
     if (fp) {
         fprintf(fp, "# EoS auto-generated fstab\n");
         fprintf(fp, "proc      /proc  proc   defaults  0  0\n");
@@ -69,7 +72,7 @@ EosResult eos_system_build_rootfs(EosSystem *sys) {
     switch (sys->init_system) {
     case EOS_INIT_BUSYBOX:
         snprintf(path, sizeof(path), "%s%setc%sinittab", sys->rootfs_dir, PATH_SEP, PATH_SEP);
-        fp = fopen(path, "w");
+        fp = fopen(path, "wb");
         if (fp) {
             fprintf(fp, "::sysinit:/etc/init.d/rcS\n");
             fprintf(fp, "::respawn:-/bin/sh\n");
@@ -79,7 +82,7 @@ EosResult eos_system_build_rootfs(EosSystem *sys) {
         }
         snprintf(path, sizeof(path), "%s%setc%sinit.d%srcS",
                  sys->rootfs_dir, PATH_SEP, PATH_SEP, PATH_SEP);
-        fp = fopen(path, "w");
+        fp = fopen(path, "wb");
         if (fp) {
             fprintf(fp, "#!/bin/sh\n");
             fprintf(fp, "mount -t proc proc /proc\n");
@@ -106,7 +109,7 @@ EosResult eos_system_build_rootfs(EosSystem *sys) {
 
     /* Create /etc/passwd and /etc/group */
     snprintf(path, sizeof(path), "%s%setc%spasswd", sys->rootfs_dir, PATH_SEP, PATH_SEP);
-    fp = fopen(path, "w");
+    fp = fopen(path, "wb");
     if (fp) {
         fprintf(fp, "root:x:0:0:root:/root:/bin/sh\n");
         fprintf(fp, "nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n");
@@ -114,7 +117,7 @@ EosResult eos_system_build_rootfs(EosSystem *sys) {
     }
 
     snprintf(path, sizeof(path), "%s%setc%sgroup", sys->rootfs_dir, PATH_SEP, PATH_SEP);
-    fp = fopen(path, "w");
+    fp = fopen(path, "wb");
     if (fp) {
         fprintf(fp, "root:x:0:\n");
         fprintf(fp, "nogroup:x:65534:\n");

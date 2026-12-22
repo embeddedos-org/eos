@@ -182,6 +182,41 @@ static void test_config_load_hybrid(void) {
     assert(strcmp(cfg.toolchain.rtos_target, "arm-none-eabi") == 0);
 }
 
+/* The rootfs files are read by the target's Linux userland, which takes
+ * '\r' literally: "#!/bin/sh\r" is an interpreter that does not exist and a
+ * passwd shell of "/bin/sh\r" cannot log in. Built on a Windows host they
+ * must still end their lines with '\n' alone. */
+static void test_rootfs_files_have_lf_line_endings(void) {
+    static EosSystem sys;
+    memset(&sys, 0, sizeof(sys));
+    strncpy(sys.rootfs_dir, "test_rootfs_lf", EOS_MAX_PATH - 1);
+    strncpy(sys.hostname, "eos-test", EOS_MAX_NAME - 1);
+    sys.init_system = EOS_INIT_BUSYBOX;
+
+    assert(eos_system_build_rootfs(&sys) == EOS_OK);
+
+    const char *files[] = {
+        "test_rootfs_lf/etc/hostname", "test_rootfs_lf/etc/fstab",
+        "test_rootfs_lf/etc/inittab",  "test_rootfs_lf/etc/init.d/rcS",
+        "test_rootfs_lf/etc/passwd",   "test_rootfs_lf/etc/group",
+    };
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        FILE *fp = fopen(files[i], "rb");
+        assert(fp != NULL);
+        int c, newlines = 0, carriage_returns = 0;
+        while ((c = fgetc(fp)) != EOF) {
+            if (c == '\n') newlines++;
+            if (c == '\r') carriage_returns++;
+        }
+        fclose(fp);
+        if (carriage_returns != 0)
+            printf("\n    %s has %d CR byte(s)\n    ", files[i], carriage_returns);
+        assert(newlines > 0);
+        assert(carriage_returns == 0);
+        remove(files[i]);
+    }
+}
+
 int main(void) {
     printf("\n=== EoS Firmware Tests ===\n\n");
 
@@ -196,6 +231,7 @@ int main(void) {
     TEST(test_firmware_graph_node);
     TEST(test_config_load_rtos);
     TEST(test_config_load_hybrid);
+    TEST(test_rootfs_files_have_lf_line_endings);
 
     printf("\n=== Results: %d/%d passed ===\n\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
