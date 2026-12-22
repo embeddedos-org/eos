@@ -33,6 +33,18 @@ static char *trim(char *s) {
     return s;
 }
 
+/* Step past a UTF-8 byte order mark at the start of the file. Windows tools
+ * add one by default (PowerShell 5.1's Out-File, `>` and Set-Content
+ * -Encoding utf8), and left in place it became part of the first key, so a
+ * file starting "project:" lost its whole project section. */
+static void skip_utf8_bom(FILE *fp) {
+    unsigned char bom[3];
+    if (fread(bom, 1, sizeof(bom), fp) != sizeof(bom) ||
+        memcmp(bom, "\xEF\xBB\xBF", sizeof(bom)) != 0) {
+        rewind(fp);
+    }
+}
+
 static int indent_level(const char *line) {
     int n = 0;
     while (line[n] == ' ') n++;
@@ -137,6 +149,7 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
      * init's memset would orphan it (#148 Step 2a lifetime contract). */
     if (cfg->options_table) eos_config_dispose(cfg);
     eos_config_init(cfg);
+    skip_utf8_bom(fp);
 
     char line[1024];
     Section section = SEC_NONE;

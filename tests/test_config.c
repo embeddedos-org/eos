@@ -122,6 +122,37 @@ static void test_config_load(void) {
     remove("test_eos.yaml");
 }
 
+/* PowerShell 5.1's Out-File, `>` and Set-Content -Encoding utf8 all start a
+ * file with a UTF-8 byte order mark. An eos.yaml written that way must load
+ * the same as one without: the mark is not part of the first key. */
+static void test_config_load_utf8_bom(void) {
+    printf("test_config_load_utf8_bom:\n");
+    static EosConfig cfg;
+
+    FILE *fp = fopen("test_eos_bom.yaml", "wb");
+    if (!fp) {
+        printf("  SKIP: cannot create test config file\n");
+        return;
+    }
+    fputs("\xEF\xBB\xBFproject:\r\n", fp);
+    fputs("  name: bom-project\r\n", fp);
+    fputs("  version: 2.0.0\r\n", fp);
+    fputs("toolchain:\r\n", fp);
+    fputs("  target: arm-none-eabi\r\n", fp);
+    fclose(fp);
+
+    EosResult res = eos_config_load(&cfg, "test_eos_bom.yaml");
+    ASSERT(res == EOS_OK, "BOM config loads");
+    ASSERT(strcmp(cfg.project.name, "bom-project") == 0,
+           "project name parsed after a UTF-8 BOM");
+    ASSERT(strcmp(cfg.project.version, "2.0.0") == 0,
+           "project version parsed after a UTF-8 BOM");
+    ASSERT(strcmp(cfg.toolchain.target, "arm-none-eabi") == 0,
+           "later sections still parse after a UTF-8 BOM");
+
+    remove("test_eos_bom.yaml");
+}
+
 static void test_config_missing_file(void) {
     printf("test_config_missing_file:\n");
     static EosConfig cfg;
@@ -570,6 +601,7 @@ int main(void) {
 
     test_config_init();
     test_config_load();
+    test_config_load_utf8_bom();
     test_package_after_dependencies();
     test_dependencies_after_build();
     test_package_keys_after_sub_blocks();
