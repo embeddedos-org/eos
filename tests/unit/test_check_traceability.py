@@ -40,6 +40,20 @@ def test_na_test_case_appears_in_skipped(tmp_path):
     assert any("REQ-099" in entry[0] for entry in result.skipped_entries)
 
 
+def test_non_file_test_case_appears_in_skipped(tmp_path):
+    """A test_case that names no file ('CI 3 platforms', as REQ-015 does in
+    the real matrix) is not checked, so the report must list it as skipped.
+    It was neither validated nor reported: the requirement vanished from the
+    report, while the same kind of source entry was listed."""
+    rows = [TraceabilityRow(
+        req_id="REQ-098", requirement="Some req", design_doc="",
+        source_file="—", test_case="CI 3 platforms", release="v1.0",
+        line_number=4,
+    )]
+    result = validate_references(rows, str(tmp_path))
+    assert ("REQ-098", "test: CI 3 platforms", 4) in result.skipped_entries
+
+
 def test_report_survives_a_console_that_cannot_encode_its_symbols(tmp_path):
     """The report's status symbols (U+2705 and friends) are not in cp1252,
     which is what a Windows console or pipe uses: printing them raised

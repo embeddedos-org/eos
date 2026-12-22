@@ -166,6 +166,12 @@ def validate_references(
             result.skipped_entries.append(
                 (row.req_id, "test: (none specified)", row.line_number)
             )
+        elif not test_files:
+            # Names something other than a file (e.g. "CI 3 platforms"):
+            # nothing was checked, so say so, as for a source entry.
+            result.skipped_entries.append(
+                (row.req_id, f"test: {row.test_case}", row.line_number)
+            )
 
     return result
 
