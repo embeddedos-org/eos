@@ -118,7 +118,12 @@ void eos_secureboot_dump(const EosSecureBoot *sb) {
 
 int eos_firmware_sign(EosSignedFirmware *sf, const char *fw_path,
                       const char *key_path, const char *output_path) {
+    /* Check before the copies below: strncpy() from NULL is undefined and
+     * crashed, where the same inputs to eos_secureboot_verify_image()
+     * fail with -1. */
+    if (!sf) return -1;
     memset(sf, 0, sizeof(*sf));
+    if (!fw_path || !key_path || !output_path) return -1;
     strncpy(sf->input_path, fw_path, sizeof(sf->input_path) - 1);
     strncpy(sf->key_path, key_path, sizeof(sf->key_path) - 1);
     strncpy(sf->output_path, output_path, sizeof(sf->output_path) - 1);
