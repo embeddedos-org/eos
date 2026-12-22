@@ -125,7 +125,11 @@ void eos_bmc_dump(const EosBmc *bmc) {
 /* ==== RAID ==== */
 
 int eos_raid_init(EosRaidArray *arr, EosRaidLevel level, int disk_count) {
+    /* An out-of-range level used to be stored as given: eos_raid_dump()
+     * then indexed its name table with it. The struct is still cleared, so a
+     * caller that ignores the -1 holds an empty array, not stack garbage. */
     memset(arr, 0, sizeof(*arr));
+    if ((unsigned)level > (unsigned)EOS_RAID_10) return -1;
     arr->level = level;
     arr->stripe_size_kb = 64;
     (void)disk_count;
@@ -323,7 +327,10 @@ void eos_health_dump(const EosHealthMonitor *hm) {
 /* ==== Load Balancer ==== */
 
 int eos_lb_init(EosLoadBalancer *lb, EosLbAlgorithm algo) {
+    /* An unknown algorithm matches no case in eos_lb_select(), which then
+     * never picks a backend, and eos_lb_dump() reads past its name table. */
     memset(lb, 0, sizeof(*lb));
+    if ((unsigned)algo > (unsigned)EOS_LB_IP_HASH) return -1;
     lb->algorithm = algo;
     return 0;
 }
@@ -477,6 +484,8 @@ int eos_qos_init(EosQosManager *qm, uint32_t bandwidth_kbps) {
 int eos_qos_add_queue(EosQosManager *qm, const char *name, EosQosType type,
                       uint32_t priority, uint32_t rate_kbps, uint32_t burst_kb) {
     if (qm->count >= EOS_QOS_MAX_QUEUES) return -1;
+    /* eos_qos_dump() indexes its name table with the type. */
+    if ((unsigned)type > (unsigned)EOS_QOS_WEIGHTED_FAIR) return -1;
     EosQosQueue *q = &qm->queues[qm->count++];
     strncpy(q->name, name, 31);
     q->type = type; q->priority = priority;
@@ -522,7 +531,9 @@ void eos_qos_dump(const EosQosManager *qm) {
 /* ==== Failover ==== */
 
 int eos_failover_init(EosFailoverCluster *fc, EosFailoverMode mode, uint32_t timeout_ms) {
+    /* eos_failover_dump() indexes its name table with the mode. */
     memset(fc, 0, sizeof(*fc));
+    if ((unsigned)mode > (unsigned)EOS_FAILOVER_N_PLUS_ONE) return -1;
     fc->mode = mode;
     fc->timeout_ms = timeout_ms;
     fc->primary_idx = -1;
