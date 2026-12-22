@@ -39,6 +39,14 @@ for _ in $(seq $((limit * 10))); do
     kill -0 "$pid" 2>/dev/null || break
     sleep 0.1
 done
+# QEMU can print its last lines and exit between the text check and the
+# liveness check above, so read the log once more before deciding there was
+# no verdict.
+if [ -z "$verdict" ]; then
+    if seen_bad; then verdict=fail
+    elif grep -qF -- "$expect" "$log"; then verdict=pass
+    fi
+fi
 if [ "$verdict" = pass ]; then
     sleep 2
     seen_bad && verdict=fail
