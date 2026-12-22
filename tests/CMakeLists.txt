@@ -189,6 +189,18 @@ if(NOT MSVC)
     set_tests_properties(test_linux_ipc_sem_create PROPERTIES TIMEOUT 30)
 endif()
 
+# --- test_linux_ipc_semop_atomic: a failed semop changes nothing ---
+# #includes the emulation source: eos_linux_ipc is off by default. Not MSVC:
+# nothing builds this layer there yet.
+if(NOT MSVC)
+    add_executable(test_linux_ipc_semop_atomic test_linux_ipc_semop_atomic.c)
+    target_include_directories(test_linux_ipc_semop_atomic PRIVATE
+        ${EoS_SOURCE_DIR}/services/linux_ipc/include)
+    target_link_libraries(test_linux_ipc_semop_atomic PRIVATE eos_kernel eos_hal)
+    add_test(NAME test_linux_ipc_semop_atomic COMMAND test_linux_ipc_semop_atomic)
+    set_tests_properties(test_linux_ipc_semop_atomic PROPERTIES TIMEOUT 30)
+endif()
+
 # --- test_crypto: SHA-256, CRC32 ---
 add_executable(test_crypto test_crypto.c)
 target_link_libraries(test_crypto PRIVATE eos_crypto)

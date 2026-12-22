@@ -552,11 +552,41 @@ int eos_semop(int semid, eos_sembuf_t *sops, size_t nsops) {
 
     sysv_sem_entry_t *e = &sem_table[semid];
 
+    /* semop(2) applies all of the operations or none of them. Check the
+     * whole list before changing anything: every sem_num must name a
+     * semaphore of the set, and an IPC_NOWAIT operation that could not be
+     * done at its turn, given the operations before it, fails the call
+     * here rather than after the earlier operations took effect. The check
+     * stops at the first operation that would wait: what happens after a
+     * wait depends on other tasks, so it cannot be known in advance. */
+    for (size_t i = 0; i < nsops; i++) {
+        if (sops[i].sem_num >= e->nsems || !e->sem_valid[sops[i].sem_num])
+            return -1;
+    }
+    int32_t val[EOS_SYSV_SEM_NSEMS_MAX];
+    for (uint16_t n = 0; n < e->nsems; n++) {
+        val[n] = (int32_t)eos_sem_get_count(e->sems[n]);
+    }
+    for (size_t i = 0; i < nsops; i++) {
+        uint16_t num = sops[i].sem_num;
+        int32_t  op  = sops[i].sem_op;
+        bool     nowait = (sops[i].sem_flg & EOS_IPC_NOWAIT) != 0;
+
+        /* A post past the largest count is refused (ERANGE in semop(2)). */
+        if (op > 0 && val[num] > INT32_MAX - op) return -1;
+        bool     can_do = (op > 0) || (op < 0 && val[num] >= -op) ||
+                          (op == 0 && val[num] == 0);
+
+        if (!can_do) {
+            if (nowait) return -1;
+            break;
+        }
+        val[num] += op;
+    }
+
     for (size_t i = 0; i < nsops; i++) {
         uint16_t num = sops[i].sem_num;
         int16_t  op  = sops[i].sem_op;
-
-        if (num >= e->nsems || !e->sem_valid[num]) return -1;
 
         if (op > 0) {
             for (int16_t j = 0; j < op; j++) {
