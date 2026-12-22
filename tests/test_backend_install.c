@@ -147,6 +147,72 @@ static void test_cargo_install_copies_executables(void) {
     assert(file_exists(expected));
 }
 
+/* The scheduler configures with a source and a separate build directory,
+ * then builds with the build directory only. cargo_build pointed cargo at
+ * <build>/Cargo.toml, which never exists: the manifest is in the source
+ * directory, where cargo_configure had just found it. A fake cargo on PATH
+ * records the arguments it was given. */
+static void test_cargo_build_uses_source_manifest(void) {
+    EosBackend b;
+    char cwd[1024], bindir[2100], tool[2200], log[2100], src[1024], build[1024];
+    char toml[1100], script[4400], path_env[8192], saved_path[4096], line[2048];
+
+    assert(getcwd(cwd, sizeof(cwd)) != NULL);
+    if (!eos_shell_arg_is_safe(cwd)) {
+        printf("SKIP (checkout path is not shell-safe)\n");
+        return;
+    }
+    snprintf(bindir, sizeof(bindir), "%s" PATH_SEP "%s" PATH_SEP "cargo-bin", cwd, g_root);
+    snprintf(log, sizeof(log), "%s" PATH_SEP "%s" PATH_SEP "cargo.log", cwd, g_root);
+    join(src, sizeof(src), g_root, "cargo-src");
+    join(build, sizeof(build), g_root, "cargo-build");
+    make_dirs(build);
+    join(toml, sizeof(toml), src, "Cargo.toml");
+    write_file(toml, "[package]\nname = \"app\"\n");
+#ifdef _WIN32
+    snprintf(tool, sizeof(tool), "%s\\cargo.bat", bindir);
+    snprintf(script, sizeof(script), "@echo %%* > \"%s\"\r\n", log);
+#else
+    char qlog[4300];
+    snprintf(tool, sizeof(tool), "%s/cargo", bindir);
+    assert(shquote(qlog, sizeof(qlog), log));
+    snprintf(script, sizeof(script), "#!/bin/sh\necho \"$@\" > %s\n", qlog);
+#endif
+    write_file(tool, script);
+
+    eos_backend_cargo_init(&b);
+    assert(b.configure(&b, src, build, NULL, NULL) == EOS_OK);
+
+    const char *old_path = getenv("PATH");
+    snprintf(saved_path, sizeof(saved_path), "%s", old_path ? old_path : "");
+#ifdef _WIN32
+    snprintf(path_env, sizeof(path_env), "%s;%s", bindir, saved_path);
+    _putenv_s("PATH", path_env);
+#else
+    snprintf(path_env, sizeof(path_env), "%s:%s", bindir, saved_path);
+    setenv("PATH", path_env, 1);
+#endif
+    EosResult res = b.build(&b, build, 2);
+#ifdef _WIN32
+    _putenv_s("PATH", saved_path);
+#else
+    setenv("PATH", saved_path, 1);
+#endif
+    assert(res == EOS_OK);
+
+    FILE *f = fopen(log, "r");
+    assert(f != NULL);
+    assert(fgets(line, sizeof(line), f) != NULL);
+    fclose(f);
+    assert(strncmp(line, "build ", 6) == 0);
+    /* The manifest that exists, and artifacts where install looks. */
+    assert(strstr(line, "cargo-src") != NULL);
+    assert(strstr(line, "Cargo.toml") != NULL);
+    assert(strstr(line, "--target-dir") != NULL);
+    assert(strstr(line, "cargo-build/target") != NULL ||
+           strstr(line, "cargo-build\\target") != NULL);
+}
+
 /* --- zephyr --- */
 static void test_zephyr_install_missing_artifacts(void) {
     EosBackend b;
@@ -358,6 +424,7 @@ int main(void) {
 
     TEST(test_cargo_install_missing_artifacts);
     TEST(test_cargo_install_copies_executables);
+    TEST(test_cargo_build_uses_source_manifest);
     TEST(test_zephyr_install_missing_artifacts);
     TEST(test_zephyr_install_copies_elf_fallback);
 #ifndef _WIN32
