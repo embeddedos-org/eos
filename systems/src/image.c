@@ -142,8 +142,11 @@ EosResult eos_system_build_image(EosSystem *sys) {
     }
 
     default:
-        EOS_WARN("  Image format %d not yet implemented", sys->image_format);
-        break;
+        /* Nothing is created for this format, so reporting success would
+         * end the build with "System build complete" and no image. */
+        EOS_ERROR("  Image format %d is not supported; no image was created",
+                  sys->image_format);
+        return EOS_ERR_INVALID;
     }
 
     return EOS_OK;
