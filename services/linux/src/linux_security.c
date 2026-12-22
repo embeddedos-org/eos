@@ -317,18 +317,27 @@ int eos_dmverity_create(EosDmVerity *dv, const char *image_path,
     char cmd[2048];
     snprintf(cmd, sizeof(cmd),
              "veritysetup format \"%s\" \"%s\" --hash %s "
-             "--data-block-size %u --hash-block-size %u 2>/dev/null | "
-             "grep 'Root hash' | awk '{print $NF}'",
+             "--data-block-size %u --hash-block-size %u 2>/dev/null",
              image_path, hash_output, dv->hash_algo,
              dv->data_block_size, dv->hash_block_size);
 
+    /* Keep the whole report, not just the root hash: the table also needs
+     * the data block count and the random salt format chose. */
     FILE *proc = popen(cmd, "r");
     if (proc) {
-        if (fgets(dv->root_hash, sizeof(dv->root_hash), proc)) {
-            char *nl = strchr(dv->root_hash, '\n');
-            if (nl) *nl = '\0';
+        char out[2048];
+        size_t len = 0;
+        char line[512];
+        out[0] = '\0';
+        while (fgets(line, sizeof(line), proc)) {
+            size_t n = strlen(line);
+            if (len + n < sizeof(out)) {
+                memcpy(out + len, line, n + 1);
+                len += n;
+            }
         }
         pclose(proc);
+        eos_dmverity_parse_format_output(dv, out);
     }
 
     /* No sha256sum fallback.
@@ -359,9 +368,50 @@ int eos_dmverity_create(EosDmVerity *dv, const char *image_path,
     return dv->root_hash[0] != '\0' ? 0 : -1;
 }
 
+/* Copy the value of the "<key>:" line in `output` (whitespace trimmed) into
+ * dst. Returns 0 if the key was found and the value fits. */
+static int dmverity_field(const char *output, const char *key,
+                          char *dst, size_t dst_sz) {
+    size_t klen = strlen(key);
+    for (const char *p = output; p && *p; ) {
+        const char *eol = strchr(p, '\n');
+        size_t llen = eol ? (size_t)(eol - p) : strlen(p);
+        if (llen > klen && strncmp(p, key, klen) == 0 && p[klen] == ':') {
+            const char *v = p + klen + 1;
+            const char *end = p + llen;
+            while (v < end && isspace((unsigned char)*v)) v++;
+            while (end > v && isspace((unsigned char)end[-1])) end--;
+            size_t vlen = (size_t)(end - v);
+            if (vlen == 0 || vlen >= dst_sz) return -1;
+            memcpy(dst, v, vlen);
+            dst[vlen] = '\0';
+            return 0;
+        }
+        p = eol ? eol + 1 : NULL;
+    }
+    return -1;
+}
+
+int eos_dmverity_parse_format_output(EosDmVerity *dv, const char *output) {
+    if (!dv || !output) return -1;
+    char blocks[32];
+    if (dmverity_field(output, "Data blocks", blocks, sizeof(blocks)) == 0)
+        dv->data_blocks = strtoull(blocks, NULL, 10);
+    if (dmverity_field(output, "Salt", dv->salt, sizeof(dv->salt)) != 0)
+        dv->salt[0] = '\0';
+    if (dmverity_field(output, "Root hash", dv->root_hash,
+                       sizeof(dv->root_hash)) != 0) {
+        dv->root_hash[0] = '\0';
+        return -1;
+    }
+    return 0;
+}
+
+/* hash_start_block is 1: `veritysetup format` writes a superblock in the
+ * first hash block of the hash device and the tree follows it. */
 int eos_dmverity_generate_table(const EosDmVerity *dv, char *table, size_t table_sz) {
     snprintf(table, table_sz,
-             "0 %llu verity 1 %s %s %u %u %llu 0 %s %s %s",
+             "0 %llu verity 1 %s %s %u %u %llu 1 %s %s %s",
              (unsigned long long)(dv->data_blocks * dv->data_block_size / 512),
              dv->data_device, dv->hash_device,
              dv->data_block_size, dv->hash_block_size,
@@ -374,7 +424,7 @@ int eos_dmverity_generate_table(const EosDmVerity *dv, char *table, size_t table
 int eos_dmverity_generate_kernel_params(const EosDmVerity *dv,
                                         char *params, size_t params_sz) {
     snprintf(params, params_sz,
-             "dm-mod.create=\"verity,,,ro,0 %llu verity 1 %s %s %u %u %llu 0 %s %s %s\"",
+             "dm-mod.create=\"verity,,,ro,0 %llu verity 1 %s %s %u %u %llu 1 %s %s %s\"",
              (unsigned long long)(dv->data_blocks * dv->data_block_size / 512),
              dv->data_device, dv->hash_device,
              dv->data_block_size, dv->hash_block_size,
