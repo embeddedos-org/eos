@@ -80,7 +80,7 @@ int eos_selinux_install_to_rootfs(const EosSelinux *se, const char *rootfs_dir) 
     /* Write /etc/selinux/config */
     snprintf(path, sizeof(path), "%s%setc%sselinux%sconfig",
              rootfs_dir, PATH_SEP, PATH_SEP, PATH_SEP);
-    FILE *fp = fopen(path, "w");
+    FILE *fp = fopen(path, "wb");
     if (!fp) return -1;
     const char *mode_str[] = {"disabled", "permissive", "enforcing"};
     fprintf(fp, "SELINUX=%s\n", mode_str[se->mode]);
@@ -197,7 +197,10 @@ int eos_ima_install_to_rootfs(const EosIma *ima, const char *rootfs_dir) {
     /* Write IMA policy */
     snprintf(path, sizeof(path), "%s%setc%sima%spolicy",
              rootfs_dir, PATH_SEP, PATH_SEP, PATH_SEP);
-    FILE *fp = fopen(path, "w");
+    /* Binary mode: the target kernel reads this as a Linux text file, and in
+     * text mode a Windows host would end every rule with "\r\n". The source
+     * policy below is still read in text mode, so a CRLF source comes out LF. */
+    FILE *fp = fopen(path, "wb");
     if (!fp) return -1;
 
     if (ima->policy_file[0]) {
@@ -462,7 +465,7 @@ int eos_kaudit_install_to_rootfs(const EosKaudit *ka, const char *rootfs_dir) {
 }
 
 int eos_kaudit_generate_rules_file(const EosKaudit *ka, const char *output_path) {
-    FILE *fp = fopen(output_path, "w");
+    FILE *fp = fopen(output_path, "wb");
     if (!fp) return -1;
 
     fprintf(fp, "# EoS Linux audit rules\n");
@@ -668,7 +671,10 @@ int eos_busybox_install_to_rootfs(const EosBusybox *bb, const char *rootfs_dir) 
     /* Create /init symlink for initramfs boot */
     char path[1024];
     snprintf(path, sizeof(path), "%s%sinit", rootfs_dir, PATH_SEP);
-    FILE *fp = fopen(path, "w");
+    /* Binary mode, as for every file written into the rootfs: in text mode a
+     * Windows host writes "#!/bin/busybox sh\r\n", and busybox is then asked
+     * for an applet called "sh\r". */
+    FILE *fp = fopen(path, "wb");
     /* An unwritable /init is an initramfs that cannot boot; it was silent. */
     if (!fp) {
         EOS_ERROR("cannot write %s; the initramfs has no /init.", path);

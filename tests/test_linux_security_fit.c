@@ -14,6 +14,13 @@
 
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#define TEST_MKDIR(d) _mkdir(d)
+#else
+#include <sys/stat.h>
+#define TEST_MKDIR(d) mkdir(d, 0755)
+#endif
 
 static int failures;
 
@@ -99,11 +106,61 @@ static void test_ima_paths_that_do_not_fit_are_refused(void) {
     CHECK(strcmp(ima.key_file, path) == 0);
 }
 
+/* Count CR bytes in a file read back in binary mode; -1 if it cannot be
+ * opened or holds no newline at all. */
+static int count_cr(const char *path) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return -1;
+    int c, cr = 0, lf = 0;
+    while ((c = fgetc(fp)) != EOF) {
+        if (c == '\r') cr++;
+        if (c == '\n') lf++;
+    }
+    fclose(fp);
+    return lf ? cr : -1;
+}
+
+/* These files are read by the target's kernel and Linux userland, which take
+ * '\r' literally: "#!/bin/busybox sh\r" asks busybox for an applet called
+ * "sh\r", and "SELINUX=enforcing\r" is not a mode. Installed from a Windows
+ * host they must still end their lines with '\n' alone. */
+static void test_rootfs_files_have_lf_line_endings(void) {
+    TEST_MKDIR("test_lsec_lf");
+    TEST_MKDIR("test_lsec_lf/etc");
+
+    EosSelinux se;
+    eos_selinux_init(&se, EOS_SELINUX_ENFORCING);
+    CHECK(eos_selinux_install_to_rootfs(&se, "test_lsec_lf") == 0);
+    CHECK(count_cr("test_lsec_lf/etc/selinux/config") == 0);
+
+    EosIma ima;
+    eos_ima_init(&ima, EOS_IMA_MEASURE);
+    ima.measure_files = 1;
+    CHECK(eos_ima_install_to_rootfs(&ima, "test_lsec_lf") == 0);
+    CHECK(count_cr("test_lsec_lf/etc/ima/policy") == 0);
+
+    EosKaudit ka;
+    eos_kaudit_init(&ka, EOS_KAUDIT_ENABLED);
+    CHECK(eos_kaudit_generate_rules_file(&ka, "test_lsec_lf/etc/audit.rules") == 0);
+    CHECK(count_cr("test_lsec_lf/etc/audit.rules") == 0);
+
+    EosBusybox bb;
+    eos_busybox_init(&bb);
+    CHECK(eos_busybox_install_to_rootfs(&bb, "test_lsec_lf") == 0);
+    CHECK(count_cr("test_lsec_lf/init") == 0);
+
+    remove("test_lsec_lf/etc/selinux/config");
+    remove("test_lsec_lf/etc/ima/policy");
+    remove("test_lsec_lf/etc/audit.rules");
+    remove("test_lsec_lf/init");
+}
+
 int main(void) {
     printf("test_linux_security_fit\n");
     test_selinux_policy_that_does_not_fit_is_refused();
     test_selinux_policy_that_fits_is_stored();
     test_ima_paths_that_do_not_fit_are_refused();
+    test_rootfs_files_have_lf_line_endings();
     if (failures) {
         printf("test_linux_security_fit: %d check(s) failed\n", failures);
         return 1;
