@@ -15,6 +15,13 @@ void eos_backend_registry_init(void) {
 }
 
 EosResult eos_backend_register(EosBackend *backend) {
+    if (!backend) return EOS_ERR_INVALID;
+    /* Lookup is by name and returns the first match, so a second backend
+     * under a name already taken would be accepted and never found. */
+    if (eos_backend_find(backend->name)) {
+        EOS_ERROR("Backend already registered: %s", backend->name);
+        return EOS_ERR_INVALID;
+    }
     if (g_backend_count >= EOS_MAX_BACKENDS) {
         EOS_ERROR("Backend registry full (max %d)", EOS_MAX_BACKENDS);
         return EOS_ERR_OVERFLOW;
@@ -26,6 +33,7 @@ EosResult eos_backend_register(EosBackend *backend) {
 }
 
 EosBackend *eos_backend_find(const char *name) {
+    if (!name) return NULL;
     for (int i = 0; i < g_backend_count; i++) {
         if (strcmp(g_backends[i]->name, name) == 0) {
             return g_backends[i];

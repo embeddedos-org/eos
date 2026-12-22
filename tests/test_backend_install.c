@@ -351,6 +351,23 @@ static void test_freertos_install_copies_images(void) {
     assert(file_exists(expected));
 }
 
+/* The registry looks backends up by name, so a name must be registered once.
+ * A second backend under a taken name was accepted and then never found, and
+ * a NULL backend was dereferenced. */
+static void test_registry_refuses_null_and_duplicate_name(void) {
+    EosBackend first, second;
+    eos_backend_cmake_init(&first);
+    eos_backend_cmake_init(&second);
+
+    eos_backend_registry_init();
+    assert(eos_backend_register(NULL) == EOS_ERR_INVALID);
+    assert(eos_backend_register(&first) == EOS_OK);
+    assert(eos_backend_register(&second) == EOS_ERR_INVALID);
+    assert(eos_backend_find(first.name) == &first);
+    assert(eos_backend_find(NULL) == NULL);
+    eos_backend_registry_init();
+}
+
 int main(void) {
     snprintf(g_root, sizeof(g_root), "test_backend_install_tmp_%ld", (long)getpid());
     make_dirs(g_root);
@@ -372,6 +389,7 @@ int main(void) {
 #endif
     TEST(test_freertos_install_missing_artifacts);
     TEST(test_freertos_install_copies_images);
+    TEST(test_registry_refuses_null_and_duplicate_name);
 
     printf("backend install: %d/%d passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
