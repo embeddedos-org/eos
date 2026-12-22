@@ -388,13 +388,19 @@ int eos_unix_listen(int fd, int backlog) {
     for (int i = 0; i < EOS_UNIX_BIND_TABLE_MAX; i++) {
         if (bind_table[i].fd == fd) {
             if (!bind_table[i].accept_queue_valid) {
-                if (eos_queue_create(&bind_table[i].accept_queue,
-                                     sizeof(int),
-                                     (uint32_t)backlog) == EOS_KERN_OK) {
-                    bind_table[i].accept_queue_valid = true;
-                } else {
-                    return -1;
+                /* listen(2) caps a large backlog rather than failing. A
+                 * kernel queue has fixed storage, so halve the backlog
+                 * until the accept queue fits; this fails only when no
+                 * queue at all can be had. */
+                uint32_t want = (uint32_t)backlog;
+                int rc;
+                while ((rc = eos_queue_create(&bind_table[i].accept_queue,
+                                              sizeof(int), want)) ==
+                           EOS_KERN_NO_MEMORY && want > 1) {
+                    want /= 2;
                 }
+                if (rc != EOS_KERN_OK) return -1;
+                bind_table[i].accept_queue_valid = true;
             }
             break;
         }
