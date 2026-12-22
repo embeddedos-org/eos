@@ -138,6 +138,12 @@ int eos_dt_parse(EosDeviceTree *dt, const uint8_t *dtb, uint32_t size)
             if (depth >= EOS_DT_MAX_DEPTH) return -1;
             /* One root per tree: a second top-level node would replace it. */
             if (depth == 0 && dt->root) return -1;
+            /* A child its parent has no slot for would sit in nodes[]
+             * but be unreachable by path or walk: refuse the blob, as
+             * for too many nodes, rather than return part of the tree. */
+            if (depth > 0 &&
+                stack[depth - 1]->child_count >= EOS_DT_MAX_CHILDREN)
+                return -1;
 
             EosDtNode *node = &dt->nodes[dt->node_count++];
             memset(node, 0, sizeof(*node));
@@ -149,8 +155,7 @@ int eos_dt_parse(EosDeviceTree *dt, const uint8_t *dtb, uint32_t size)
             } else {
                 EosDtNode *parent = stack[depth - 1];
                 node->parent = parent;
-                if (parent->child_count < EOS_DT_MAX_CHILDREN)
-                    parent->children[parent->child_count++] = node;
+                parent->children[parent->child_count++] = node;
             }
             stack[depth++] = node;
 
@@ -187,27 +192,28 @@ int eos_dt_parse(EosDeviceTree *dt, const uint8_t *dtb, uint32_t size)
                 const char *pname = (const char *)(strings + nameoff);
 
                 EosDtNode *node = stack[depth - 1];
-                if (node->prop_count < EOS_DT_MAX_PROPS) {
-                    EosDtProp *prop = &node->props[node->prop_count++];
-                    dt_copy_str(prop->name, sizeof(prop->name),
-                                (const uint8_t *)pname, pname_len);
+                /* A dropped property -- reg or phandle as easily as any --
+                 * would read later as absent. */
+                if (node->prop_count >= EOS_DT_MAX_PROPS) return -1;
+                EosDtProp *prop = &node->props[node->prop_count++];
+                dt_copy_str(prop->name, sizeof(prop->name),
+                            (const uint8_t *)pname, pname_len);
 
-                    uint32_t clen = (len > EOS_DT_PROP_MAX) ? EOS_DT_PROP_MAX : len;
-                    memcpy(prop->data, structs + pos, clen);
-                    prop->len = clen;
+                uint32_t clen = (len > EOS_DT_PROP_MAX) ? EOS_DT_PROP_MAX : len;
+                memcpy(prop->data, structs + pos, clen);
+                prop->len = clen;
 
-                    /* Cache model and compatible at root level */
-                    if (depth == 1) {
-                        if (strcmp(pname, "model") == 0) {
-                            dt_cache_string_prop(dt->model, sizeof(dt->model), prop);
-                        } else if (strcmp(pname, "compatible") == 0) {
-                            dt_cache_string_prop(dt->compatible,
-                                                 sizeof(dt->compatible), prop);
-                        }
+                /* Cache model and compatible at root level */
+                if (depth == 1) {
+                    if (strcmp(pname, "model") == 0) {
+                        dt_cache_string_prop(dt->model, sizeof(dt->model), prop);
+                    } else if (strcmp(pname, "compatible") == 0) {
+                        dt_cache_string_prop(dt->compatible,
+                                             sizeof(dt->compatible), prop);
                     }
-                    if (strcmp(pname, "phandle") == 0 && prop->len >= 4)
-                        node->phandle = be32(prop->data);
                 }
+                if (strcmp(pname, "phandle") == 0 && prop->len >= 4)
+                    node->phandle = be32(prop->data);
             }
 
             pos += adv;
