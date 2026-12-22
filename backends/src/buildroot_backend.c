@@ -80,7 +80,7 @@ static EosResult buildroot_install(EosBackend *self, const char *build_dir,
 void eos_backend_buildroot_init(EosBackend *b) {
     memset(b, 0, sizeof(*b));
     strncpy(b->name, "buildroot", EOS_MAX_NAME - 1);
-    b->type = EOS_BUILD_KBUILD;
+    b->type = EOS_BUILD_BUILDROOT;
     b->configure = buildroot_configure;
     b->build = buildroot_build;
     b->install = buildroot_install;

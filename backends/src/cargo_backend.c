@@ -81,7 +81,7 @@ static EosResult cargo_clean(EosBackend *self, const char *build_dir) {
 void eos_backend_cargo_init(EosBackend *b) {
     memset(b, 0, sizeof(*b));
     strncpy(b->name, "cargo", EOS_MAX_NAME - 1);
-    b->type = EOS_BUILD_CUSTOM;
+    b->type = EOS_BUILD_CARGO;
     b->configure = cargo_configure;
     b->build = cargo_build;
     b->install = cargo_install;
