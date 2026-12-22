@@ -36,6 +36,7 @@ static bool              stub_run_on_create;   /* models a preempting create */
 static bool              stub_fail_create;     /* models a create that fails */
 static jmp_buf           stub_task_end;
 static bool              stub_in_task;
+static int               stub_last_priority = -1;
 
 static void run_task(void) {
     stub_deleted = -1;
@@ -51,7 +52,8 @@ static void run_task(void) {
 
 int eos_task_create(const char *name, eos_task_func_t entry, void *arg,
                     uint8_t priority, uint32_t stack_size) {
-    (void)name; (void)priority; (void)stack_size;
+    (void)name; (void)stack_size;
+    stub_last_priority = priority;
     if (stub_fail_create) return EOS_KERN_NO_MEMORY;
     stub_entry = entry;
     stub_arg = arg;
@@ -149,6 +151,26 @@ static void test_failed_task_creation_releases_slot(void) {
     PASS("a spawn whose task creation fails leaves the table empty");
 }
 
+/* VxWorks and the EoS kernel both rank 0 highest and 255 lowest (the kernel
+ * runs its idle task at 255). The priority was inverted on the way in, so a
+ * VxWorks priority-0 task ran at the idle task's priority and a priority-255
+ * background task preempted everything. */
+static void test_priority_keeps_its_rank(void) {
+    reset();
+    assert(taskSpawn("tTop", 0, 0, 1024, body, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) != TASK_ID_ERROR);
+    assert(stub_last_priority == 0);
+    assert(taskSpawn("tMid", 100, 0, 1024, body, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) != TASK_ID_ERROR);
+    assert(stub_last_priority == 100);
+    assert(taskSpawn("tLow", 255, 0, 1024, body, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) != TASK_ID_ERROR);
+    assert(stub_last_priority == 255);
+    /* Out-of-range priorities clamp to the nearest end of the scale. */
+    assert(taskSpawn("tNeg", -5, 0, 1024, body, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) != TASK_ID_ERROR);
+    assert(stub_last_priority == 0);
+    assert(taskSpawn("tBig", 300, 0, 1024, body, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) != TASK_ID_ERROR);
+    assert(stub_last_priority == 255);
+    PASS("a VxWorks priority keeps its rank in the kernel (0 highest)");
+}
+
 int main(void) {
     printf("=== vxworks_task ===\n");
     test_returning_entry_ends_its_task();
@@ -156,6 +178,7 @@ int main(void) {
     test_task_that_ends_inside_create_frees_its_slot();
     test_spawn_failure_releases_slot();
     test_failed_task_creation_releases_slot();
+    test_priority_keeps_its_rank();
     printf("=== %d passed ===\n", passed);
     return 0;
 }
