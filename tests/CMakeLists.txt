@@ -177,6 +177,18 @@ if(NOT MSVC)
     add_test(NAME test_linux_ipc_recv_len COMMAND test_linux_ipc_recv_len)
 endif()
 
+# --- test_linux_ipc_listen_backlog: listen caps a large backlog instead of failing ---
+# #includes the emulation source: eos_linux_ipc is off by default. Not MSVC:
+# nothing builds this layer there yet.
+if(NOT MSVC)
+    add_executable(test_linux_ipc_listen_backlog test_linux_ipc_listen_backlog.c)
+    target_include_directories(test_linux_ipc_listen_backlog PRIVATE
+        ${EoS_SOURCE_DIR}/services/linux_ipc/include)
+    target_link_libraries(test_linux_ipc_listen_backlog PRIVATE eos_kernel eos_hal)
+    add_test(NAME test_linux_ipc_listen_backlog COMMAND test_linux_ipc_listen_backlog)
+    set_tests_properties(test_linux_ipc_listen_backlog PROPERTIES TIMEOUT 30)
+endif()
+
 # --- test_crypto: SHA-256, CRC32 ---
 add_executable(test_crypto test_crypto.c)
 target_link_libraries(test_crypto PRIVATE eos_crypto)
