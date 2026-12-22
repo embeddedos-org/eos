@@ -395,6 +395,12 @@ int eos_msgsnd(int msqid, const void *msgp, size_t msgsz, int msgflg) {
     if (!msgp) return -1;
     if (msgsz > EOS_SYSV_MSG_SIZE_MAX) return -1;
 
+    /* mtype MUST be positive (EINVAL in msgsnd(2)): msgrcv() uses 0 to mean
+     * "any type" and a negative type as a bound, so neither names a type. */
+    long mtype;
+    memcpy(&mtype, msgp, sizeof(mtype));
+    if (mtype <= 0) return -1;
+
     uint8_t buf[sizeof(long) + EOS_SYSV_MSG_SIZE_MAX];
     memset(buf, 0, sizeof(buf));
     memcpy(buf, msgp, sizeof(long) + msgsz);
