@@ -117,6 +117,25 @@ TEST(test_keystore_multiple_keys) {
     ASSERT(eos_keystore_find(&ks, "aes256-key")->type == EOS_KEY_AES256);
 }
 
+TEST(test_keystore_refuses_duplicate_id) {
+    /* A second add under an id already in the store used to succeed and
+     * take a slot, but eos_keystore_find() returns the first match: the
+     * new key material could never be looked up, and the caller was told
+     * it had been stored. */
+    EosKeyStore ks;
+    eos_keystore_init(&ks, NULL);
+    uint8_t old_key[16], new_key[16];
+    memset(old_key, 0x11, sizeof(old_key));
+    memset(new_key, 0x22, sizeof(new_key));
+
+    ASSERT(eos_keystore_add(&ks, "fw-key", EOS_KEY_AES128, old_key, 16) == 0);
+    ASSERT(eos_keystore_add(&ks, "fw-key", EOS_KEY_AES128, new_key, 16) == -1);
+    ASSERT(ks.count == 1);
+    const EosKeyEntry *e = eos_keystore_find(&ks, "fw-key");
+    ASSERT(e != NULL);
+    ASSERT(memcmp(e->data, old_key, 16) == 0);
+}
+
 TEST(test_acl_allow_deny) {
     EosAcl acl;
     eos_acl_init(&acl);
@@ -216,13 +235,14 @@ int main(void) {
     run_test_keystore_rejects_overlong_id();
     run_test_keystore_not_found();
     run_test_keystore_multiple_keys();
+    run_test_keystore_refuses_duplicate_id();
     run_test_acl_allow_deny();
     run_test_acl_default_deny();
     run_test_acl_wildcard();
     run_test_acl_last_match_wins();
     run_test_acl_rejects_overlong_fields();
     run_test_acl_overlong_allow_does_not_grant_prefix();
-    tests_run = 13;
+    tests_run = 14;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
