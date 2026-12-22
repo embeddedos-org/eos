@@ -94,8 +94,18 @@ int eos_sem_create(eos_sem_handle_t *out, uint32_t initial, uint32_t max) {
 int eos_sem_wait(eos_sem_handle_t handle, uint32_t timeout_ms) {
     (void)handle; (void)timeout_ms; return stub_sem_wait_rc;
 }
+/* Runs inside eos_sem_post(), as a higher-priority task woken by the post
+ * would. Cleared before it is called, so it runs once. */
+static void   (*stub_on_sem_post)(void) = NULL;
+
 int eos_sem_post(eos_sem_handle_t handle) {
-    (void)handle; stub_sem_posts++; return EOS_KERN_OK;
+    (void)handle; stub_sem_posts++;
+    if (stub_on_sem_post) {
+        void (*hook)(void) = stub_on_sem_post;
+        stub_on_sem_post = NULL;
+        hook();
+    }
+    return EOS_KERN_OK;
 }
 int eos_sem_delete(eos_sem_handle_t handle) {
     (void)handle; stub_sem_deletes++; return EOS_KERN_OK;
@@ -117,6 +127,7 @@ static void reset(void) {
     stub_current = 0;
     stub_preempt_on_create = false;
     stub_last_deleted = -1;
+    stub_on_sem_post = NULL;
 }
 
 /* The six calls that used EINVAL above the old define block: each one is a
@@ -375,6 +386,48 @@ static void test_self_and_yield(void) {
     PASS("pthread_self maps the current task, pthread_yield returns 0");
 }
 
+/* The joiner outranks the finishing thread: the wrapper's post of join_sem
+ * runs it at once, the join frees the slot, and a new detached thread is
+ * created into that slot before the old wrapper resumes. The wrapper then
+ * read entry->detached -- the new thread's -- and freed the new thread's
+ * slot and join semaphore. */
+static void *noop_routine(void *arg) { return arg; }
+static int join_and_create_detached_rc = -1;
+static void join_and_create_detached(void) {
+    eos_task_handle_t finishing = stub_current;
+    stub_current = 1;                              /* the joiner runs */
+    assert(pthread_join(0, NULL) == 0);
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    attr.detach_state = PTHREAD_CREATE_DETACHED;
+    pthread_t t2;
+    stub_task_create_rc = 4;
+    join_and_create_detached_rc = pthread_create(&t2, &attr, noop_routine, NULL);
+    assert(t2 == 0);                               /* the freed slot */
+    stub_current = finishing;
+}
+
+static void test_finishing_thread_leaves_the_next_slot_owner_alone(void) {
+    reset();
+    pthread_t t1;
+    stub_task_create_rc = 3;
+    assert(pthread_create(&t1, NULL, noop_routine, NULL) == 0);
+    assert(t1 == 0);
+    eos_task_func_t entry = stub_entry;
+    void *arg = stub_entry_arg;
+
+    stub_current = 3;
+    stub_on_sem_post = join_and_create_detached;
+    int deletes_before = stub_sem_deletes;
+    entry(arg);                                    /* t1 runs and finishes */
+
+    assert(join_and_create_detached_rc == 0);
+    assert(posix_thread_table[0].active);          /* the new thread's slot */
+    assert(posix_thread_table[0].detached);
+    assert(stub_sem_deletes == deletes_before + 1); /* only t1's, by the join */
+    PASS("a finishing thread leaves its slot's next owner alone");
+}
+
 int main(void) {
     printf("=== EoS POSIX threads tests ===\n");
     test_attr_null_arguments_return_einval();
@@ -394,6 +447,7 @@ int main(void) {
     test_join_returns_the_retval();
     test_join_reports_esrch_when_the_wait_fails();
     test_self_and_yield();
+    test_finishing_thread_leaves_the_next_slot_owner_alone();
     printf("\n=== ALL %d POSIX THREAD TESTS PASSED ===\n", passed);
     return 0;
 }

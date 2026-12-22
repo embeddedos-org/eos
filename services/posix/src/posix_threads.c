@@ -67,10 +67,18 @@ static void posix_thread_wrapper(void *arg) {
 
     entry->retval = entry->start_routine(entry->arg);
 
+    /* Read the detach state before the post. A joiner that outranks this
+     * thread runs inside eos_sem_post(), frees the slot, and the slot can
+     * be handed to a new thread before this one resumes: reading the entry
+     * afterwards read the new thread's state, and a detached newcomer had
+     * its slot and join semaphore freed from under it. Only a detached
+     * thread touches the entry after the post, and nobody joins it. */
+    bool detached = entry->detached;
+
     /* Signal any joiner */
     eos_sem_post(entry->join_sem);
 
-    if (entry->detached) {
+    if (detached) {
         entry->active = false;
         eos_sem_delete(entry->join_sem);
     }
@@ -209,8 +217,10 @@ void pthread_exit(void *retval) {
         if (posix_thread_table[i].active &&
             posix_thread_table[i].eos_handle == cur) {
             posix_thread_table[i].retval = retval;
+            /* Before the post, for the reason given in the wrapper. */
+            bool detached = posix_thread_table[i].detached;
             eos_sem_post(posix_thread_table[i].join_sem);
-            if (posix_thread_table[i].detached) {
+            if (detached) {
                 posix_thread_table[i].active = false;
                 eos_sem_delete(posix_thread_table[i].join_sem);
             }
