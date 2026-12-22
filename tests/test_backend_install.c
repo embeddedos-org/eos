@@ -328,6 +328,35 @@ static void test_nuttx_configure_uses_board_option(void) {
 }
 #endif
 
+/* --- autotools --- */
+/* The scheduler gives every package a source directory and a separate
+ * build directory, then runs `make -C <build>`. autotools_configure ran
+ * ./configure inside the source directory, so the Makefile landed there
+ * and the build step found no Makefile at all. configure has to run in the
+ * build directory (a VPATH build). The fake configure writes its Makefile
+ * into whatever directory it was run in. */
+static void test_autotools_configure_writes_makefile_in_build_dir(void) {
+    EosBackend b;
+    char src[1024], build[1024], tool[1100], mk[1100];
+
+    join(src, sizeof(src), g_root, "autotools-src");
+    join(build, sizeof(build), g_root, "autotools-build");
+    make_dirs(build);
+#ifdef _WIN32
+    join(tool, sizeof(tool), src, "configure.bat");
+    write_file(tool, "@echo all:> Makefile\r\n");
+#else
+    join(tool, sizeof(tool), src, "configure");
+    write_file(tool, "#!/bin/sh\necho 'all:' > Makefile\n");
+#endif
+    eos_backend_autotools_init(&b);
+    assert(b.configure(&b, src, build, NULL, NULL) == EOS_OK);
+    join(mk, sizeof(mk), build, "Makefile");
+    assert(file_exists(mk));
+    join(mk, sizeof(mk), src, "Makefile");
+    assert(!file_exists(mk));
+}
+
 /* --- freertos --- */
 static void test_freertos_install_missing_artifacts(void) {
     EosBackend b;
@@ -370,6 +399,7 @@ int main(void) {
 #ifndef _WIN32
     TEST(test_nuttx_configure_uses_board_option);
 #endif
+    TEST(test_autotools_configure_writes_makefile_in_build_dir);
     TEST(test_freertos_install_missing_artifacts);
     TEST(test_freertos_install_copies_images);
 

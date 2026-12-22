@@ -4,18 +4,53 @@
 
 #include "eos/backend.h"
 #include "eos/shell_cmd.h"
+#include "eos/log.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+#ifdef _WIN32
+#define AT_PATH_SEP "\\"
+#else
+#define AT_PATH_SEP "/"
+#endif
+
+/* An absolute spelling of dir, which configure needs because it is run
+ * from the build directory. Returns 0 if dir does not resolve or the
+ * result does not fit. */
+static int absolute_dir(const char *dir, char *out, size_t out_sz) {
+#ifdef _WIN32
+    return _fullpath(out, dir, out_sz) != NULL;
+#else
+    char resolved[4096];
+    if (!realpath(dir, resolved)) return 0;
+    int n = snprintf(out, out_sz, "%s", resolved);
+    return n >= 0 && (size_t)n < out_sz;
+#endif
+}
 
 static EosResult autotools_configure(EosBackend *self, const char *src_dir,
                                      const char *build_dir, const char *toolchain_file,
                                      const EosPackage *pkg) {
-    (void)self; (void)build_dir;
+    (void)self;
+    /* A VPATH build: configure runs in the build directory, where the
+     * build, install and clean steps run make. Run in the source
+     * directory, it left the Makefile there and `make -C <build>` found
+     * none. */
+    char abs_src[EOS_MAX_PATH], configure[EOS_MAX_PATH];
+    if (!absolute_dir(src_dir, abs_src, sizeof(abs_src))) {
+        EOS_ERROR("Autotools configure: source directory not found: %s", src_dir);
+        return EOS_ERR_NOT_FOUND;
+    }
+    int n = snprintf(configure, sizeof(configure), "%s" AT_PATH_SEP "configure", abs_src);
+    if (n < 0 || (size_t)n >= sizeof(configure)) return EOS_ERR_OVERFLOW;
+
     EosShellCmd cmd;
     eos_shell_cmd_init(&cmd);
     eos_shell_cmd_text(&cmd, "cd ");
-    eos_shell_cmd_arg(&cmd, src_dir);
-    eos_shell_cmd_text(&cmd, " && ./configure");
+    eos_shell_cmd_arg(&cmd, build_dir);
+    eos_shell_cmd_text(&cmd, " && ");
+    eos_shell_cmd_arg(&cmd, configure);
     if (toolchain_file && toolchain_file[0]) {
         eos_shell_cmd_text(&cmd, " --host=");
         eos_shell_cmd_arg(&cmd, toolchain_file);
