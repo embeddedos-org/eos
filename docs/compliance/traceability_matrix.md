@@ -17,7 +17,7 @@
 | REQ-011 | Service lifecycle | service.h API | services/init/src/service.c | test_service.c | v0.1.0 |
 | REQ-012 | Driver hot-plug | driver.h API | drivers/src/driver.c | test_drivers.c | v0.1.0 |
 | REQ-013 | Device tree parsing | devicetree.h API | drivers/devicetree/devicetree.c | — | v0.1.0 |
-| REQ-014 | Secure boot chain | eboot headers | core/eboot/stage0+stage1 | test_bootctl.c | v0.1.0 |
+| REQ-014 | Secure boot chain | security.h secure boot API | services/security/src/security.c | test_security.c:test_secureboot_* | v0.1.0 |
 | REQ-015 | Cross-platform build | CMakeLists.txt | CI workflow | CI 3 platforms | v0.1.0 |
 
 ## Traceability Coverage

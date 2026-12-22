@@ -65,3 +65,12 @@ def test_report_survives_a_console_that_cannot_encode_its_symbols(tmp_path):
     )
     assert proc.returncode == 0, proc.stderr.decode("cp1252", "replace")
     assert b"RESULT: PASS" in proc.stdout
+
+
+def test_repository_matrix_has_no_broken_references():
+    """The matrix this repository ships must pass its own check: every source
+    and test file it names exists."""
+    matrix = REPO_ROOT / "docs" / "compliance" / "traceability_matrix.md"
+    result = validate_references(parse_matrix(str(matrix)), str(REPO_ROOT))
+    assert result.missing_source_files == []
+    assert result.missing_test_files == []
