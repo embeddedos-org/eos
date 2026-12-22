@@ -170,9 +170,13 @@ def _uncalled_in(path: Path):
         # TEST(x) also defines run_x(); main() is expected to call that.
         if len(re.findall(rf"\brun_{re.escape(name)}\b", src)) == 0:
             dead.append(name)
-    for name in TEST_FUNC_RE.findall(src):
-        # One occurrence is the definition itself; a call adds a second.
-        if len(re.findall(rf"\b{re.escape(name)}\b", src)) < 2:
+    declared = TEST_FUNC_RE.findall(src)
+    for name in dict.fromkeys(declared):
+        # Every `static void test_x(void)` -- the definition and any forward
+        # declaration -- names the function without calling it; only the
+        # occurrences beyond those are calls (or uses by address).
+        uses = len(re.findall(rf"\b{re.escape(name)}\b", src)) - declared.count(name)
+        if uses < 1:
             dead.append(name)
     return dead
 
@@ -194,6 +198,26 @@ def test_every_test_function_is_called():
         f"fail: {sorted(findings)}. Call them from main(), delete them, or "
         "add each to UNCALLED_OK with a reason."
     )
+
+
+def test_a_forward_declaration_is_not_a_call(tmp_path):
+    """A prototype names the function a second time without calling it.
+
+    Counting it as the call let a suite that declares its tests up front --
+    a common C layout -- drop every call from main() unnoticed.
+    """
+    suite = tmp_path / "test_fwd.c"
+    suite.write_text(
+        "static void test_declared_only(void);\n"
+        "static void test_called(void);\n"
+        "\n"
+        "static void test_declared_only(void) { }\n"
+        "static void test_called(void) { }\n"
+        "\n"
+        "int main(void) { test_called(); return 0; }\n",
+        encoding="utf-8",
+    )
+    assert _uncalled_in(suite) == ["test_declared_only"]
 
 
 def test_uncalled_ok_has_no_stale_entries():
