@@ -15,6 +15,18 @@ static char *tc_trim(char *s) {
     return s;
 }
 
+/* Step past a UTF-8 byte order mark at the start of the file. Windows tools
+ * add one by default (PowerShell 5.1's Out-File, `>` and Set-Content
+ * -Encoding utf8), and left in place it became part of the first key, so a
+ * file starting "name:" lost its name. */
+static void tc_skip_utf8_bom(FILE *fp) {
+    unsigned char bom[3];
+    if (fread(bom, 1, sizeof(bom), fp) != sizeof(bom) ||
+        memcmp(bom, "\xEF\xBB\xBF", sizeof(bom)) != 0) {
+        rewind(fp);
+    }
+}
+
 static EosArch arch_from_target(const char *target) {
     if (strstr(target, "aarch64") || strstr(target, "arm64"))
         return EOS_ARCH_ARM64;
@@ -36,6 +48,7 @@ EosResult eos_toolchain_load(EosToolchain *tc, const char *yaml_path) {
 
     memset(tc, 0, sizeof(*tc));
     char line[1024];
+    tc_skip_utf8_bom(fp);
 
     while (fgets(line, sizeof(line), fp)) {
         char *nl = strchr(line, '\n');

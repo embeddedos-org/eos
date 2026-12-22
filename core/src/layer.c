@@ -15,6 +15,18 @@ static char *ly_trim(char *s) {
     return s;
 }
 
+/* Step past a UTF-8 byte order mark at the start of the file. Windows tools
+ * add one by default (PowerShell 5.1's Out-File, `>` and Set-Content
+ * -Encoding utf8), and left in place it became part of the first key, so a
+ * file starting "name:" lost its name. */
+static void ly_skip_utf8_bom(FILE *fp) {
+    unsigned char bom[3];
+    if (fread(bom, 1, sizeof(bom), fp) != sizeof(bom) ||
+        memcmp(bom, "\xEF\xBB\xBF", sizeof(bom)) != 0) {
+        rewind(fp);
+    }
+}
+
 EosResult eos_layer_load(EosLayer *layer, const char *yaml_path) {
     FILE *fp = fopen(yaml_path, "r");
     if (!fp) {
@@ -25,6 +37,7 @@ EosResult eos_layer_load(EosLayer *layer, const char *yaml_path) {
 
     char line[1024];
     int in_provides = 0;
+    ly_skip_utf8_bom(fp);
 
     while (fgets(line, sizeof(line), fp)) {
         char *nl = strchr(line, '\n');

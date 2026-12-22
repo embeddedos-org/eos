@@ -11,6 +11,7 @@
 #endif
 #include "eos/config.h"
 #include "eos/lockfile.h"
+#include "eos/layer.h"
 #include "eos/log.h"
 
 static int tests_run = 0;
@@ -120,6 +121,32 @@ static void test_config_load(void) {
     ASSERT(strcmp(cfg.system.rootfs.provider, "eos") == 0, "rootfs provider parsed");
 
     remove("test_eos.yaml");
+}
+
+/* A layer.yaml saved with a UTF-8 byte order mark (PowerShell 5.1's default)
+ * must still name its layer: the mark is not part of the first key. */
+static void test_layer_load_utf8_bom(void) {
+    printf("test_layer_load_utf8_bom:\n");
+    static EosLayer layer;
+    memset(&layer, 0, sizeof(layer));
+
+    FILE *fp = fopen("test_layer_bom.yaml", "wb");
+    if (!fp) {
+        printf("  SKIP: cannot create test layer file\n");
+        return;
+    }
+    fputs("\xEF\xBB\xBFname: bsp-bom\r\n", fp);
+    fputs("board: nrf52840dk\r\n", fp);
+    fclose(fp);
+
+    EosResult res = eos_layer_load(&layer, "test_layer_bom.yaml");
+    ASSERT(res == EOS_OK, "BOM layer loads");
+    ASSERT(strcmp(layer.name, "bsp-bom") == 0,
+           "layer name parsed after a UTF-8 BOM");
+    ASSERT(strcmp(layer.board, "nrf52840dk") == 0,
+           "later keys still parse after a UTF-8 BOM");
+
+    remove("test_layer_bom.yaml");
 }
 
 static void test_config_missing_file(void) {
@@ -570,6 +597,7 @@ int main(void) {
 
     test_config_init();
     test_config_load();
+    test_layer_load_utf8_bom();
     test_package_after_dependencies();
     test_dependencies_after_build();
     test_package_keys_after_sub_blocks();
