@@ -563,6 +563,51 @@ static void test_config_load_option_overflow(void) {
     remove("test_eos_opt_overflow.yaml");
 }
 
+/* An image_format or init the parser does not know was silently replaced:
+ * image_format kept the raw default, and any init became "none" (a rootfs
+ * that cannot boot). Both are refused now; "none" is still accepted. */
+static void test_config_refuses_unknown_image_format_and_init(void) {
+    printf("test_config_refuses_unknown_image_format_and_init:\n");
+
+    static EosConfig cfg;
+    FILE *fp = create_test_config_file("test_eos_badfmt.yaml");
+    if (!fp) {
+        printf("  SKIP: cannot create test file\n");
+        return;
+    }
+    fprintf(fp, "system:\n");
+    fprintf(fp, "  image_format: qcow\n");
+    fclose(fp);
+    ASSERT(eos_config_load(&cfg, "test_eos_badfmt.yaml") != EOS_OK,
+           "unknown image_format is refused");
+    eos_config_dispose(&cfg);
+
+    fp = create_test_config_file("test_eos_badfmt.yaml");
+    if (!fp) return;
+    fprintf(fp, "system:\n");
+    fprintf(fp, "  rootfs:\n");
+    fprintf(fp, "    init: busybx\n");
+    fclose(fp);
+    ASSERT(eos_config_load(&cfg, "test_eos_badfmt.yaml") != EOS_OK,
+           "unknown rootfs init is refused");
+    eos_config_dispose(&cfg);
+
+    fp = create_test_config_file("test_eos_badfmt.yaml");
+    if (!fp) return;
+    fprintf(fp, "system:\n");
+    fprintf(fp, "  rootfs:\n");
+    fprintf(fp, "    init: none\n");
+    fprintf(fp, "  image_format: tar\n");
+    fclose(fp);
+    ASSERT(eos_config_load(&cfg, "test_eos_badfmt.yaml") == EOS_OK,
+           "init none and a known image_format load");
+    ASSERT(cfg.system.rootfs.init == EOS_INIT_NONE, "init none parsed");
+    ASSERT(cfg.system.image_format == EOS_IMG_TAR, "image_format tar parsed");
+    eos_config_dispose(&cfg);
+
+    remove("test_eos_badfmt.yaml");
+}
+
 int main(void) {
     eos_log_set_level(EOS_LOG_ERROR);
 
@@ -578,6 +623,7 @@ int main(void) {
     test_package_option_accessors();
     test_config_load_option_overflow();
     test_lockfile_freshness();
+    test_config_refuses_unknown_image_format_and_init();
 
     printf("\n=== Results: %d/%d passed ===\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;

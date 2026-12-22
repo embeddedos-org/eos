@@ -315,6 +315,14 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
                 else if (strcmp(val, "qcow2") == 0) cfg->system.image_format = EOS_IMG_QCOW2;
                 else if (strcmp(val, "iso") == 0)   cfg->system.image_format = EOS_IMG_ISO;
                 else if (strcmp(val, "tar") == 0)   cfg->system.image_format = EOS_IMG_TAR;
+                else {
+                    /* Left at the default, a typo such as "qcow" built a
+                     * raw image without a word about it. */
+                    fclose(fp);
+                    EOS_ERROR("%s: unknown system.image_format '%s' "
+                              "(expected raw, qcow2, iso or tar)", path, val);
+                    return EOS_ERR_PARSE;
+                }
             }
             if (strcmp(key, "output") == 0) strncpy(cfg->system.output, val, EOS_MAX_PATH - 1);
             break;
@@ -338,7 +346,16 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
                 if (strcmp(val, "sysvinit") == 0)       cfg->system.rootfs.init = EOS_INIT_SYSVINIT;
                 else if (strcmp(val, "systemd") == 0)    cfg->system.rootfs.init = EOS_INIT_SYSTEMD;
                 else if (strcmp(val, "busybox") == 0)    cfg->system.rootfs.init = EOS_INIT_BUSYBOX;
-                else                                    cfg->system.rootfs.init = EOS_INIT_NONE;
+                else if (strcmp(val, "none") == 0)       cfg->system.rootfs.init = EOS_INIT_NONE;
+                else {
+                    /* Any other value used to mean "no init": a misspelt
+                     * "busybox" produced a rootfs with no inittab and no
+                     * rcS, which cannot boot, and the build succeeded. */
+                    fclose(fp);
+                    EOS_ERROR("%s: unknown system.rootfs.init '%s' "
+                              "(expected busybox, sysvinit, systemd or none)", path, val);
+                    return EOS_ERR_PARSE;
+                }
             }
             break;
         case SEC_SYSTEM_RTOS:
