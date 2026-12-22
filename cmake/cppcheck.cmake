@@ -52,6 +52,7 @@ if(EOS_ENABLE_CPPCHECK)
             ${CMAKE_SOURCE_DIR}/pkg/
             ${CMAKE_SOURCE_DIR}/systems/
             ${CMAKE_SOURCE_DIR}/toolchains/
+            ${CMAKE_SOURCE_DIR}/cmd/
         )
 
         add_custom_target(cppcheck

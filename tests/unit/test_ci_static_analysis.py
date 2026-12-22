@@ -6,6 +6,7 @@ run and analysed nothing -- while the job, which is continue-on-error and
 pipes into tee, stayed green and uploaded a log holding only that error.
 """
 
+import re
 import shlex
 from pathlib import Path
 
@@ -87,6 +88,21 @@ def _workflow_paths():
     )
 
 
+def _built_top_level_dirs():
+    """Top-level directories the root CMakeLists.txt adds with add_subdirectory().
+
+    cmd/ was the live case: the eos CLI is built from cmd/eos/*.c, which is
+    not a `<module>/src/` directory, so the scan below never looked for it.
+    """
+    text = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+    dirs = set()
+    for path in re.findall(r"^\s*add_subdirectory\(\s*([\w./-]+)", text, re.M):
+        top = path.split("/", 1)[0]
+        if top != "tests":
+            dirs.add(top)
+    return dirs
+
+
 def test_every_built_module_is_analysed():
     """A module with sources in the tree must be in the scan list.
 
@@ -95,10 +111,13 @@ def test_every_built_module_is_analysed():
     though the build compiles both.
     """
     _, sources = _workflow_paths()
+    built = _built_top_level_dirs()
     missing = []
     for module in sorted(d.name for d in ROOT.iterdir() if d.is_dir()):
         src = ROOT / module / "src"
-        if not src.is_dir() or not any(src.rglob("*.c")):
+        has_src = src.is_dir() and any(src.rglob("*.c"))
+        is_built = module in built and any((ROOT / module).rglob("*.c"))
+        if not (has_src or is_built):
             continue
         if not any(module == s or s.startswith(module + "/") for s in sources):
             missing.append(module)
