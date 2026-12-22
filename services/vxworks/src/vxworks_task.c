@@ -29,6 +29,9 @@ typedef struct {
     int     args[10];
     bool    in_use;
     eos_task_handle_t eos_handle;
+    /* The kernel keeps the name pointer it is given, so it is given this
+     * copy, not the caller's buffer. */
+    char    name[EOS_VXWORKS_TASK_NAME_MAX + 1];
 } vxw_task_entry_t;
 
 static vxw_task_entry_t s_task_table[EOS_VXWORKS_MAX_TASKS];
@@ -131,6 +134,13 @@ TASK_ID taskSpawn(const char *name, int priority, int options,
     if (entryPt == NULL || stackSize <= 0) {
         return TASK_ID_ERROR;
     }
+    if (name == NULL) name = "tVxW";
+    /* Refuse, never truncate: taskNameToId() compares the whole name, so a
+     * shortened copy could never be found by the name it was spawned with. */
+    size_t name_len = strlen(name);
+    if (name_len > EOS_VXWORKS_TASK_NAME_MAX) {
+        return TASK_ID_ERROR;
+    }
 
     int slot = vxw_task_alloc_slot();
     if (slot < 0) {
@@ -138,6 +148,7 @@ TASK_ID taskSpawn(const char *name, int priority, int options,
     }
 
     vxw_task_entry_t *e = &s_task_table[slot];
+    memcpy(e->name, name, name_len + 1);
     e->entry   = entryPt;
     e->args[0] = arg1;  e->args[1] = arg2;
     e->args[2] = arg3;  e->args[3] = arg4;
@@ -155,7 +166,7 @@ TASK_ID taskSpawn(const char *name, int priority, int options,
     e->eos_handle = 0;
     e->in_use = true;
 
-    int rc = eos_task_create(name ? name : "tVxW",
+    int rc = eos_task_create(e->name,
                              vxw_task_wrapper, e,
                              eos_prio, (uint32_t)stackSize);
     if (rc < 0) {

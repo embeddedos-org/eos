@@ -29,6 +29,7 @@
 
 static eos_task_func_t   stub_entry;
 static void             *stub_arg;
+static const char       *stub_name;           /* name the kernel was given */
 static int               stub_next_handle = 1;
 static eos_task_handle_t stub_current;
 static int               stub_deleted = -1;
@@ -51,8 +52,9 @@ static void run_task(void) {
 
 int eos_task_create(const char *name, eos_task_func_t entry, void *arg,
                     uint8_t priority, uint32_t stack_size) {
-    (void)name; (void)priority; (void)stack_size;
+    (void)priority; (void)stack_size;
     if (stub_fail_create) return EOS_KERN_NO_MEMORY;
+    stub_name = name;
     stub_entry = entry;
     stub_arg = arg;
     stub_current = (eos_task_handle_t)stub_next_handle++;
@@ -149,6 +151,36 @@ static void test_failed_task_creation_releases_slot(void) {
     PASS("a spawn whose task creation fails leaves the table empty");
 }
 
+/* VxWorks copies the name: a caller may build it in a buffer it reuses, as
+ * in `sprintf(buf, "tWork%d", i); taskSpawn(buf, ...)` in a loop. The kernel
+ * keeps the pointer it is given, so the layer must hand it a copy. */
+static void test_spawn_keeps_its_own_copy_of_the_name(void) {
+    reset();
+    char buf[16];
+    strcpy(buf, "tWork0");
+    TASK_ID t = taskSpawn(buf, 100, 0, 1024, body, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    assert(t != TASK_ID_ERROR);
+    strcpy(buf, "tWork1");                   /* the caller reuses its buffer */
+    assert(stub_name != buf);
+    assert(strcmp(stub_name, "tWork0") == 0);
+    PASS("a spawned task keeps its name after the caller's buffer changes");
+}
+
+static void test_spawn_refuses_a_name_too_long_to_copy(void) {
+    reset();
+    char name[EOS_VXWORKS_TASK_NAME_MAX + 2];  /* one character too many */
+    memset(name, 'n', sizeof(name) - 1);
+    name[sizeof(name) - 1] = '\0';
+    TASK_ID t = taskSpawn(name, 100, 0, 1024, body, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    assert(t == TASK_ID_ERROR);
+    for (int i = 0; i < EOS_VXWORKS_MAX_TASKS; i++) assert(!s_task_table[i].in_use);
+    name[sizeof(name) - 2] = '\0';          /* the longest name that fits */
+    t = taskSpawn(name, 100, 0, 1024, body, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    assert(t != TASK_ID_ERROR);
+    assert(strcmp(stub_name, name) == 0);
+    PASS("a name too long for the copy is refused, not truncated");
+}
+
 int main(void) {
     printf("=== vxworks_task ===\n");
     test_returning_entry_ends_its_task();
@@ -156,6 +188,8 @@ int main(void) {
     test_task_that_ends_inside_create_frees_its_slot();
     test_spawn_failure_releases_slot();
     test_failed_task_creation_releases_slot();
+    test_spawn_keeps_its_own_copy_of_the_name();
+    test_spawn_refuses_a_name_too_long_to_copy();
     printf("=== %d passed ===\n", passed);
     return 0;
 }
