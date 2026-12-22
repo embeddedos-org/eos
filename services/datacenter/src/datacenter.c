@@ -297,13 +297,19 @@ int eos_health_register(EosHealthMonitor *hm, const char *name, EosHealthStatus 
     EosHealthCheck *c = &hm->checks[hm->count++];
     strncpy(c->name, name, 31);
     c->status = EOS_HEALTH_UNKNOWN;
-    (void)check_fn;
+    c->check_fn = check_fn;
     return 0;
 }
 
 int eos_health_run_all(EosHealthMonitor *hm) {
     hm->overall = EOS_HEALTH_OK;
     for (int i = 0; i < hm->count; i++) {
+        /* Run the check registered for this slot. The callback used to be
+         * discarded at registration, so no check ever ran and every one
+         * stayed UNKNOWN for good. A slot with no callback keeps whatever
+         * status it was given. */
+        if (hm->checks[i].check_fn)
+            hm->checks[i].status = hm->checks[i].check_fn();
         if (hm->checks[i].status > hm->overall)
             hm->overall = hm->checks[i].status;
     }

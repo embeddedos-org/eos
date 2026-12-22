@@ -232,6 +232,7 @@ typedef struct {
     char message[128];
     uint32_t uptime_sec;
     uint32_t error_count;
+    EosHealthStatus (*check_fn)(void); /* run by eos_health_run_all() */
 } EosHealthCheck;
 
 #define EOS_HEALTH_MAX_CHECKS 32

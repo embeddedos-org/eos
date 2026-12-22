@@ -71,11 +71,33 @@ static void test_raid6_capacity_small_array(void)
     ASSERT(arr.usable_capacity == 2000, "four disks: two disks of data");
 }
 
+/* eos_health_register() discarded the check callback, so
+ * eos_health_run_all() never ran a check and overall stayed UNKNOWN. */
+static int g_check_calls = 0;
+static EosHealthStatus check_ok(void) { g_check_calls++; return EOS_HEALTH_OK; }
+static EosHealthStatus check_warn(void) { g_check_calls++; return EOS_HEALTH_WARNING; }
+
+static void test_health_runs_registered_checks(void)
+{
+    printf("test_health_runs_registered_checks:\n");
+    static EosHealthMonitor hm;
+    eos_health_init(&hm, 10);
+    ASSERT(eos_health_register(&hm, "disk", check_ok) == 0, "disk check registered");
+    ASSERT(eos_health_register(&hm, "fan", check_warn) == 0, "fan check registered");
+    g_check_calls = 0;
+    eos_health_run_all(&hm);
+    ASSERT(g_check_calls == 2, "run_all calls every registered check");
+    ASSERT(hm.checks[0].status == EOS_HEALTH_OK, "disk status comes from its check");
+    ASSERT(hm.checks[1].status == EOS_HEALTH_WARNING, "fan status comes from its check");
+    ASSERT(eos_health_overall(&hm) == EOS_HEALTH_WARNING, "overall is the worst check result");
+}
+
 int main(void)
 {
     printf("=== EoS Datacenter Tests ===\n\n");
     test_raid_rebuild_rejects_bad_ids();
     test_raid6_capacity_small_array();
+    test_health_runs_registered_checks();
     printf("\n%d/%d assertions passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
