@@ -415,12 +415,10 @@ int eos_unix_accept(int fd, eos_sockaddr_un_t *addr) {
     }
     if (bi < 0 || !bind_table[bi].accept_queue_valid) return -1;
 
-    int client_fd;
-    if (eos_queue_receive(bind_table[bi].accept_queue, &client_fd,
-                          EOS_WAIT_FOREVER) != EOS_KERN_OK) {
-        return -1;
-    }
-
+    /* Set up the accepted end before taking a client off the accept queue:
+     * if there is no descriptor or kernel queue for it, accept fails and the
+     * connection stays pending for a later accept, as with accept(2). Taking
+     * the client first lost it on either failure. */
     int accept_fd = alloc_fd();
     if (accept_fd < 0) return -1;
 
@@ -428,7 +426,6 @@ int eos_unix_accept(int fd, eos_sockaddr_un_t *addr) {
     ae->type      = FD_TYPE_UNIX_SOCK;
     ae->sock_type = fd_table[fd].sock_type;
     ae->state     = SOCK_STATE_ACCEPTED;
-    ae->peer_fd   = client_fd;
 
     if (eos_queue_create(&ae->queue, sizeof(unix_msg_t),
                          EOS_UNIX_SOCKET_QUEUE_DEPTH) == EOS_KERN_OK) {
@@ -437,6 +434,14 @@ int eos_unix_accept(int fd, eos_sockaddr_un_t *addr) {
         ae->type = FD_TYPE_FREE;
         return -1;
     }
+
+    int client_fd;
+    if (eos_queue_receive(bind_table[bi].accept_queue, &client_fd,
+                          EOS_WAIT_FOREVER) != EOS_KERN_OK) {
+        release_fd(accept_fd);
+        return -1;
+    }
+    ae->peer_fd = client_fd;
 
     if (valid_fd(client_fd)) {
         fd_table[client_fd].peer_fd = accept_fd;
