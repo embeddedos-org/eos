@@ -297,6 +297,38 @@ static void test_sleep_and_timer_take_64bit_timespec(void) {
     printf("[PASS] sleep and timers take the 64-bit timespec\n");
 }
 
+/* POSIX: old_value is the time left before the timer would have expired,
+ * and zero for a disarmed timer. A one-shot that has fired is disarmed, so
+ * re-arming it must not report the it_value it was first armed with. */
+static void test_fired_one_shot_reports_disarmed_old_value(void) {
+    timer_t id;
+    assert(timer_create(CLOCK_MONOTONIC, NULL, &id) == 0);
+    struct itimerspec one_shot = { .it_interval = { 0, 0 },
+                                   .it_value = { .tv_sec = 5, .tv_nsec = 0 } };
+    assert(timer_settime(id, 0, &one_shot, NULL) == 0);
+
+    posix_timer_callback(posix_timers[id].eos_handle, &posix_timers[id]);  /* it fires */
+
+    struct itimerspec disarm = { { 0, 0 }, { 0, 0 } };
+    struct itimerspec old;
+    memset(&old, 0xA5, sizeof(old));
+    assert(timer_settime(id, 0, &disarm, &old) == 0);
+    assert(old.it_value.tv_sec == 0 && old.it_value.tv_nsec == 0);
+    assert(old.it_interval.tv_sec == 0 && old.it_interval.tv_nsec == 0);
+
+    /* A periodic timer is still armed after it fires. */
+    struct itimerspec periodic = { .it_interval = { .tv_sec = 2, .tv_nsec = 0 },
+                                   .it_value = { .tv_sec = 2, .tv_nsec = 0 } };
+    assert(timer_settime(id, 0, &periodic, NULL) == 0);
+    posix_timer_callback(posix_timers[id].eos_handle, &posix_timers[id]);
+    assert(timer_settime(id, 0, &disarm, &old) == 0);
+    assert(old.it_value.tv_sec == 2);
+    assert(old.it_interval.tv_sec == 2);
+
+    assert(timer_delete(id) == 0);
+    printf("[PASS] a one-shot that has fired reports a disarmed old_value\n");
+}
+
 int main(void) {
     test_timespec_is_64_bit();
     test_rtc_2038_boundary();
@@ -306,6 +338,7 @@ int main(void) {
     test_clock_gettime_full_tick_range();
     test_timespec_beyond_tick_range();
     test_sleep_and_timer_take_64bit_timespec();
+    test_fired_one_shot_reports_disarmed_old_value();
     printf("All test_posix_time tests passed.\n");
     return 0;
 }

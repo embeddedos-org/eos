@@ -82,6 +82,14 @@ static void posix_timer_callback(eos_swtimer_handle_t handle, void *ctx) {
     (void)handle;
     posix_timer_entry_t *te = (posix_timer_entry_t *)ctx;
 
+    /* A one-shot is disarmed once it has fired: timer_settime() reports
+     * te->spec as old_value, and POSIX makes that zero for a disarmed timer,
+     * not the it_value it was armed with. A periodic timer stays armed. */
+    if (te->spec.it_interval.tv_sec == 0 && te->spec.it_interval.tv_nsec == 0) {
+        te->spec.it_value.tv_sec  = 0;
+        te->spec.it_value.tv_nsec = 0;
+    }
+
     if (te->sevp.sigev_notify == SIGEV_SIGNAL) {
         /* Raise signal in current context — limited, best-effort */
         /* In a full implementation this would target a specific task */
