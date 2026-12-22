@@ -182,6 +182,20 @@ static void test_config_load_hybrid(void) {
     assert(strcmp(cfg.toolchain.rtos_target, "arm-none-eabi") == 0);
 }
 
+/* An image format with no implementation (iso) logged a warning and
+ * returned EOS_OK, so the system build reported success with no image. */
+static void test_unsupported_image_format_fails(void) {
+    static EosSystem sys;
+    memset(&sys, 0, sizeof(sys));
+    sys.image_format = EOS_IMG_ISO;
+    sys.image_size_mb = 1;
+    strncpy(sys.image_output, "test_firmware_unsupported.iso", EOS_MAX_PATH - 1);
+    remove(sys.image_output);
+    assert(eos_system_build_image(&sys) != EOS_OK);
+    FILE *fp = fopen(sys.image_output, "rb");
+    assert(fp == NULL);
+}
+
 int main(void) {
     printf("\n=== EoS Firmware Tests ===\n\n");
 
@@ -196,6 +210,7 @@ int main(void) {
     TEST(test_firmware_graph_node);
     TEST(test_config_load_rtos);
     TEST(test_config_load_hybrid);
+    TEST(test_unsupported_image_format_fails);
 
     printf("\n=== Results: %d/%d passed ===\n\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
