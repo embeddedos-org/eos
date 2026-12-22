@@ -75,6 +75,11 @@ eos_mqtt_status_t eos_mqtt_parse_header(const uint8_t *buf, size_t len,
                                         eos_mqtt_header_t *hdr)
 {
     if (len < 2) return EOS_MQTT_INCOMPLETE;
+    /* Types 0 and 15 are Reserved / Forbidden (MQTT 3.1.1 Table 2.1). The
+     * first byte already says so; no amount of further input makes the
+     * frame a packet. */
+    uint8_t type = (uint8_t)(buf[0] >> 4);
+    if (type == 0 || type == 15) return EOS_MQTT_MALFORMED;
     uint32_t remaining = 0;
     size_t rl_used = 0;
     eos_mqtt_status_t st =
@@ -82,7 +87,7 @@ eos_mqtt_status_t eos_mqtt_parse_header(const uint8_t *buf, size_t len,
     if (st != EOS_MQTT_OK) return st;
     size_t header_len = 1 + rl_used;
     if (len - header_len < remaining) return EOS_MQTT_INCOMPLETE;
-    hdr->type = (uint8_t)(buf[0] >> 4);
+    hdr->type = type;
     hdr->flags = (uint8_t)(buf[0] & 0x0Fu);
     hdr->remaining_length = remaining;
     hdr->header_len = header_len;

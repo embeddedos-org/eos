@@ -422,6 +422,18 @@ static void test_ping_and_disconnect(void)
     CHECK(eos_mqtt_parse_header(cut, sizeof(cut), &hdr)
               == EOS_MQTT_INCOMPLETE,
           "A truncated packet is incomplete");
+
+    /* Packet types 0 and 15 are Reserved / Forbidden (MQTT 3.1.1
+     * Table 2.1): neither names a packet, so a complete frame carrying
+     * one is malformed, not a packet for the caller to dispatch on. */
+    static const uint8_t type0[] = {0x00, 0x00};
+    CHECK(eos_mqtt_parse_header(type0, sizeof(type0), &hdr)
+              == EOS_MQTT_MALFORMED,
+          "Packet type 0 (forbidden) is malformed");
+    static const uint8_t type15[] = {0xF0, 0x00};
+    CHECK(eos_mqtt_parse_header(type15, sizeof(type15), &hdr)
+              == EOS_MQTT_MALFORMED,
+          "Packet type 15 (forbidden) is malformed");
 }
 
 /* ----------------------------------------------------------------
