@@ -88,6 +88,13 @@ EosResult eos_system_build_rootfs(EosSystem *sys) {
             fprintf(fp, "hostname %s\n", sys->hostname);
             fprintf(fp, "echo \"EoS booted successfully\"\n");
             fclose(fp);
+#ifndef _WIN32
+            /* inittab runs rcS as the sysinit action and BusyBox init
+             * execs it directly, so it must be executable; fopen() left
+             * it 0666 & ~umask and the first boot failed with EACCES. */
+            if (chmod(path, 0755) != 0)
+                EOS_WARN("Cannot make %s executable", path);
+#endif
         }
         break;
 

@@ -5,6 +5,13 @@
 #include <stdio.h>
 #include <string.h>
 #include <assert.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <process.h>
+#define getpid _getpid
+#else
+#include <unistd.h>
+#endif
 #include "eos/types.h"
 #include "eos/config.h"
 #include "eos/system.h"
@@ -182,6 +189,31 @@ static void test_config_load_hybrid(void) {
     assert(strcmp(cfg.toolchain.rtos_target, "arm-none-eabi") == 0);
 }
 
+/* inittab names /etc/init.d/rcS as the sysinit action, and BusyBox init
+ * execs a command with no shell metacharacters directly, so rcS must be
+ * executable. It was written with fopen() and the default 0666 & ~umask
+ * mode, so the first boot failed with EACCES before mounting anything.
+ * Windows has no execute bit, so there the test only checks rcS exists. */
+static void test_rootfs_busybox_rcs_is_executable(void) {
+    EosSystem sys;
+    char rcs[EOS_MAX_PATH + 32];
+    struct stat st;
+
+    memset(&sys, 0, sizeof(sys));
+    snprintf(sys.rootfs_dir, sizeof(sys.rootfs_dir), "_test_rootfs_rcs_%d", (int)getpid());
+    snprintf(sys.hostname, sizeof(sys.hostname), "eos");
+    sys.init_system = EOS_INIT_BUSYBOX;
+    assert(eos_system_build_rootfs(&sys) == EOS_OK);
+
+    snprintf(rcs, sizeof(rcs), "%s/etc/init.d/rcS", sys.rootfs_dir);
+    assert(stat(rcs, &st) == 0);
+#ifndef _WIN32
+    assert((st.st_mode & S_IXUSR) != 0);
+    assert((st.st_mode & S_IXGRP) != 0);
+    assert((st.st_mode & S_IXOTH) != 0);
+#endif
+}
+
 int main(void) {
     printf("\n=== EoS Firmware Tests ===\n\n");
 
@@ -196,6 +228,7 @@ int main(void) {
     TEST(test_firmware_graph_node);
     TEST(test_config_load_rtos);
     TEST(test_config_load_hybrid);
+    TEST(test_rootfs_busybox_rcs_is_executable);
 
     printf("\n=== Results: %d/%d passed ===\n\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
