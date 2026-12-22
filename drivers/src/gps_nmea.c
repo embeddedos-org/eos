@@ -6,7 +6,11 @@
 // Parse standard GPGGA NMEA sentence
 int eos_gps_parse_gga(const char *nmea, eos_gps_data_t *out_data) {
     if (!nmea || !out_data) return -1;
-    if (strncmp(nmea, "$GPGGA", 6) != 0) return -2; // Not a GPGGA sentence
+    /* Any GNSS talker: GP (GPS), GN (multi-constellation, the default of
+     * e.g. u-blox M8/M9 receivers), GL, GA, GB, ... */
+    if (nmea[0] != '$' || nmea[1] != 'G' || nmea[2] < 'A' || nmea[2] > 'Z' ||
+        strncmp(nmea + 3, "GGA", 3) != 0)
+        return -2; // Not a GGA sentence
 
     char buf[128];
     strncpy(buf, nmea, sizeof(buf) - 1);
