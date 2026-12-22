@@ -18,6 +18,11 @@
 
 #include "eos/package.h"
 #include "eos/error.h"
+#ifdef _WIN32
+#include "eos/crypto.h"
+#include <direct.h>
+#include <stdlib.h>
+#endif
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -141,6 +146,45 @@ int main(void)
                             "/tmp/eos_t", "deadbeef") == EOS_ERR_INVALID);
     PASS("an unrecognised URL is refused rather than fetched unverified");
 
-    printf("\n%d/10 tests passed\n", tests_passed);
-    return tests_passed == 10 ? 0 : 1;
+#ifdef _WIN32
+    /* The archive's file name was the URL's last path segment with its query
+     * string still attached, e.g. "src.tar.gz?raw=true" for a GitHub blob
+     * link. '?' cannot appear in a Windows file name, so the download failed
+     * or landed under another name and the checksum step could not find it.
+     * file:// so the test needs no network; curl ignores the query there. */
+    {
+        FILE *f;
+        char cwd[1024], url[1200], hash[EOS_SHA256_HEX_SIZE];
+        _mkdir("eos_fetch_q_src");
+        _mkdir("eos_fetch_q_src/top");
+        f = fopen("eos_fetch_q_src/top/hello.txt", "wb");
+        ASSERT(f != NULL);
+        fputs("hello\n", f);
+        fclose(f);
+        ASSERT(system("tar czf eos_fetch_q.tar.gz -C eos_fetch_q_src top") == 0);
+        ASSERT(eos_sha256_file("eos_fetch_q.tar.gz", hash) == 0);
+        ASSERT(_getcwd(cwd, sizeof(cwd)) != NULL);
+        for (char *c = cwd; *c; c++) if (*c == '\\') *c = '/';
+        snprintf(url, sizeof(url), "file:///%s/eos_fetch_q.tar.gz?raw=true", cwd);
+
+        ASSERT(eos_fetch_source(url, "eos_fetch_q_out", hash) == EOS_OK);
+        f = fopen("eos_fetch_q_out/hello.txt", "rb");
+        ASSERT(f != NULL);
+        fclose(f);
+        remove("eos_fetch_q_out/hello.txt");
+        remove("eos_fetch_q_out/eos_fetch_q.tar.gz");
+        _rmdir("eos_fetch_q_out");
+        remove("eos_fetch_q.tar.gz");
+        remove("eos_fetch_q_src/top/hello.txt");
+        _rmdir("eos_fetch_q_src/top");
+        _rmdir("eos_fetch_q_src");
+        PASS("an archive URL with a query string is saved under its file name");
+    }
+#define EXPECTED_PASSES 11
+#else
+#define EXPECTED_PASSES 10
+#endif
+
+    printf("\n%d/%d tests passed\n", tests_passed, EXPECTED_PASSES);
+    return tests_passed == EXPECTED_PASSES ? 0 : 1;
 }
