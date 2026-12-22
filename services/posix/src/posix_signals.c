@@ -28,6 +28,7 @@ static posix_signal_state_t sig_state[EOS_MAX_TASKS];
 /* Alarm timer handle per task (one alarm active at a time) */
 static eos_swtimer_handle_t alarm_timers[EOS_MAX_TASKS];
 static bool                 alarm_active[EOS_MAX_TASKS];
+static uint64_t             alarm_deadline[EOS_MAX_TASKS]; /* kernel tick (ms) */
 
 static bool sig_initialized = false;
 
@@ -182,8 +183,13 @@ unsigned int alarm(unsigned int seconds) {
 
     unsigned int remaining = 0;
 
-    /* Cancel any existing alarm */
+    /* Cancel any existing alarm, reporting the whole seconds it had left:
+     * a part second counts as one, so a pending alarm never reads as 0
+     * ("none was set"). */
     if (alarm_active[tid]) {
+        uint64_t now = eos_tick_get64();
+        if (alarm_deadline[tid] > now)
+            remaining = (unsigned int)((alarm_deadline[tid] - now + 999) / 1000);
         eos_swtimer_stop(alarm_timers[tid]);
         eos_swtimer_delete(alarm_timers[tid]);
         alarm_active[tid] = false;
@@ -198,6 +204,7 @@ unsigned int alarm(unsigned int seconds) {
     }
 
     alarm_timers[tid] = th;
+    alarm_deadline[tid] = eos_tick_get64() + (uint64_t)seconds * 1000u;
     alarm_active[tid] = true;
     eos_swtimer_start(th);
     return remaining;

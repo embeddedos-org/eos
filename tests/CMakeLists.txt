@@ -611,6 +611,18 @@ target_include_directories(test_posix_time PRIVATE
     ${EoS_SOURCE_DIR}/hal/include)
 add_test(NAME test_posix_time COMMAND test_posix_time)
 
+# --- test_posix_alarm: alarm() returns the seconds left on the previous one ---
+# #includes services/posix/src/posix_signals.c with signal/raise/kill/alarm
+# renamed, the way test_posix_time does; the tick, the current task and the
+# software timers are stubbed in the suite, so eos_posix (off by default) is
+# not needed. Portable: no UNIX-only header is used.
+add_executable(test_posix_alarm test_posix_alarm.c)
+target_include_directories(test_posix_alarm PRIVATE
+    ${EoS_SOURCE_DIR}/services/posix/include
+    ${EoS_SOURCE_DIR}/kernel/include
+    ${EoS_SOURCE_DIR}/hal/include)
+add_test(NAME test_posix_alarm COMMAND test_posix_alarm)
+
 # --- test_vxworks_task: VxWorks task layer over the EoS kernel ---
 # #includes services/vxworks/src/vxworks_task.c with the kernel task calls
 # stubbed in the suite, so eos_vxworks (EOS_ENABLE_VXWORKS, off by default) is
