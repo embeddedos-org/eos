@@ -6,6 +6,7 @@
 #include <string.h>
 #include <assert.h>
 #include "eos/sensor.h"
+#include "eos/hal.h"
 
 static int sensor_read_fails = 1;
 
@@ -282,6 +283,29 @@ static void test_sensor_auto_calibrate_uses_raw_value(void) {
     printf("[PASS] sensor auto-calibrate zeroes the raw reading\n");
 }
 
+static void test_sensor_timestamp_is_milliseconds(void) {
+    /* timestamp_ms is the time of the reading in milliseconds (the HAL
+     * tick), not a count of reads. */
+    assert(eos_hal_init() == 0);
+    eos_sensor_init();
+    eos_sensor_config_t cfg; memset(&cfg, 0, sizeof(cfg));
+    cfg.id = 3; cfg.name = "clock"; cfg.type = EOS_SENSOR_TEMPERATURE;
+    assert(eos_sensor_register(&cfg) == 0);
+
+    eos_sensor_reading_t a, b;
+    eos_delay_ms(20);
+    assert(eos_sensor_read(3, &a) == 0);
+    eos_delay_ms(100);
+    assert(eos_sensor_read(3, &b) == 0);
+    printf("  timestamps %lu then %lu ms\n",
+           (unsigned long)a.timestamp_ms, (unsigned long)b.timestamp_ms);
+    assert(a.timestamp_ms >= 15);
+    assert(b.timestamp_ms - a.timestamp_ms >= 80);
+    eos_sensor_deinit();
+    eos_hal_deinit();
+    printf("[PASS] sensor timestamp is in milliseconds\n");
+}
+
 int main(void) {
     printf("=== EoS Sensor Tests ===\n");
     test_sensor_init();
@@ -299,6 +323,7 @@ int main(void) {
     test_sensor_filter_invalid_window();
     test_sensor_filter_invalid_type();
     test_sensor_null();
+    test_sensor_timestamp_is_milliseconds();
     printf("=== ALL SENSOR TESTS PASSED (15/15) ===\n");
     return 0;
 }

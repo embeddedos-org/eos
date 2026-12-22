@@ -3,6 +3,7 @@
 // ISO/IEC 25000 | ISO/IEC/IEEE 15288:2023
 
 #include "eos/sensor.h"
+#include <eos/hal.h>
 #include <string.h>
 
 #if EOS_ENABLE_SENSOR
@@ -75,7 +76,10 @@ int eos_sensor_read(uint8_t id, eos_sensor_reading_t *r) {
         }
     } else raw = (float)g_s[id].read_count;
     r->value = (raw + g_s[id].calib.offset) * g_s[id].calib.scale;
-    r->timestamp_ms = g_s[id].read_count++;
+    /* The time of the reading, from the HAL millisecond tick. read_count
+     * only drives the synthetic value of a sensor without read_fn. */
+    r->timestamp_ms = eos_get_tick_ms();
+    g_s[id].read_count++;
     r->valid = true;
     return 0;
 }
