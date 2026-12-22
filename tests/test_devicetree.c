@@ -395,6 +395,56 @@ static void test_rejects_rootless_blob(void)
     free(dt); free(dtb);
 }
 
+/* A node with more children or properties than the parser can hold used to
+ * parse as success with the extras silently dropped: the 17th child was in
+ * dt->nodes (find_compatible/find_by_phandle returned it) but not under its
+ * parent (eos_dt_find and eos_dt_walk could not reach it), and the 17th
+ * property -- a phandle or reg as easily as anything -- simply vanished.
+ * Like a tree with too many nodes or too deep, such a blob is refused. */
+static uint8_t *build_wide_dtb(int children, int props, uint32_t *out_size)
+{
+    static Blob st, str;
+    b_reset(&st); b_reset(&str);
+    uint32_t s_p = b_str(&str, "p");
+    b_u32(&st, EOS_DT_BEGIN_NODE); b_str_pad(&st, "");
+    for (int i = 0; i < props; i++) {
+        b_u32(&st, EOS_DT_PROP); b_u32(&st, 4); b_u32(&st, s_p);
+        b_u32(&st, (uint32_t)i);
+    }
+    for (int i = 0; i < children; i++) {
+        char name[8];
+        snprintf(name, sizeof(name), "c%d", i);
+        b_u32(&st, EOS_DT_BEGIN_NODE); b_str_pad(&st, name);
+        b_u32(&st, EOS_DT_END_NODE);
+    }
+    b_u32(&st, EOS_DT_END_NODE);
+    b_u32(&st, EOS_DT_END);
+    return compose(&st, &str, out_size);
+}
+
+static void test_rejects_what_it_cannot_hold(void)
+{
+    printf("test_rejects_what_it_cannot_hold:\n");
+    EosDeviceTree *dt = malloc(sizeof(*dt));
+    uint32_t size = 0;
+    uint8_t *dtb;
+
+    dtb = build_wide_dtb(EOS_DT_MAX_CHILDREN, EOS_DT_MAX_PROPS, &size);
+    ASSERT(eos_dt_parse(dt, dtb, size) == 0, "a node at both limits parses");
+    ASSERT(dt->root && dt->root->child_count == EOS_DT_MAX_CHILDREN &&
+           dt->root->prop_count == EOS_DT_MAX_PROPS, "and keeps all of it");
+    free(dtb);
+
+    dtb = build_wide_dtb(EOS_DT_MAX_CHILDREN + 1, 0, &size);
+    ASSERT(eos_dt_parse(dt, dtb, size) == -1, "one child too many is rejected");
+    free(dtb);
+
+    dtb = build_wide_dtb(0, EOS_DT_MAX_PROPS + 1, &size);
+    ASSERT(eos_dt_parse(dt, dtb, size) == -1, "one property too many is rejected");
+    free(dtb);
+    free(dt);
+}
+
 /* last_comp_version is the oldest format a reader must understand to read
  * the blob (DT spec v0.4 section 5.2). This parser reads version 17, so a
  * blob that is only backwards compatible to 18 is not one it can read;
@@ -619,6 +669,7 @@ int main(void)
     test_rejects_second_root();
     test_rejects_rootless_blob();
     test_rejects_newer_last_comp_version();
+    test_rejects_what_it_cannot_hold();
     test_rejects_malformed_blobs();
     test_truncations_never_overrun();
     test_single_byte_corruption_is_safe();
