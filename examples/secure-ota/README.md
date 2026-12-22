@@ -38,12 +38,23 @@ Integrity and authenticity are separate steps. `eos_ota_verify()` compares the d
 ## How to build
 
 ```bash
+# Cross-compile for the target
+cmake -B build \
+  -DCMAKE_TOOLCHAIN_FILE=../../toolchains/arm-cortex-m4.cmake \
+  -DEOS_PRODUCT=gateway
+cmake --build build
+
+# Host build: compile check only. There is no host port for eos_kernel,
+# so no kernel example links on the host and this build produces no binary
+# -- it keeps main.c compiling (see CMakeLists.txt). Run it on target
+# hardware.
 cmake -B build -DEOS_PRODUCT=gateway
 cmake --build build
-./build/secure-ota
 ```
 
 ## Expected output
+
+On target hardware:
 
 ```
 [main] Current firmware: 1.0.0 (slot A)
