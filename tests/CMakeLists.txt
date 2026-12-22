@@ -177,6 +177,18 @@ if(NOT MSVC)
     add_test(NAME test_linux_ipc_recv_len COMMAND test_linux_ipc_recv_len)
 endif()
 
+# --- test_linux_ipc_setval_range: SETVAL refuses a negative value ---
+# #includes the emulation source: eos_linux_ipc is off by default. Not MSVC:
+# nothing builds this layer there yet.
+if(NOT MSVC)
+    add_executable(test_linux_ipc_setval_range test_linux_ipc_setval_range.c)
+    target_include_directories(test_linux_ipc_setval_range PRIVATE
+        ${EoS_SOURCE_DIR}/services/linux_ipc/include)
+    target_link_libraries(test_linux_ipc_setval_range PRIVATE eos_kernel eos_hal)
+    add_test(NAME test_linux_ipc_setval_range COMMAND test_linux_ipc_setval_range)
+    set_tests_properties(test_linux_ipc_setval_range PROPERTIES TIMEOUT 30)
+endif()
+
 # --- test_linux_ipc_sem_create: eventfd and semget create usable semaphores ---
 # #includes the emulation source: eos_linux_ipc is off by default. Not MSVC:
 # nothing builds this layer there yet.

@@ -624,6 +624,9 @@ int eos_semctl(int semid, int semnum, int cmd, eos_semun_t arg) {
     case EOS_SETVAL: {
         if (semnum < 0 || semnum >= e->nsems) return -1;
         if (!e->sem_valid[semnum]) return -1;
+        /* A semaphore value is never negative (ERANGE in semctl(2)). Refuse
+         * it before the delete below, or the set loses the semaphore. */
+        if (arg.val < 0) return -1;
         /* Delete and recreate with new initial value */
         eos_sem_delete(e->sems[semnum]);
         e->sem_valid[semnum] = false;
