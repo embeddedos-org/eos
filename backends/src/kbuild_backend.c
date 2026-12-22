@@ -7,6 +7,30 @@
 #include <stdio.h>
 #include <string.h>
 
+/* The kernel's ARCH= for a GNU target triple, or NULL when the triple names
+ * no architecture this table knows (make then uses the host's). */
+static const char *kbuild_arch(const char *triple) {
+    static const struct { const char *prefix; const char *arch; } map[] = {
+        { "aarch64",   "arm64" },
+        { "arm64",     "arm64" },
+        { "arm",       "arm" },
+        { "riscv",     "riscv" },
+        { "x86_64",    "x86" },
+        { "i386",      "x86" },
+        { "i486",      "x86" },
+        { "i586",      "x86" },
+        { "i686",      "x86" },
+        { "mips",      "mips" },
+        { "powerpc",   "powerpc" },
+        { "loongarch", "loongarch" },
+    };
+    for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+        if (strncmp(triple, map[i].prefix, strlen(map[i].prefix)) == 0)
+            return map[i].arch;
+    }
+    return NULL;
+}
+
 static EosResult kbuild_configure(EosBackend *self, const char *src_dir,
                                   const char *build_dir, const char *toolchain_file,
                                   const EosPackage *pkg) {
@@ -22,8 +46,14 @@ static EosResult kbuild_configure(EosBackend *self, const char *src_dir,
     eos_shell_cmd_text(&cmd, " O=");
     eos_shell_cmd_arg(&cmd, build_dir);
     if (toolchain_file && toolchain_file[0]) {
-        /* make reads ARCH=, CROSS_COMPILE= and the target as single words. */
-        eos_shell_cmd_text(&cmd, " ARCH=arm64 CROSS_COMPILE=");
+        /* make reads ARCH=, CROSS_COMPILE= and the target as single words.
+         * ARCH follows the triple: it was always arm64. */
+        const char *arch = kbuild_arch(toolchain_file);
+        if (arch) {
+            eos_shell_cmd_text(&cmd, " ARCH=");
+            eos_shell_cmd_text(&cmd, arch);
+        }
+        eos_shell_cmd_text(&cmd, " CROSS_COMPILE=");
         eos_shell_cmd_word(&cmd, toolchain_file);
         eos_shell_cmd_text(&cmd, "-");
     }

@@ -328,6 +328,76 @@ static void test_nuttx_configure_uses_board_option(void) {
 }
 #endif
 
+/* --- kbuild --- */
+/* kbuild_configure passed ARCH=arm64 for every cross toolchain, so a
+ * riscv64-linux-gnu kernel was configured as arm64 with a RISC-V
+ * CROSS_COMPILE. ARCH must follow the target triple. A fake make on PATH
+ * records the arguments it was given. */
+static void kbuild_configure_args(const char *triple, char *out, size_t out_sz) {
+    EosBackend b;
+    char cwd[1024], bindir[2100], tool[2200], log[2100], src[1024], build[1024];
+    char script[4400], path_env[8192], saved_path[4096];
+
+    assert(getcwd(cwd, sizeof(cwd)) != NULL);
+    snprintf(bindir, sizeof(bindir), "%s" PATH_SEP "%s" PATH_SEP "kbuild-make-bin", cwd, g_root);
+    snprintf(log, sizeof(log), "%s" PATH_SEP "%s" PATH_SEP "kbuild-make.log", cwd, g_root);
+    join(src, sizeof(src), g_root, "kbuild-src");
+    join(build, sizeof(build), g_root, "kbuild-build");
+    make_dirs(src);
+    remove(log);
+#ifdef _WIN32
+    snprintf(tool, sizeof(tool), "%s\\make.bat", bindir);
+    snprintf(script, sizeof(script), "@echo %%* > \"%s\"\r\n", log);
+#else
+    char qlog[4300];
+    snprintf(tool, sizeof(tool), "%s/make", bindir);
+    assert(shquote(qlog, sizeof(qlog), log));
+    snprintf(script, sizeof(script), "#!/bin/sh\necho \"$@\" > %s\n", qlog);
+#endif
+    write_file(tool, script);
+
+    const char *old_path = getenv("PATH");
+    snprintf(saved_path, sizeof(saved_path), "%s", old_path ? old_path : "");
+#ifdef _WIN32
+    snprintf(path_env, sizeof(path_env), "%s;%s", bindir, saved_path);
+    _putenv_s("PATH", path_env);
+#else
+    snprintf(path_env, sizeof(path_env), "%s:%s", bindir, saved_path);
+    setenv("PATH", path_env, 1);
+#endif
+    eos_backend_kbuild_init(&b);
+    EosResult res = b.configure(&b, src, build, triple, NULL);
+#ifdef _WIN32
+    _putenv_s("PATH", saved_path);
+#else
+    setenv("PATH", saved_path, 1);
+#endif
+    assert(res == EOS_OK);
+
+    FILE *f = fopen(log, "r");
+    assert(f != NULL);
+    assert(fgets(out, (int)out_sz, f) != NULL);
+    fclose(f);
+}
+
+static void test_kbuild_configure_arch_follows_target(void) {
+    char cwd[1024], args[2048];
+    assert(getcwd(cwd, sizeof(cwd)) != NULL);
+    if (!eos_shell_arg_is_safe(cwd)) {
+        printf("SKIP (checkout path is not shell-safe)\n");
+        return;
+    }
+    kbuild_configure_args("riscv64-linux-gnu", args, sizeof(args));
+    assert(strstr(args, "ARCH=riscv ") != NULL);
+    assert(strstr(args, "CROSS_COMPILE=riscv64-linux-gnu-") != NULL);
+    kbuild_configure_args("aarch64-linux-gnu", args, sizeof(args));
+    assert(strstr(args, "ARCH=arm64 ") != NULL);
+    kbuild_configure_args("arm-linux-gnueabihf", args, sizeof(args));
+    assert(strstr(args, "ARCH=arm ") != NULL);
+    kbuild_configure_args("x86_64-linux-gnu", args, sizeof(args));
+    assert(strstr(args, "ARCH=x86 ") != NULL);
+}
+
 /* --- freertos --- */
 static void test_freertos_install_missing_artifacts(void) {
     EosBackend b;
@@ -370,6 +440,7 @@ int main(void) {
 #ifndef _WIN32
     TEST(test_nuttx_configure_uses_board_option);
 #endif
+    TEST(test_kbuild_configure_arch_follows_target);
     TEST(test_freertos_install_missing_artifacts);
     TEST(test_freertos_install_copies_images);
 
