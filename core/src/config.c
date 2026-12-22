@@ -33,10 +33,22 @@ static char *trim(char *s) {
     return s;
 }
 
-static int indent_level(const char *line) {
+static int indent_spaces(const char *line) {
     int n = 0;
     while (line[n] == ' ') n++;
-    return n / 2;
+    return n;
+}
+
+/* Nesting depth of a line, in steps of the file's own indentation.
+ * The parser's section rules are written in levels ("system's children
+ * are at level 1"), and the level used to be spaces / 2. YAML lets a file
+ * indent by any consistent amount, and in a file indented by four spaces
+ * every child of a top-level section landed on level 2 -- so `rootfs:`
+ * after a `kernel:` block was not seen as kernel's sibling, its keys were
+ * read as kernel keys (rootfs `provider:` overwrote the kernel provider),
+ * and system's own keys after that block were dropped. */
+static int indent_level(const char *line, int unit) {
+    return indent_spaces(line) / unit;
 }
 
 /* A package index is only safe to dereference when a `- name:` entry claimed
@@ -144,6 +156,8 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
     int rtos_idx = -1;
     int pkg_key_indent = 2; /* indent of the current package's own keys */
     int dropped_options = 0; /* #148 Step 0c: options dropped at the cap */
+    int indent_unit = 0;     /* spaces per level; set by the first child key */
+    int prev_spaces = -1;    /* indentation of the previous significant line */
 
     while (fgets(line, sizeof(line), fp)) {
         char *nl = strchr(line, '\n');
@@ -154,7 +168,16 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
         char *trimmed = trim(line);
         if (trimmed[0] == '\0' || trimmed[0] == '#') continue;
 
-        int indent = indent_level(line);
+        /* The step is the column of the first mapping key that sits
+         * directly under a top-level key. A list item is not used, and
+         * neither is a key under one: YAML lets "- " sit at its parent's
+         * column or one step in, so those columns say nothing about the
+         * step. Until a step is seen, it is two spaces, as before. */
+        int spaces = indent_spaces(line);
+        if (indent_unit == 0 && prev_spaces == 0 && spaces > 0 && trimmed[0] != '-')
+            indent_unit = spaces;
+        prev_spaces = spaces;
+        int indent = indent_level(line, indent_unit > 0 ? indent_unit : 2);
         char key[EOS_MAX_NAME] = {0};
         char val[EOS_MAX_PATH] = {0};
 
