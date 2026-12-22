@@ -678,6 +678,16 @@ add_test(NAME eos_include_guards
         -DBINARY=${EoS_BINARY_DIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/check_include_guards.cmake)
 
+# --- eos_cmake_presets: CMakePresets.json is a presets file CMake accepts ---
+# CMake validates the whole file before it runs any preset, so one invalid
+# entry (a workflow with two configure steps) made every `cmake --preset` and
+# `cmake --workflow` fail. Presets need CMake >= 3.25, as the file declares.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.25)
+    add_test(NAME eos_cmake_presets
+        COMMAND ${CMAKE_COMMAND} --list-presets=all
+        WORKING_DIRECTORY ${EoS_SOURCE_DIR})
+endif()
+
 # --- eos_headers_standalone: every public header compiles on its own ---
 # services/posix/include/eos/posix_ipc.h used ssize_t but included only
 # <stdint.h>, <stddef.h> and <stdbool.h> (#264), so a translation unit
