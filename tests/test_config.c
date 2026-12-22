@@ -563,6 +563,62 @@ static void test_config_load_option_overflow(void) {
     remove("test_eos_opt_overflow.yaml");
 }
 
+/* A file indented by four spaces put system's children on level 2, so the
+ * sibling `rootfs:` after a `kernel:` block was read as part of kernel:
+ * the rootfs provider overwrote the kernel provider and image_format,
+ * after the blocks, was dropped. */
+static void test_config_four_space_indent(void) {
+    printf("test_config_four_space_indent:\n");
+
+    static EosConfig cfg;
+    FILE *fp = create_test_config_file("test_eos_indent4.yaml");
+    if (!fp) {
+        printf("  SKIP: cannot create indentation test file\n");
+        return;
+    }
+    fprintf(fp, "project:\n");
+    fprintf(fp, "    name: indent4\n");
+    fprintf(fp, "    version: 1.0.0\n");
+    fprintf(fp, "toolchain:\n");
+    fprintf(fp, "    rtos:\n");
+    fprintf(fp, "        target: arm-none-eabi\n");
+    fprintf(fp, "    target: aarch64-linux-gnu\n");
+    fprintf(fp, "packages:\n");
+    fprintf(fp, "    - name: zlib\n");
+    fprintf(fp, "      version: 1.2.13\n");
+    fprintf(fp, "      build:\n");
+    fprintf(fp, "          type: cmake\n");
+    fprintf(fp, "      deps:\n");
+    fprintf(fp, "          - libc\n");
+    fprintf(fp, "system:\n");
+    fprintf(fp, "    kernel:\n");
+    fprintf(fp, "        provider: kbuild\n");
+    fprintf(fp, "        defconfig: defconfig\n");
+    fprintf(fp, "    rootfs:\n");
+    fprintf(fp, "        provider: eos\n");
+    fprintf(fp, "        hostname: four\n");
+    fprintf(fp, "    image_format: qcow2\n");
+    fprintf(fp, "    output: out.img\n");
+    fclose(fp);
+
+    EosResult res = eos_config_load(&cfg, "test_eos_indent4.yaml");
+    ASSERT(res == EOS_OK, "four-space config loads");
+    ASSERT(strcmp(cfg.project.name, "indent4") == 0, "project name parsed");
+    ASSERT(strcmp(cfg.toolchain.rtos_target, "arm-none-eabi") == 0, "toolchain.rtos.target parsed");
+    ASSERT(strcmp(cfg.toolchain.target, "aarch64-linux-gnu") == 0, "toolchain.target after rtos block parsed");
+    ASSERT(cfg.package_count == 1, "one package parsed");
+    ASSERT(cfg.packages[0].build_type == EOS_BUILD_CMAKE, "package build type parsed");
+    ASSERT(cfg.packages[0].dep_count == 1, "package dependency parsed");
+    ASSERT(strcmp(cfg.system.kernel.provider, "kbuild") == 0, "kernel provider kept");
+    ASSERT(strcmp(cfg.system.rootfs.provider, "eos") == 0, "rootfs provider parsed");
+    ASSERT(strcmp(cfg.system.rootfs.hostname, "four") == 0, "rootfs hostname parsed");
+    ASSERT(cfg.system.image_format == EOS_IMG_QCOW2, "image_format after the blocks parsed");
+    ASSERT(strcmp(cfg.system.output, "out.img") == 0, "output after the blocks parsed");
+
+    eos_config_dispose(&cfg);
+    remove("test_eos_indent4.yaml");
+}
+
 int main(void) {
     eos_log_set_level(EOS_LOG_ERROR);
 
@@ -578,6 +634,7 @@ int main(void) {
     test_package_option_accessors();
     test_config_load_option_overflow();
     test_lockfile_freshness();
+    test_config_four_space_indent();
 
     printf("\n=== Results: %d/%d passed ===\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
