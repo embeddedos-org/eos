@@ -207,6 +207,11 @@ typedef struct {
     int flags;
 
     char bound_name[EOS_UNIX_SOCKET_NAME_MAX];
+
+    /* Stream sockets: bytes of the last message a recv() did not take,
+     * waiting in stream_rest[fd].data[rest_off, rest_len). */
+    uint16_t rest_off;
+    uint16_t rest_len;
 } linux_ipc_fd_entry_t;
 
 /* One socket queue item. Kernel queue items are fixed-size, so the length
@@ -215,6 +220,9 @@ typedef struct {
     uint16_t len;
     uint8_t  data[EOS_UNIX_SOCKET_MSG_SIZE];
 } unix_msg_t;
+
+/* The unread part of a message per stream socket; see rest_off/rest_len. */
+static unix_msg_t stream_rest[EOS_LINUX_IPC_MAX_FDS];
 
 static linux_ipc_fd_entry_t fd_table[EOS_LINUX_IPC_MAX_FDS];
 static unix_bind_entry_t    bind_table[EOS_UNIX_BIND_TABLE_MAX];
@@ -504,17 +512,39 @@ int eos_unix_recv(int fd, void *buf, size_t len, int flags) {
     if (fd_table[fd].type != FD_TYPE_UNIX_SOCK) return -1;
     if (!fd_table[fd].queue_valid) return -1;
 
+    linux_ipc_fd_entry_t *e = &fd_table[fd];
+    bool stream = (e->sock_type == EOS_SOCK_STREAM);
+
+    /* A stream is a byte stream: what an earlier recv() left of a message
+     * comes first, before the next message. */
+    if (stream && e->rest_off < e->rest_len) {
+        size_t avail = (size_t)(e->rest_len - e->rest_off);
+        size_t n = len < avail ? len : avail;
+        memcpy(buf, stream_rest[fd].data + e->rest_off, n);
+        e->rest_off = (uint16_t)(e->rest_off + n);
+        return (int)n;
+    }
+
     unix_msg_t msg;
-    uint32_t timeout = (fd_table[fd].flags & EOS_O_NONBLOCK) ?
+    uint32_t timeout = (e->flags & EOS_O_NONBLOCK) ?
                        EOS_NO_WAIT : EOS_WAIT_FOREVER;
 
-    if (eos_queue_receive(fd_table[fd].queue, &msg, timeout) != EOS_KERN_OK) {
+    if (eos_queue_receive(e->queue, &msg, timeout) != EOS_KERN_OK) {
         return -1;
     }
 
     /* Only what was sent: the rest of the item is padding. */
     size_t copy_len = len < msg.len ? len : msg.len;
     memcpy(buf, msg.data, copy_len);
+
+    /* On a stream socket the bytes a short buffer could not take are kept
+     * for the next recv(), as recv(2) does; discarding them lost data. A
+     * datagram is truncated to the buffer, as recv(2) does for SOCK_DGRAM. */
+    if (stream && copy_len < msg.len) {
+        e->rest_len = (uint16_t)(msg.len - copy_len);
+        e->rest_off = 0;
+        memcpy(stream_rest[fd].data, msg.data + copy_len, e->rest_len);
+    }
     return (int)copy_len;
 }
 
@@ -679,7 +709,8 @@ static uint32_t poll_fd_readiness(int fd) {
 
     switch (e->type) {
     case FD_TYPE_UNIX_SOCK:
-        if (e->queue_valid && eos_queue_count(e->queue) > 0)
+        if ((e->queue_valid && eos_queue_count(e->queue) > 0) ||
+            e->rest_off < e->rest_len)
             revents |= EOS_EPOLLIN;
         if (e->peer_fd >= 0 && valid_fd(e->peer_fd) &&
             fd_table[e->peer_fd].queue_valid &&
