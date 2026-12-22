@@ -11,6 +11,7 @@
 #endif
 #include "eos/config.h"
 #include "eos/lockfile.h"
+#include "eos/layer.h"
 #include "eos/log.h"
 
 static int tests_run = 0;
@@ -563,6 +564,54 @@ static void test_config_load_option_overflow(void) {
     remove("test_eos_opt_overflow.yaml");
 }
 
+/* Write `head`, then a line made of `lead` padded with 'x' to `column`
+ * characters followed by `tail`, then a newline. */
+static int write_long_line_file(const char *path, const char *head,
+                                const char *lead, int column, const char *tail) {
+    FILE *fp = create_test_config_file(path);
+    if (!fp) return -1;
+    fputs(head, fp);
+    fputs(lead, fp);
+    for (int i = (int)strlen(lead); i < column; i++) fputc('x', fp);
+    fprintf(fp, "%s\n", tail);
+    return fclose(fp);
+}
+
+/* fgets() hands back a line over 1023 characters in pieces, and each later
+ * piece was parsed as a line of its own: text far to the right of a comment
+ * changed the lockfile's project or a layer's name. */
+static void test_loader_long_lines(void) {
+    printf("test_loader_long_lines:\n");
+    const char *path = "test_eos_loader_long_line.yaml";
+
+    static EosLockfile lock;
+    ASSERT(write_long_line_file(path, "project: good\nversion: 1.0\n",
+                                "# ", 1023, "project: evil") == 0, "fixture");
+    ASSERT(eos_lockfile_load(&lock, path) == EOS_OK, "lockfile: a long comment is accepted");
+    ASSERT(strcmp(lock.project_name, "good") == 0, "lockfile: its tail is not a setting");
+    ASSERT(write_long_line_file(path, "project: good\n",
+                                "version: ", 1023, "project: evil") == 0, "fixture");
+    ASSERT(eos_lockfile_load(&lock, path) == EOS_ERR_OVERFLOW, "lockfile: a long setting is refused");
+    ASSERT(write_long_line_file(path, "project: good\n",
+                                "# ", 1023, "\nversion: 2.0") == 0, "fixture");
+    ASSERT(eos_lockfile_load(&lock, path) == EOS_OK, "lockfile: 1023 characters fit");
+    ASSERT(strcmp(lock.project_version, "2.0") == 0, "lockfile: the next line is read");
+
+    static EosLayer layer;
+    memset(&layer, 0, sizeof(layer));
+    ASSERT(write_long_line_file(path, "name: good\n",
+                                "# ", 1023, "name: evil") == 0, "fixture");
+    ASSERT(eos_layer_load(&layer, path) == EOS_OK, "layer: a long comment is accepted");
+    ASSERT(strcmp(layer.name, "good") == 0, "layer: its tail is not a setting");
+    memset(&layer, 0, sizeof(layer));
+    ASSERT(write_long_line_file(path, "name: good\n",
+                                "description: ", 1023, "name: evil") == 0, "fixture");
+    ASSERT(eos_layer_load(&layer, path) == EOS_ERR_OVERFLOW, "layer: a long setting is refused");
+    ASSERT(!layer.loaded, "layer: a refused file is not loaded");
+
+    remove(path);
+}
+
 int main(void) {
     eos_log_set_level(EOS_LOG_ERROR);
 
@@ -578,6 +627,7 @@ int main(void) {
     test_package_option_accessors();
     test_config_load_option_overflow();
     test_lockfile_freshness();
+    test_loader_long_lines();
 
     printf("\n=== Results: %d/%d passed ===\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;

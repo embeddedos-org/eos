@@ -27,6 +27,20 @@ static EosArch arch_from_target(const char *target) {
     return EOS_ARCH_HOST;
 }
 
+/* fgets() returns a line longer than the buffer in pieces, and the next piece
+ * would be parsed as a line of its own: the tail of a long comment became a
+ * setting. Returns 0 for a line that fits, 1 after consuming the rest of an
+ * over-long comment (skip it), and -1 for any other over-long line. Same rule
+ * as eos_config_load(). */
+static int tc_long_line(char *line, size_t size, FILE *fp) {
+    if (strlen(line) != size - 1 || strchr(line, '\n')) return 0;
+    int c = fgetc(fp);
+    if (c == '\n' || c == EOF) return 0;
+    if (tc_trim(line)[0] != '#') return -1;
+    while (c != '\n' && c != EOF) c = fgetc(fp);
+    return 1;
+}
+
 EosResult eos_toolchain_load(EosToolchain *tc, const char *yaml_path) {
     FILE *fp = fopen(yaml_path, "r");
     if (!fp) {
@@ -38,6 +52,14 @@ EosResult eos_toolchain_load(EosToolchain *tc, const char *yaml_path) {
     char line[1024];
 
     while (fgets(line, sizeof(line), fp)) {
+        int lng = tc_long_line(line, sizeof(line), fp);
+        if (lng > 0) continue;
+        if (lng < 0) {
+            fclose(fp);
+            EOS_ERROR("A line of %s is longer than %zu characters",
+                      yaml_path, sizeof(line) - 1);
+            return EOS_ERR_OVERFLOW;
+        }
         char *nl = strchr(line, '\n');
         if (nl) *nl = '\0';
         nl = strchr(line, '\r');
