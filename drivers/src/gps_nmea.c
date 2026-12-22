@@ -39,8 +39,12 @@ int eos_gps_parse_gga(const char *nmea, eos_gps_data_t *out_data) {
      * parser, so the two range checks cannot diverge. */
     double latitude = 0.0;
     double longitude = 0.0;
+    /* Each coordinate needs its hemisphere: an empty or unknown N/S or
+     * E/W field is not a position, and must not default to N or E. */
+    bool lat_ns = strcmp(tokens[3], "N") == 0 || strcmp(tokens[3], "S") == 0;
+    bool lon_ew = strcmp(tokens[5], "E") == 0 || strcmp(tokens[5], "W") == 0;
     bool coords_valid =
-        tokens[2][0] != '\0' && tokens[4][0] != '\0' &&
+        tokens[2][0] != '\0' && tokens[4][0] != '\0' && lat_ns && lon_ew &&
         eos_gps_coord_from_nmea(atof(tokens[2]), 9000.0, &latitude) &&
         eos_gps_coord_from_nmea(atof(tokens[4]), 18000.0, &longitude);
     if (coords_valid) {

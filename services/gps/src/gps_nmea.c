@@ -41,7 +41,11 @@ int eos_gps_parse_gprmc(const char *nmea, eos_gps_data_t *data) {
         return 0;
     }
 
-    if (tokens[3][0] == '\0' || tokens[5][0] == '\0') {
+    /* Each coordinate needs its hemisphere: an empty or unknown N/S or
+     * E/W field is not a position, and must not default to N or E. */
+    if (tokens[3][0] == '\0' || tokens[5][0] == '\0' ||
+        (strcmp(tokens[4], "N") != 0 && strcmp(tokens[4], "S") != 0) ||
+        (strcmp(tokens[6], "E") != 0 && strcmp(tokens[6], "W") != 0)) {
         data->fix_valid = false;
         return 0;
     }
