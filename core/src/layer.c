@@ -76,7 +76,15 @@ EosResult eos_layer_set_load(EosLayerSet *set, const char (*paths)[EOS_MAX_PATH]
                              int path_count) {
     memset(set, 0, sizeof(*set));
 
-    for (int i = 0; i < path_count && i < EOS_MAX_LAYERS; i++) {
+    /* Refuse a list that does not fit rather than load the first
+     * EOS_MAX_LAYERS and report success: the dropped layers would be
+     * missing from the build with nothing to say so. */
+    if (path_count > EOS_MAX_LAYERS) {
+        EOS_ERROR("%d layers given, at most %d fit", path_count, EOS_MAX_LAYERS);
+        return EOS_ERR_OVERFLOW;
+    }
+
+    for (int i = 0; i < path_count; i++) {
         char yaml_path[EOS_MAX_PATH];
         snprintf(yaml_path, sizeof(yaml_path), "%s/layer.yaml", paths[i]);
 
