@@ -69,9 +69,13 @@ set_tests_properties(test_board_configs PROPERTIES
 )
 
 # --- test_os_adapter: OS abstraction layer and its adapters ---
-add_executable(test_os_adapter test_os_adapter.c)
-target_link_libraries(test_os_adapter PRIVATE eos_compat)
-add_test(NAME test_os_adapter COMMAND test_os_adapter)
+# eos_compat exists only when the compatibility layer is enabled
+# (services/CMakeLists.txt: EOS_ENABLE_COMPAT, on unless set OFF).
+if(TARGET eos_compat)
+    add_executable(test_os_adapter test_os_adapter.c)
+    target_link_libraries(test_os_adapter PRIVATE eos_compat)
+    add_test(NAME test_os_adapter COMMAND test_os_adapter)
+endif()
 
 # --- test_config: OS configuration ---
 add_executable(test_config test_config.c)
