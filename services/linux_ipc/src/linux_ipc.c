@@ -483,6 +483,11 @@ int eos_unix_send(int fd, const void *buf, size_t len, int flags) {
     int peer = fd_table[fd].peer_fd;
     if (!valid_fd(peer) || !fd_table[peer].queue_valid) return -1;
 
+    /* A datagram goes whole or not at all (EMSGSIZE in send(2)); only a
+     * stream may send part of what it was given. */
+    if (fd_table[fd].sock_type == EOS_SOCK_DGRAM &&
+        len > EOS_UNIX_SOCKET_MSG_SIZE) return -1;
+
     unix_msg_t msg;
     size_t send_len = len < EOS_UNIX_SOCKET_MSG_SIZE ? len : EOS_UNIX_SOCKET_MSG_SIZE;
     memset(&msg, 0, sizeof(msg));
