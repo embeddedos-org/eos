@@ -777,6 +777,11 @@ int eos_pipe2(int pipefd[2], int flags) {
     int rfd = alloc_fd();
     if (rfd < 0) return -1;
 
+    /* Claim the read end before allocating the write end: alloc_fd()
+     * returns the first free slot, so asking twice without marking the
+     * first one used hands back the same descriptor for both ends. */
+    fd_table[rfd].type = FD_TYPE_PIPE_READ;
+
     int wfd = alloc_fd();
     if (wfd < 0) {
         fd_table[rfd].type = FD_TYPE_FREE;
@@ -786,7 +791,6 @@ int eos_pipe2(int pipefd[2], int flags) {
     linux_ipc_fd_entry_t *re = &fd_table[rfd];
     linux_ipc_fd_entry_t *we = &fd_table[wfd];
 
-    re->type = FD_TYPE_PIPE_READ;
     we->type = FD_TYPE_PIPE_WRITE;
 
     if (eos_queue_create(&re->queue, 1, EOS_PIPE_QUEUE_DEPTH) != EOS_KERN_OK) {
