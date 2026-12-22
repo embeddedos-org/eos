@@ -64,6 +64,9 @@ typedef struct {
     eos_swtimer_handle_t  eos_handle;
     struct sigevent       sevp;
     struct itimerspec     spec;
+    /* Non-zero while a one-shot it_value is pending that must be followed
+     * by a periodic it_interval: the kernel timer has a single period. */
+    uint32_t              rearm_ms;
 } posix_timer_entry_t;
 
 static posix_timer_entry_t posix_timers[POSIX_TIMER_MAX];
@@ -81,6 +84,22 @@ static void posix_timers_init_once(void) {
 static void posix_timer_callback(eos_swtimer_handle_t handle, void *ctx) {
     (void)handle;
     posix_timer_entry_t *te = (posix_timer_entry_t *)ctx;
+
+    /* First expiry of a timer whose it_value differs from its it_interval:
+     * switch to a periodic timer at it_interval. The new timer is created
+     * before the expired one-shot is deleted, so a failed create leaves
+     * te->eos_handle naming a timer this entry still owns. */
+    if (te->rearm_ms) {
+        uint32_t period = te->rearm_ms;
+        te->rearm_ms = 0;
+        eos_swtimer_handle_t sh;
+        if (eos_swtimer_create(&sh, "posix_tmr", period, true,
+                               posix_timer_callback, te) == EOS_KERN_OK) {
+            eos_swtimer_delete(te->eos_handle);
+            te->eos_handle = sh;
+            eos_swtimer_start(sh);
+        }
+    }
 
     if (te->sevp.sigev_notify == SIGEV_SIGNAL) {
         /* Raise signal in current context — limited, best-effort */
@@ -144,6 +163,7 @@ int timer_settime(timer_t timerid, int flags,
 
     /* Stop current timer */
     eos_swtimer_stop(te->eos_handle);
+    te->rearm_ms = 0;
 
     if (!new_value) return 0;
 
@@ -160,8 +180,12 @@ int timer_settime(timer_t timerid, int flags,
     /* Delete old timer and create new one with correct period */
     eos_swtimer_delete(te->eos_handle);
 
-    bool auto_reload = (interval_ms > 0);
-    uint32_t period  = auto_reload ? interval_ms : initial_ms;
+    /* The first expiry is it_value from now. When the interval differs,
+     * arm a one-shot for it_value and let the callback re-arm the timer as
+     * periodic; arming at it_interval alone fired the first expiry early
+     * or late. */
+    bool auto_reload = (interval_ms > 0 && interval_ms == initial_ms);
+    uint32_t period  = initial_ms;
 
     eos_swtimer_handle_t sh;
     if (eos_swtimer_create(&sh, "posix_tmr", period, auto_reload,
@@ -171,6 +195,7 @@ int timer_settime(timer_t timerid, int flags,
     }
 
     te->eos_handle = sh;
+    if (interval_ms > 0 && !auto_reload) te->rearm_ms = interval_ms;
     eos_swtimer_start(sh);
     return 0;
 }

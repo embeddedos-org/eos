@@ -52,6 +52,9 @@ static uint32_t stub_tick_ms = 0;
 static uint32_t stub_last_delay_ms = 0;
 static uint32_t stub_last_period_ms = 0;
 static bool stub_last_auto_reload = false;
+static int stub_creates = 0;
+static eos_swtimer_callback_t stub_last_callback = NULL;
+static void *stub_last_ctx = NULL;
 
 uint32_t eos_get_tick_ms(void) { return stub_tick_ms; }
 
@@ -60,10 +63,12 @@ void eos_task_delay_ms(uint32_t ms) { stub_last_delay_ms = ms; }
 int eos_swtimer_create(eos_swtimer_handle_t *out, const char *name,
                        uint32_t period_ms, bool auto_reload,
                        eos_swtimer_callback_t callback, void *ctx) {
-    (void)name; (void)callback; (void)ctx;
+    (void)name;
     stub_last_period_ms = period_ms;
     stub_last_auto_reload = auto_reload;
-    *out = 0;
+    stub_last_callback = callback;
+    stub_last_ctx = ctx;
+    *out = (eos_swtimer_handle_t)stub_creates++;
     return EOS_KERN_OK;
 }
 
@@ -291,10 +296,45 @@ static void test_sleep_and_timer_take_64bit_timespec(void) {
     struct itimerspec spec = { .it_interval = { .tv_sec = 2, .tv_nsec = 0 },
                                .it_value = { .tv_sec = 5, .tv_nsec = 0 } };
     assert(timer_settime(id, 0, &spec, NULL) == 0);
-    assert(stub_last_period_ms == 2000);
-    assert(stub_last_auto_reload);
+    assert(stub_last_period_ms == 5000);
+    assert(!stub_last_auto_reload);
     assert(timer_delete(id) == 0);
     printf("[PASS] sleep and timers take the 64-bit timespec\n");
+}
+
+/* POSIX: the first expiry is it_value from now, every later one it_interval
+ * after the last. The timer was armed with it_interval as its only period,
+ * so { it_value = 5 s, it_interval = 2 s } first fired after 2 s. */
+static void test_timer_first_expiry_is_it_value(void) {
+    timer_t id;
+    assert(timer_create(CLOCK_MONOTONIC, NULL, &id) == 0);
+    struct itimerspec spec = { .it_interval = { .tv_sec = 2, .tv_nsec = 0 },
+                               .it_value = { .tv_sec = 5, .tv_nsec = 0 } };
+    assert(timer_settime(id, 0, &spec, NULL) == 0);
+    assert(stub_last_period_ms == 5000);
+    assert(!stub_last_auto_reload);
+
+    /* The first expiry re-arms the timer as periodic at it_interval. */
+    int creates = stub_creates;
+    stub_last_callback((eos_swtimer_handle_t)(stub_creates - 1), stub_last_ctx);
+    assert(stub_creates == creates + 1);
+    assert(stub_last_period_ms == 2000);
+    assert(stub_last_auto_reload);
+
+    /* Later expiries leave the periodic timer alone. */
+    stub_last_callback((eos_swtimer_handle_t)(stub_creates - 1), stub_last_ctx);
+    assert(stub_creates == creates + 1);
+
+    /* Equal value and interval need no re-arm: periodic from the start. */
+    spec.it_value.tv_sec = 2;
+    assert(timer_settime(id, 0, &spec, NULL) == 0);
+    assert(stub_last_period_ms == 2000);
+    assert(stub_last_auto_reload);
+    creates = stub_creates;
+    stub_last_callback((eos_swtimer_handle_t)(stub_creates - 1), stub_last_ctx);
+    assert(stub_creates == creates);
+    assert(timer_delete(id) == 0);
+    printf("[PASS] a timer first expires after it_value, then every it_interval\n");
 }
 
 int main(void) {
@@ -306,6 +346,7 @@ int main(void) {
     test_clock_gettime_full_tick_range();
     test_timespec_beyond_tick_range();
     test_sleep_and_timer_take_64bit_timespec();
+    test_timer_first_expiry_is_it_value();
     printf("All test_posix_time tests passed.\n");
     return 0;
 }
