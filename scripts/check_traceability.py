@@ -14,6 +14,10 @@
 #   0 — All references valid
 #   1 — Broken references found
 
+# The signatures below use list[...], which Python 3.8 -- the floor in
+# CONTRIBUTING.md -- cannot evaluate; this keeps annotations unevaluated.
+from __future__ import annotations
+
 import argparse
 import os
 import re
