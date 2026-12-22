@@ -559,7 +559,7 @@ endif()
 
 # --- test_pkg_fetch: source fetch refuses an unverifiable download ---
 add_executable(test_pkg_fetch test_pkg_fetch.c)
-target_link_libraries(test_pkg_fetch PRIVATE eos_pkg eos_core)
+target_link_libraries(test_pkg_fetch PRIVATE eos_pkg eos_core eos_crypto)
 add_test(NAME test_pkg_fetch COMMAND test_pkg_fetch)
 
 # --- test_linux_security_fit: SELinux/IMA paths are stored whole or refused ---

@@ -272,10 +272,15 @@ EosResult eos_fetch_source(const char *url, const char *dest_dir,
     /* Determine archive path for checksum verification */
     char archive_path[EOS_MAX_PATH] = {0};
     if (is_tarball(url)) {
-        const char *basename = strrchr(url, '/');
-        if (!basename) basename = url;
-        else basename++;
-        snprintf(archive_path, sizeof(archive_path), "%s/%s", dest_dir, basename);
+        /* Name the archive after the URL's last path segment, without any
+         * ?query or #fragment: "src.tar.gz?raw=true" is not a file name on
+         * Windows, and the checksum and extract steps look for this path. */
+        size_t path_len = strcspn(url, "?#");
+        const char *basename = url;
+        for (size_t i = 0; i < path_len; i++)
+            if (url[i] == '/') basename = url + i + 1;
+        snprintf(archive_path, sizeof(archive_path), "%s/%.*s", dest_dir,
+                 (int)(path_len - (size_t)(basename - url)), basename);
     }
 
     EosResult res;
