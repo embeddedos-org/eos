@@ -49,7 +49,10 @@ int eos_motor_ctrl_remove(uint8_t id) {
 
 int eos_motor_ctrl_set_speed(uint8_t id, int16_t speed) {
     if (!g_init || id >= EOS_MOTOR_CTRL_MAX || !g_m[id].in_use) return -1;
-    g_m[id].status.target_speed = speed; g_m[id].status.in_motion = (speed != 0);
+    g_m[id].status.target_speed = speed;
+    /* A target of 0 is a graceful stop: keep running the loop until the
+     * speed has come down, as eos_motor_ctrl_stop() does. */
+    g_m[id].status.in_motion = (speed != 0 || g_m[id].status.current_speed != 0);
     return 0;
 }
 
@@ -75,7 +78,10 @@ int eos_motor_ctrl_run_trajectory(uint8_t id, const eos_trajectory_t *seg, size_
 
 int eos_motor_ctrl_stop(uint8_t id) {
     if (!g_init || id >= EOS_MOTOR_CTRL_MAX || !g_m[id].in_use) return -1;
-    g_m[id].status.target_speed = 0; g_m[id].status.in_motion = false;
+    /* Graceful stop: the update loop decelerates to 0 and then clears
+     * in_motion. Clearing it here would freeze current_speed. */
+    g_m[id].status.target_speed = 0;
+    g_m[id].status.in_motion = (g_m[id].status.current_speed != 0);
     return 0;
 }
 
@@ -117,7 +123,19 @@ void eos_motor_ctrl_update(void) {
         float speed_err = (float)(m->status.target_speed - m->status.current_speed);
         float out = pid_compute(&m->cfg.pid_speed, speed_err, &m->pid_integral_s, &m->pid_prev_err_s, dt);
         m->status.pid_output = out;
+        int16_t prev_speed = m->status.current_speed;
         m->status.current_speed += (int16_t)(out * 0.1f);
+        if (m->status.target_speed == 0) {
+            /* Stopping: done once the speed reaches or crosses 0, or the
+             * loop can no longer bring it any closer. */
+            int16_t s = m->status.current_speed;
+            if (s == 0 || s == prev_speed || (s > 0) != (prev_speed > 0)) {
+                m->status.current_speed = 0;
+                m->status.in_motion = false;
+                m->pid_integral_s = 0;
+                m->pid_prev_err_s = 0;
+            }
+        }
         /* One tick moves current_speed * dt steps, which is less than one
          * step for any speed under 1/dt. Carry the fraction to the next
          * tick instead of truncating it, or a slow motor never moves. */

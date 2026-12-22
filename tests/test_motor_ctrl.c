@@ -212,6 +212,45 @@ static void test_motor_update_moves_slow_motor(void) {
     eos_motor_ctrl_deinit();
     PASS("motor update moves a motor slower than one step per tick");
 }
+static void test_motor_stop_decelerates_to_zero(void) {
+    /* A graceful stop ramps the speed down; it does not freeze it. */
+    for (int use_stop = 0; use_stop <= 1; use_stop++) {
+        eos_motor_ctrl_init();
+        eos_motor_ctrl_config_t cfg = {0};
+        cfg.motor_id = 0;
+        cfg.pid_speed.kp = 1.0f;
+        cfg.pid_speed.output_min = -100.0f;
+        cfg.pid_speed.output_max = 100.0f;
+        cfg.encoder_cpr = 1024;
+        cfg.control_rate_hz = 1000;
+        eos_motor_ctrl_configure(&cfg);
+        eos_motor_ctrl_set_speed(0, 500);
+        for (int i = 0; i < 2000; i++) eos_motor_ctrl_update();
+        eos_motor_ctrl_status_t st;
+        assert(eos_motor_ctrl_get_status(0, &st) == 0);
+        assert(st.current_speed > 450);
+
+        if (use_stop) assert(eos_motor_ctrl_stop(0) == 0);
+        else          assert(eos_motor_ctrl_set_speed(0, 0) == 0);
+        assert(eos_motor_ctrl_get_status(0, &st) == 0);
+        int32_t at_stop = st.current_position;
+        for (int i = 0; i < 2000; i++) eos_motor_ctrl_update();
+        assert(eos_motor_ctrl_get_status(0, &st) == 0);
+        printf("  %s: speed %d, in_motion %d, coasted %ld steps\n",
+               use_stop ? "stop" : "set_speed(0)", (int)st.current_speed,
+               (int)st.in_motion, (long)(st.current_position - at_stop));
+        assert(st.current_speed == 0);
+        assert(!st.in_motion);
+        /* It coasts while it slows down, then stays put. */
+        assert(st.current_position > at_stop);
+        int32_t settled = st.current_position;
+        for (int i = 0; i < 100; i++) eos_motor_ctrl_update();
+        assert(eos_motor_ctrl_get_status(0, &st) == 0);
+        assert(st.current_position == settled);
+        eos_motor_ctrl_deinit();
+    }
+    PASS("motor stop decelerates to zero");
+}
 static void test_motor_set_pid(void) {
     eos_motor_ctrl_init();
     eos_motor_ctrl_config_t cfg = {0};
@@ -262,6 +301,7 @@ int main(void) {
     test_motor_remove();
     test_motor_update();
     test_motor_update_moves_slow_motor();
+    test_motor_stop_decelerates_to_zero();
     test_motor_set_pid();
     test_motor_trajectory();
     printf("\n=== ALL %d MOTOR TESTS PASSED ===\n", passed);
