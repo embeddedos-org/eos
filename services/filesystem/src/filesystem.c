@@ -113,7 +113,10 @@ eos_file_t eos_fs_open(const char *path, uint32_t flags) {
     g_fds[fd].in_use = 1; g_fds[fd].inode = (uint8_t)inode; g_fds[fd].pos = 0; g_fds[fd].flags = flags;
     g_inodes[inode].open_count++;
     if (flags & EOS_O_TRUNC) g_inodes[inode].size = 0;
-    if (flags & EOS_O_APPEND) g_fds[fd].pos = g_inodes[inode].size;
+    /* O_APPEND is applied by eos_fs_write(), which moves to the end before
+     * each write. The descriptor itself starts at 0, as POSIX open() does:
+     * starting it at the end made the first read of a read-write append
+     * descriptor return nothing. */
     return (eos_file_t)fd;
 }
 
