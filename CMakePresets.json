@@ -117,17 +117,6 @@
         { "type": "build", "name": "dynamic-analysis" },
         { "type": "test", "name": "dynamic-analysis" }
       ]
-    },
-    {
-      "name": "all",
-      "steps": [
-        { "type": "configure", "name": "vbox" },
-        { "type": "build", "name": "vbox" },
-        { "type": "test", "name": "vbox" },
-        { "type": "configure", "name": "dynamic-analysis" },
-        { "type": "build", "name": "dynamic-analysis" },
-        { "type": "test", "name": "dynamic-analysis" }
-      ]
     }
   ]
 }
