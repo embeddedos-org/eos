@@ -38,6 +38,8 @@ extern "C" {
 #define EOS_FD_TYPE_FREE      0
 #define EOS_FD_TYPE_CONSOLE   1
 #define EOS_FD_TYPE_FILE      2
+#define EOS_FD_TYPE_PIPE_RD   3   /* read end of a pipe() */
+#define EOS_FD_TYPE_PIPE_WR   4   /* write end of a pipe() */
 
 /* Open flags */
 #define EOS_O_RDONLY_IO  0x0000
@@ -77,6 +79,14 @@ ssize_t write(int fd, const void *buf, size_t count);
 int32_t lseek(int fd, int32_t offset, int whence);
 int     stat(const char *path, struct eos_stat *buf);
 int     fstat(int fd, struct eos_stat *buf);
+
+/**
+ * Give the two ends of a pipe their descriptors (used by pipe()).
+ * @param queue  kernel queue of 1-byte items that carries the data
+ * @param pipefd out: [0] read end, [1] write end
+ * @return 0, or -EMFILE with nothing allocated
+ */
+int     eos_posix_fd_open_pipe(int queue, int pipefd[2]);
 
 #ifdef __cplusplus
 }

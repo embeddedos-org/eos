@@ -8,10 +8,10 @@
  */
 
 #include <eos/posix_ipc.h>
+#include <eos/posix_io.h>   /* pipe() ends are posix_io descriptors */
 #include <eos/posix_errno.h>
 #include <eos/kernel.h>
 #include <eos/hal.h>
-#include <stdio.h>   /* snprintf() — eos_pipe() names its queue entry (#270) */
 #include <string.h>
 
 #if defined(EOS_ENABLE_MULTICORE) && EOS_ENABLE_MULTICORE
@@ -163,34 +163,26 @@ int mq_unlink(const char *name) {
 }
 
 /* ============================================================
- * Pipe — implemented as a 1-byte-item message queue
+ * Pipe — a queue of 1-byte items behind two POSIX descriptors
+ *
+ * The ends are descriptors in the posix_io table, so read(), write() and
+ * close() work on them the way the header and the book (ch15) show. They
+ * used to be message-queue indices: read(pipefd[0]) read whatever
+ * descriptor shared the number (fd 0 is the console) and pipefd[1] was
+ * slot | 0x80, which every call refused.
  * ============================================================ */
-
-static int pipe_next_id = 0;
 
 int pipe(int pipefd[2]) {
     if (!pipefd) return -1;
-
-    mq_registry_init_once();
-
-    int slot = mq_alloc_slot();
-    if (slot < 0) return -1;
 
     eos_queue_handle_t qh;
     /* Pipe: item_size=1, capacity=64 bytes buffer */
     if (eos_queue_create(&qh, 1, 64) != EOS_KERN_OK) return -1;
 
-    posix_mq_entry_t *e = &mq_registry[slot];
-    e->active   = true;
-    e->handle   = qh;
-    e->msg_size = 1;
-    e->capacity = 64;
-    e->flags    = 0;
-    snprintf(e->name, EOS_POSIX_MQ_NAME_MAX, "_pipe_%d", pipe_next_id++);
-
-    /* Both ends reference the same queue descriptor */
-    pipefd[0] = slot;           /* read end */
-    pipefd[1] = slot | 0x80;   /* write end — high bit marks direction */
+    if (eos_posix_fd_open_pipe((int)qh, pipefd) != 0) {
+        eos_queue_delete(qh);
+        return -1;
+    }
     return 0;
 }
 

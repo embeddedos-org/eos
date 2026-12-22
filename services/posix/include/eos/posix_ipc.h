@@ -64,9 +64,10 @@ int   mq_unlink(const char *name);
  * ============================================================ */
 
 /**
- * Create a unidirectional pipe using an EoS message queue.
- * pipefd[0] = read end, pipefd[1] = write end.
- * Both descriptors reference the same underlying queue.
+ * Create a unidirectional pipe over an EoS kernel queue.
+ * pipefd[0] = read end, pipefd[1] = write end. Both are descriptors in the
+ * POSIX I/O table (eos/posix_io.h): use read(), write() and close() on them.
+ * The queue is deleted when both ends have been closed.
  */
 int pipe(int pipefd[2]);
 

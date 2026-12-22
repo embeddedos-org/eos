@@ -53,6 +53,10 @@ static int alloc_fd(void) {
     return -1;
 }
 
+static bool is_pipe(const posix_fd_entry_t *e) {
+    return e->type == EOS_FD_TYPE_PIPE_RD || e->type == EOS_FD_TYPE_PIPE_WR;
+}
+
 /* ============================================================
  * Weak filesystem and console symbols.
  * If the EoS filesystem or console module is linked, these
@@ -135,6 +139,20 @@ int close(int fd) {
     /* Don't actually close console descriptors */
     if (posix_fd_table[fd].type == EOS_FD_TYPE_CONSOLE) return 0;
 
+    /* A pipe's queue goes when the last of its two ends is closed. */
+    if (is_pipe(&posix_fd_table[fd])) {
+        int queue = posix_fd_table[fd].handle;
+        posix_fd_table[fd].type   = EOS_FD_TYPE_FREE;
+        posix_fd_table[fd].handle = -1;
+        for (int i = 0; i < EOS_POSIX_FD_MAX; i++) {
+            if (is_pipe(&posix_fd_table[i]) &&
+                posix_fd_table[i].handle == queue)
+                return 0;
+        }
+        eos_queue_delete((eos_queue_handle_t)queue);
+        return 0;
+    }
+
     if (eos_fs_close) {
         eos_fs_close(posix_fd_table[fd].handle);
     }
@@ -142,6 +160,55 @@ int close(int fd) {
     posix_fd_table[fd].type   = EOS_FD_TYPE_FREE;
     posix_fd_table[fd].handle = -1;
     return 0;
+}
+
+int eos_posix_fd_open_pipe(int queue, int pipefd[2]) {
+    ensure_fd_init();
+    if (!pipefd) return -EINVAL;
+
+    int rd = alloc_fd();
+    if (rd < 0) return -EMFILE;
+    posix_fd_table[rd].type = EOS_FD_TYPE_PIPE_RD;   /* reserve it */
+    int wr = alloc_fd();
+    if (wr < 0) {
+        posix_fd_table[rd].type = EOS_FD_TYPE_FREE;
+        return -EMFILE;
+    }
+
+    posix_fd_table[rd].handle = queue;
+    posix_fd_table[rd].flags  = EOS_O_RDONLY_IO;
+    posix_fd_table[wr].type   = EOS_FD_TYPE_PIPE_WR;
+    posix_fd_table[wr].handle = queue;
+    posix_fd_table[wr].flags  = EOS_O_WRONLY_IO;
+    pipefd[0] = rd;
+    pipefd[1] = wr;
+    return 0;
+}
+
+/* Wait for the first byte, then take what is already there, as a POSIX
+ * read() of a pipe does. */
+static ssize_t pipe_read(posix_fd_entry_t *e, uint8_t *buf, size_t count) {
+    size_t n = 0;
+    while (n < count) {
+        uint32_t wait = (n == 0) ? EOS_WAIT_FOREVER : EOS_NO_WAIT;
+        if (eos_queue_receive((eos_queue_handle_t)e->handle, &buf[n], wait)
+                != EOS_KERN_OK)
+            break;
+        n++;
+    }
+    return (n == 0 && count > 0) ? -EBADF : (ssize_t)n;
+}
+
+static ssize_t pipe_write(posix_fd_entry_t *e, const uint8_t *buf,
+                          size_t count) {
+    size_t n = 0;
+    while (n < count) {
+        if (eos_queue_send((eos_queue_handle_t)e->handle, &buf[n],
+                           EOS_WAIT_FOREVER) != EOS_KERN_OK)
+            break;
+        n++;
+    }
+    return (n == 0 && count > 0) ? -EBADF : (ssize_t)n;
 }
 
 /* ============================================================
@@ -160,6 +227,8 @@ ssize_t read(int fd, void *buf, size_t count) {
         if (eos_console_read) return eos_console_read(buf, count);
         return -ENOSYS;
     }
+    if (e->type == EOS_FD_TYPE_PIPE_RD) return pipe_read(e, buf, count);
+    if (e->type == EOS_FD_TYPE_PIPE_WR) return -EBADF;
 
     if (!eos_fs_read) return -ENOSYS;
     return eos_fs_read(e->handle, buf, count);
@@ -177,6 +246,8 @@ ssize_t write(int fd, const void *buf, size_t count) {
         if (eos_console_write) return eos_console_write(buf, count);
         return -ENOSYS;
     }
+    if (e->type == EOS_FD_TYPE_PIPE_WR) return pipe_write(e, buf, count);
+    if (e->type == EOS_FD_TYPE_PIPE_RD) return -EBADF;
 
     if (!eos_fs_write) return -ENOSYS;
     return eos_fs_write(e->handle, buf, count);
