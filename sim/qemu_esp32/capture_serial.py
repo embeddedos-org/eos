@@ -16,7 +16,6 @@ Needs pyserial (installed with esptool). Uses the DTR/RTS auto-reset circuit
 of DevKit boards: RTS drives EN, DTR drives GPIO0.
 """
 
-import itertools
 import statistics
 import sys
 import time
@@ -63,7 +62,9 @@ def main() -> int:
 
     passed = any("SCHEDULER TEST PASSED" in t for _, t in lines)
     beats = [s for s, t in lines if t.startswith("heartbeat tick=")]
-    gaps = [b - a for a, b in itertools.pairwise(beats)]
+    # Not itertools.pairwise(): that is Python 3.10, and CONTRIBUTING.md puts
+    # the floor at 3.8.
+    gaps = [b - a for a, b in zip(beats, beats[1:])]
     print(f"verdict: {'PASS' if passed else 'missing'}; heartbeats: {len(beats)}")
     if gaps:
         print(
