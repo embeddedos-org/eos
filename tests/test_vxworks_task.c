@@ -149,6 +149,30 @@ static void test_failed_task_creation_releases_slot(void) {
     PASS("a spawn whose task creation fails leaves the table empty");
 }
 
+/* A task that outranks its creator runs inside eos_task_create(), before
+ * taskSpawn() has stored its kernel handle. taskIdSelf() there could not
+ * find it in the table and returned handle + 1 instead of its TASK_ID. */
+static TASK_ID self_seen;
+static int record_self(int a1, int a2, int a3, int a4, int a5,
+                       int a6, int a7, int a8, int a9, int a10) {
+    (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    (void)a6; (void)a7; (void)a8; (void)a9; (void)a10;
+    self_seen = taskIdSelf();
+    return 0;
+}
+
+static void test_preempting_task_knows_its_id(void) {
+    reset();
+    stub_next_handle = 5;          /* a kernel handle unlike any TASK_ID */
+    stub_run_on_create = true;
+    self_seen = TASK_ID_ERROR;
+    TASK_ID t = taskSpawn("tHigh", 0, 0, 1024, record_self, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    assert(t != TASK_ID_ERROR);
+    assert(self_seen == t);
+    assert(!s_task_table[t - 1].in_use);
+    PASS("a task that runs inside eos_task_create() knows its own TASK_ID");
+}
+
 int main(void) {
     printf("=== vxworks_task ===\n");
     test_returning_entry_ends_its_task();
@@ -156,6 +180,7 @@ int main(void) {
     test_task_that_ends_inside_create_frees_its_slot();
     test_spawn_failure_releases_slot();
     test_failed_task_creation_releases_slot();
+    test_preempting_task_knows_its_id();
     printf("=== %d passed ===\n", passed);
     return 0;
 }

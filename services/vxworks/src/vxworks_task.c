@@ -99,6 +99,12 @@ static int vxw_task_find_by_handle(eos_task_handle_t h)
 static void vxw_task_wrapper(void *arg)
 {
     vxw_task_entry_t *e = (vxw_task_entry_t *)arg;
+
+    /* A task that outranks its creator runs inside eos_task_create(),
+     * before taskSpawn() can store the handle: publish it here, or
+     * taskIdSelf() and taskDelete(0) cannot find this task in the table. */
+    e->eos_handle = eos_task_get_current();
+
     (void)e->entry(e->args[0], e->args[1], e->args[2], e->args[3],
                    e->args[4], e->args[5], e->args[6], e->args[7],
                    e->args[8], e->args[9]);
@@ -163,7 +169,12 @@ TASK_ID taskSpawn(const char *name, int priority, int options,
         return TASK_ID_ERROR;
     }
 
-    e->eos_handle = (eos_task_handle_t)rc;
+    /* Store the handle only if the task has not run yet. If it has, it
+     * published the handle itself, and if it also ended, the slot is no
+     * longer this task's to write. */
+    if (e->in_use && e->eos_handle == 0) {
+        e->eos_handle = (eos_task_handle_t)rc;
+    }
 
     return (TASK_ID)(slot + 1);
 }
