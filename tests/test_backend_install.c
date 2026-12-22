@@ -326,6 +326,50 @@ static void test_nuttx_configure_uses_board_option(void) {
     line[strcspn(line, "\n")] = '\0';
     assert(strcmp(line, "stm32f4discovery:nsh") == 0);
 }
+
+/* The scheduler configures with a source and a separate build directory,
+ * then runs build, install and clean on the build directory alone. NuttX's
+ * make flow configures and builds in its own tree, so `make -C <build>`
+ * found no Makefile and install looked for nuttx.bin where none is made:
+ * no NuttX package could build out of tree. A fake configure.sh leaves a
+ * Makefile in the source tree whose "all" writes nuttx.bin there. */
+static void test_nuttx_builds_and_installs_from_the_configured_tree(void) {
+    static EosPackage pkg;
+    EosBackend b;
+    char cwd[1024], src[2100], build[2100], inst[2100], path[2200];
+
+    assert(getcwd(cwd, sizeof(cwd)) != NULL);
+    if (!eos_shell_arg_is_safe(cwd)) {
+        printf("SKIP (checkout path is not shell-safe)\n");
+        return;
+    }
+    snprintf(src, sizeof(src), "%s/%s/nuttx-tree-src", cwd, g_root);
+    snprintf(build, sizeof(build), "%s/%s/nuttx-tree-build", cwd, g_root);
+    snprintf(inst, sizeof(inst), "%s/%s/nuttx-tree-inst", cwd, g_root);
+    make_dirs(build);
+    snprintf(path, sizeof(path), "%s/tools/configure.sh", src);
+    write_file(path,
+               "#!/bin/sh\n"
+               "printf 'all:\\n\\tprintf nuttx-image > nuttx.bin\\n"
+               "distclean:\\n\\trm -f nuttx.bin\\n' > Makefile\n");
+
+    memset(&pkg, 0, sizeof(pkg));
+    assert(eos_pkg_option_add(&pkg, "board", "sim:nsh") == EOS_OK);
+    eos_backend_nuttx_init(&b);
+    EosResult res = b.configure(&b, src, build, NULL, &pkg);
+    eos_pkg_options_dispose(&pkg);
+    assert(res == EOS_OK);
+
+    assert(b.build(&b, build, 1) == EOS_OK);
+    snprintf(path, sizeof(path), "%s/nuttx.bin", src);
+    assert(file_exists(path));
+    assert(b.install(&b, build, inst) == EOS_OK);
+    snprintf(path, sizeof(path), "%s/firmware.bin", inst);
+    assert(file_exists(path));
+    assert(b.clean(&b, build) == EOS_OK);
+    snprintf(path, sizeof(path), "%s/nuttx.bin", src);
+    assert(!file_exists(path));
+}
 #endif
 
 /* --- freertos --- */
@@ -369,6 +413,7 @@ int main(void) {
     TEST(test_nuttx_install_copies_image);
 #ifndef _WIN32
     TEST(test_nuttx_configure_uses_board_option);
+    TEST(test_nuttx_builds_and_installs_from_the_configured_tree);
 #endif
     TEST(test_freertos_install_missing_artifacts);
     TEST(test_freertos_install_copies_images);
