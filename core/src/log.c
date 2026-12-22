@@ -21,8 +21,17 @@ static void (*g_uart_write)(const char *buf, int len) = NULL;
 
 /* Module-level filter: up to 16 modules */
 #define EOS_LOG_MAX_MODULES 16
-static struct { char name[32]; EosLogLevel level; } g_module_levels[EOS_LOG_MAX_MODULES];
+#define EOS_LOG_MODULE_NAME_MAX 31
+static struct { char name[EOS_LOG_MODULE_NAME_MAX + 1]; EosLogLevel level; } g_module_levels[EOS_LOG_MAX_MODULES];
 static int g_module_count = 0;
+
+/* A filter name is stored cut to EOS_LOG_MODULE_NAME_MAX characters, so a
+ * module name is significant to that many characters: compare only that
+ * prefix. Comparing the whole name would never match a longer module, and
+ * every eos_log_set_module_level() of it would take another slot. */
+static int module_name_matches(const char *stored, const char *module) {
+    return strncmp(stored, module, EOS_LOG_MODULE_NAME_MAX) == 0;
+}
 
 /* Ring buffer for crash analysis */
 static EosLogEntry g_ring[EOS_LOG_RING_SIZE];
@@ -40,14 +49,14 @@ EosLogLevel eos_log_get_level(void) {
 void eos_log_set_module_level(const char *module, EosLogLevel level) {
     if (!module) return;
     for (int i = 0; i < g_module_count; i++) {
-        if (strcmp(g_module_levels[i].name, module) == 0) {
+        if (module_name_matches(g_module_levels[i].name, module)) {
             g_module_levels[i].level = level;
             return;
         }
     }
     if (g_module_count < EOS_LOG_MAX_MODULES) {
-        strncpy(g_module_levels[g_module_count].name, module, 31);
-        g_module_levels[g_module_count].name[31] = '\0';
+        strncpy(g_module_levels[g_module_count].name, module, EOS_LOG_MODULE_NAME_MAX);
+        g_module_levels[g_module_count].name[EOS_LOG_MODULE_NAME_MAX] = '\0';
         g_module_levels[g_module_count].level = level;
         g_module_count++;
     }
@@ -239,7 +248,7 @@ void eos_log_module(EosLogLevel level, const char *module, const char *fmt, ...)
     /* Check module-specific level first */
     if (module) {
         for (int i = 0; i < g_module_count; i++) {
-            if (strcmp(g_module_levels[i].name, module) == 0) {
+            if (module_name_matches(g_module_levels[i].name, module)) {
                 if (level < g_module_levels[i].level) return;
                 goto emit_log;
             }
