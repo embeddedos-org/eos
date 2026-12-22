@@ -71,11 +71,46 @@ static void test_raid6_capacity_small_array(void)
     ASSERT(arr.usable_capacity == 2000, "four disks: two disks of data");
 }
 
+/* The init functions stored any enum value they were given. The dump
+ * functions then indexed a name table with it, reading past its end, and
+ * eos_lb_select() matched no algorithm and never chose a backend. */
+static void test_init_refuses_out_of_range_enums(void)
+{
+    printf("test_init_refuses_out_of_range_enums:\n");
+    EosRaidArray arr;
+    EosLoadBalancer lb;
+    EosQosManager qm;
+    EosFailoverCluster fc;
+
+    ASSERT(eos_raid_init(&arr, (EosRaidLevel)(EOS_RAID_10 + 1), 2) == -1,
+           "RAID level past RAID-10 refused");
+    ASSERT(eos_raid_init(&arr, EOS_RAID_10, 4) == 0, "RAID-10 accepted");
+
+    ASSERT(eos_lb_init(&lb, (EosLbAlgorithm)(EOS_LB_IP_HASH + 1)) == -1,
+           "LB algorithm past IP_HASH refused");
+    ASSERT(eos_lb_init(&lb, EOS_LB_IP_HASH) == 0, "IP_HASH accepted");
+
+    eos_qos_init(&qm, 1000);
+    ASSERT(eos_qos_add_queue(&qm, "bad", (EosQosType)(EOS_QOS_WEIGHTED_FAIR + 1),
+                             1, 100, 10) == -1,
+           "QoS type past WEIGHTED_FAIR refused");
+    ASSERT(qm.count == 0, "refused QoS queue not added");
+    ASSERT(eos_qos_add_queue(&qm, "wfq", EOS_QOS_WEIGHTED_FAIR, 1, 100, 10) == 0,
+           "WEIGHTED_FAIR accepted");
+
+    ASSERT(eos_failover_init(&fc, (EosFailoverMode)(EOS_FAILOVER_N_PLUS_ONE + 1),
+                             100) == -1,
+           "failover mode past N+1 refused");
+    ASSERT(eos_failover_init(&fc, EOS_FAILOVER_N_PLUS_ONE, 100) == 0,
+           "N+1 accepted");
+}
+
 int main(void)
 {
     printf("=== EoS Datacenter Tests ===\n\n");
     test_raid_rebuild_rejects_bad_ids();
     test_raid6_capacity_small_array();
+    test_init_refuses_out_of_range_enums();
     printf("\n%d/%d assertions passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
