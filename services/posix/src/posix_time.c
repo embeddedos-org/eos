@@ -11,6 +11,7 @@
 #include <eos/posix_errno.h>
 #include <eos/kernel.h>
 #include <eos/hal.h>
+#include <string.h>
 
 
 /* ============================================================
@@ -124,6 +125,9 @@ int timer_create(int clockid, struct sigevent *sevp, timer_t *timerid) {
     }
 
     te->eos_handle = sh;
+    /* A new timer is disarmed. The slot may have held a deleted timer whose
+     * settings timer_settime() would otherwise hand back as old_value. */
+    memset(&te->spec, 0, sizeof(te->spec));
     te->active     = true;
     *timerid       = (timer_t)slot;
     return 0;
