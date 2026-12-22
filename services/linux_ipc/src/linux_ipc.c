@@ -565,6 +565,15 @@ int eos_eventfd_write(int fd, uint64_t value) {
     if (fd_table[fd].type != FD_TYPE_EVENTFD) return -1;
     if (!fd_table[fd].sem_valid) return -1;
 
+    /* 0xffffffffffffffff is invalid (EINVAL in eventfd(2)), and a value the
+     * semaphore cannot hold on top of its count cannot be added. Refuse both
+     * before posting anything: posting unit by unit until the semaphore was
+     * full took ~2^31 posts and left them all behind. */
+    uint32_t count = eos_sem_get_count(fd_table[fd].sem);
+    if (value == UINT64_MAX || value > (uint64_t)(IPC_SEM_COUNT_MAX - count)) {
+        return -1;
+    }
+
     for (uint64_t i = 0; i < value; i++) {
         if (eos_sem_post(fd_table[fd].sem) != EOS_KERN_OK) {
             return -1;
