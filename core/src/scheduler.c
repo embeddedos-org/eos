@@ -95,11 +95,16 @@ EosResult eos_scheduler_execute(EosScheduler *sched) {
 
     EOS_CHECK(eos_graph_topological_sort(g));
 
-    /* Initialize cache */
-    char cache_dir[EOS_MAX_PATH];
-    snprintf(cache_dir, sizeof(cache_dir), "%s/../cache",
-             sched->build_dir);
-    eos_cache_init(&sched->cache, cache_dir);
+    /* Initialize cache. A caller that has already pointed sched->cache at a
+     * directory (eos build does, at workspace.cache_dir) keeps it; this used
+     * to re-initialise the cache unconditionally, so a configured cache_dir
+     * was parsed, printed by `eos info`, and never used. */
+    if (!sched->cache.cache_dir[0]) {
+        char cache_dir[EOS_MAX_PATH];
+        snprintf(cache_dir, sizeof(cache_dir), "%s/../cache",
+                 sched->build_dir);
+        eos_cache_init(&sched->cache, cache_dir);
+    }
 
     EOS_INFO("=== Build Execution ===");
     EOS_INFO("  Targets:   %d", g->sorted_count);

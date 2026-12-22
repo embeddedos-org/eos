@@ -338,6 +338,8 @@ static int cmd_build(const CliArgs *args) {
     static EosScheduler sched;
     eos_scheduler_init(&sched, &graph);
     sched.build_dir = cfg.workspace.build_dir;
+    if (cfg.workspace.cache_dir[0])
+        eos_cache_init(&sched.cache, cfg.workspace.cache_dir);
     sched.toolchain_target = tc.target_triple;
     sched.packages = &pkgs;
     sched.dry_run = args->dry_run;
@@ -374,6 +376,8 @@ static int cmd_system(const CliArgs *args) {
         static EosScheduler sched;
         eos_scheduler_init(&sched, &graph);
         sched.build_dir = cfg.workspace.build_dir;
+        if (cfg.workspace.cache_dir[0])
+            eos_cache_init(&sched.cache, cfg.workspace.cache_dir);
         sched.toolchain_target = tc.target_triple;
         sched.packages = &pkgs;
         sched.dry_run = args->dry_run;
@@ -431,6 +435,8 @@ static int cmd_firmware(const CliArgs *args) {
         static EosScheduler sched;
         eos_scheduler_init(&sched, &graph);
         sched.build_dir = cfg.workspace.build_dir;
+        if (cfg.workspace.cache_dir[0])
+            eos_cache_init(&sched.cache, cfg.workspace.cache_dir);
         sched.toolchain_target = tc.target_triple;
         sched.packages = &pkgs;
         sched.dry_run = args->dry_run;
@@ -494,6 +500,8 @@ static int cmd_hybrid(const CliArgs *args) {
         static EosScheduler sched;
         eos_scheduler_init(&sched, &graph);
         sched.build_dir = cfg.workspace.build_dir;
+        if (cfg.workspace.cache_dir[0])
+            eos_cache_init(&sched.cache, cfg.workspace.cache_dir);
         sched.toolchain_target = tc.target_triple;
         sched.packages = &pkgs;
         sched.dry_run = args->dry_run;
