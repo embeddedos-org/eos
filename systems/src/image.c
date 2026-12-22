@@ -31,8 +31,17 @@ EosResult eos_system_build_kernel(EosSystem *sys) {
     } else if (strcmp(sys->kernel_provider, "buildroot") == 0) {
         EOS_INFO("  Delegating kernel build to Buildroot");
         EOS_WARN("  Buildroot integration not yet implemented");
+    } else if (strcmp(sys->kernel_provider, "custom") == 0) {
+        EOS_INFO("  Using a user-supplied pre-built kernel");
+    } else if (sys->kernel_provider[0]) {
+        /* A provider this function does not know -- typically a typo such
+         * as "kbiuld" -- used to warn and return EOS_OK, so the system
+         * build went on and reported success without a kernel. */
+        EOS_ERROR("  Unknown kernel provider: %s (supported: kbuild, buildroot, custom)",
+                  sys->kernel_provider);
+        return EOS_ERR_INVALID;
     } else {
-        EOS_WARN("  Unknown kernel provider: %s", sys->kernel_provider);
+        EOS_WARN("  No kernel provider configured; no kernel is built");
     }
 
     return EOS_OK;
