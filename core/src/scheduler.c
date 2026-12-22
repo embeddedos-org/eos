@@ -90,10 +90,49 @@ static void compute_cache_key(const EosPackage *pkg, const char *toolchain,
     snprintf(key, key_sz, "%s-%s", pkg->name, hash);
 }
 
+/* Cache key of each graph node visited in the current run, by node index.
+ * Empty for a node that has no package (so no key) or has not been reached. */
+static char g_node_keys[EOS_MAX_NODES][EOS_MAX_PATH];
+
+/**
+ * The cache key a package is stored under: its own key, folded together with
+ * the keys of the packages it depends on.
+ *
+ * compute_cache_key() covers only the package's own identity. A package built
+ * against a dependency is a product of that dependency too, so with its own
+ * key alone, bumping a library's version rebuilt the library and then took
+ * every package linking it from the cache -- built against the old one. The
+ * dependencies' keys already include *their* dependencies, so the fold is
+ * transitive. Nodes are visited in topological order, so every dependency's
+ * key is in g_node_keys before its dependents ask for it.
+ */
+static void package_cache_key(const EosScheduler *sched, const EosPackage *pkg,
+                              char *key, size_t key_sz) {
+    char own[EOS_MAX_PATH];
+    compute_cache_key(pkg, sched->toolchain_target, own, sizeof(own));
+    if (pkg->dep_count == 0) {
+        snprintf(key, key_sz, "%s", own);
+        return;
+    }
+
+    char digest[EOS_HASH_LEN];
+    eos_cache_compute_hash(own, strlen(own), digest, sizeof(digest));
+    for (int d = 0; d < pkg->dep_count; d++) {
+        int idx = eos_graph_find_node(sched->graph, pkg->deps[d]);
+        const char *dep_key = (idx >= 0 && g_node_keys[idx][0])
+                            ? g_node_keys[idx] : pkg->deps[d];
+        char input[EOS_HASH_LEN + 1 + EOS_MAX_PATH];
+        snprintf(input, sizeof(input), "%s:%s", digest, dep_key);
+        eos_cache_compute_hash(input, strlen(input), digest, sizeof(digest));
+    }
+    snprintf(key, key_sz, "%s-%s", pkg->name, digest);
+}
+
 EosResult eos_scheduler_execute(EosScheduler *sched) {
     EosGraph *g = sched->graph;
 
     EOS_CHECK(eos_graph_topological_sort(g));
+    memset(g_node_keys, 0, sizeof(g_node_keys));
 
     /* Initialize cache */
     char cache_dir[EOS_MAX_PATH];
@@ -137,7 +176,8 @@ EosResult eos_scheduler_execute(EosScheduler *sched) {
         /* Check cache */
         if (pkg) {
             char cache_key[EOS_MAX_PATH];
-            compute_cache_key(pkg, sched->toolchain_target, cache_key, sizeof(cache_key));
+            package_cache_key(sched, pkg, cache_key, sizeof(cache_key));
+            snprintf(g_node_keys[idx], sizeof(g_node_keys[idx]), "%s", cache_key);
 
             int hit = 0;
             eos_cache_check(&sched->cache, cache_key, &hit);
@@ -216,8 +256,7 @@ EosResult eos_scheduler_execute(EosScheduler *sched) {
 
         /* Store in cache */
         if (pkg) {
-            char cache_key[EOS_MAX_PATH];
-            compute_cache_key(pkg, sched->toolchain_target, cache_key, sizeof(cache_key));
+            const char *cache_key = g_node_keys[idx];
 
             char hash[EOS_HASH_LEN];
             char hash_input[512];
