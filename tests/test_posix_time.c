@@ -271,11 +271,20 @@ static void test_sleep_and_timer_take_64bit_timespec(void) {
     assert(nanosleep(&req, &rem) == 0);
     assert(stub_last_delay_ms == 5500);
     assert(rem.tv_sec == 0 && rem.tv_nsec == 0);
+    struct timespec frac = { .tv_sec = 1, .tv_nsec = 1 };
+    assert(nanosleep(&frac, NULL) == 0);
+    assert(stub_last_delay_ms == 1001);
+    frac.tv_sec = 0; frac.tv_nsec = 1500000;
+    assert(nanosleep(&frac, NULL) == 0);
+    assert(stub_last_delay_ms == 2);
 
     assert(sleep(2) == 0);
     assert(stub_last_delay_ms == 2000);
+    /* POSIX sleeps at least as long as asked: 1.5 ms rounds up to 2. */
     assert(usleep(1500) == 0);
-    assert(stub_last_delay_ms == 1);
+    assert(stub_last_delay_ms == 2);
+    assert(usleep(2000) == 0);
+    assert(stub_last_delay_ms == 2);
     assert(usleep(500) == 0);
     assert(stub_last_delay_ms == 1); /* minimum 1 ms granularity */
 

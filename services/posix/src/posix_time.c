@@ -196,9 +196,11 @@ unsigned int sleep(unsigned int seconds) {
     return 0;
 }
 
+/* The sleeps round a partial millisecond up, never down: POSIX suspends
+ * the caller for at least the time requested, and truncating made 1.5 ms
+ * a 1 ms sleep. */
 int usleep(uint32_t usec) {
-    uint32_t ms = usec / 1000;
-    if (ms == 0 && usec > 0) ms = 1; /* minimum 1ms granularity */
+    uint32_t ms = (uint32_t)(((uint64_t)usec + 999u) / 1000u);
     eos_task_delay_ms(ms);
     return 0;
 }
@@ -207,7 +209,8 @@ int nanosleep(const struct timespec *req, struct timespec *rem) {
     if (!req) return -1;
 
     uint32_t ms = timespec_to_ms(req);
-    if (ms == 0 && (req->tv_sec > 0 || req->tv_nsec > 0)) ms = 1;
+    if (req->tv_sec >= 0 && req->tv_nsec > 0 && req->tv_nsec % 1000000 != 0)
+        ms++;
 
     eos_task_delay_ms(ms);
 
