@@ -177,6 +177,18 @@ if(NOT MSVC)
     add_test(NAME test_linux_ipc_recv_len COMMAND test_linux_ipc_recv_len)
 endif()
 
+# --- test_linux_ipc_semop_int16_min: semop takes 32768 units for sem_op -32768 ---
+# #includes the emulation source: eos_linux_ipc is off by default. Not MSVC:
+# nothing builds this layer there yet.
+if(NOT MSVC)
+    add_executable(test_linux_ipc_semop_int16_min test_linux_ipc_semop_int16_min.c)
+    target_include_directories(test_linux_ipc_semop_int16_min PRIVATE
+        ${EoS_SOURCE_DIR}/services/linux_ipc/include)
+    target_link_libraries(test_linux_ipc_semop_int16_min PRIVATE eos_kernel eos_hal)
+    add_test(NAME test_linux_ipc_semop_int16_min COMMAND test_linux_ipc_semop_int16_min)
+    set_tests_properties(test_linux_ipc_semop_int16_min PROPERTIES TIMEOUT 30)
+endif()
+
 # --- test_linux_ipc_sem_create: eventfd and semget create usable semaphores ---
 # #includes the emulation source: eos_linux_ipc is off by default. Not MSVC:
 # nothing builds this layer there yet.

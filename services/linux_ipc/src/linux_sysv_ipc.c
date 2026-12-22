@@ -565,10 +565,12 @@ int eos_semop(int semid, eos_sembuf_t *sops, size_t nsops) {
                 }
             }
         } else if (op < 0) {
-            int16_t abs_op = (int16_t)(-op);
+            /* int32_t: -(-32768) does not fit an int16_t, and wrapped back
+             * to -32768 made this loop take nothing. */
+            int32_t abs_op = -(int32_t)op;
             uint32_t timeout = (sops[i].sem_flg & EOS_IPC_NOWAIT) ?
                                EOS_NO_WAIT : EOS_WAIT_FOREVER;
-            for (int16_t j = 0; j < abs_op; j++) {
+            for (int32_t j = 0; j < abs_op; j++) {
                 if (eos_sem_wait(e->sems[num], timeout) != EOS_KERN_OK) {
                     return -1;
                 }
