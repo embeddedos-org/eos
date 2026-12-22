@@ -760,6 +760,42 @@ static void test_delete_blocked_task_leaves_wait_lists(void) {
     printf("[PASS] deleting a blocked task leaves the wait lists\n");
 }
 
+/* ---- A post does not wake a task that was suspended while it waited ----
+ * eos_task_suspend() promises the task stays suspended until
+ * eos_task_resume(). A semaphore post, queue send or mutex hand-over
+ * unblocks its waiter; that must not turn a suspended waiter READY. */
+
+static eos_sem_handle_t sb_sem;
+static int sb_waiter, sb_other;
+
+static void sb_hook(void) {
+    q7_yield_hook = NULL;
+    eos_task_set_current_internal((eos_task_handle_t)sb_other);
+    assert(eos_task_suspend((eos_task_handle_t)sb_waiter) == EOS_KERN_OK);
+    assert(eos_sem_post(sb_sem) == EOS_KERN_OK);
+    assert(eos_task_get_state((eos_task_handle_t)sb_waiter) == EOS_TASK_SUSPENDED);
+    /* Resuming it is what lets it run, and it then finds the count. */
+    assert(eos_task_resume((eos_task_handle_t)sb_waiter) == EOS_KERN_OK);
+    assert(eos_task_get_state((eos_task_handle_t)sb_waiter) == EOS_TASK_READY);
+    eos_task_set_current_internal((eos_task_handle_t)sb_waiter);
+}
+
+static void test_post_does_not_wake_suspended_waiter(void) {
+    eos_kernel_init();
+    sb_waiter = eos_task_create("sb_w", test_entry, NULL, 5, 512);
+    sb_other = eos_task_create("sb_o", test_entry, NULL, 5, 512);
+    assert(sb_waiter > 0 && sb_other > 0);
+    assert(eos_sem_create(&sb_sem, 0, 1) == EOS_KERN_OK);
+
+    eos_task_set_current_internal((eos_task_handle_t)sb_waiter);
+    q7_yield_hook = sb_hook;
+    assert(eos_sem_wait(sb_sem, EOS_WAIT_FOREVER) == EOS_KERN_OK);
+    q7_yield_hook = NULL;
+    assert(eos_sem_get_count(sb_sem) == 0);
+    assert(eos_sem_delete(sb_sem) == EOS_KERN_OK);
+    printf("[PASS] a post does not wake a suspended waiter\n");
+}
+
 /* Mock port functions for host-based simulation/testing */
 uint32_t eos_port_enter_critical(void) {
     uint32_t previous = g_critical_depth;
@@ -847,6 +883,7 @@ int main(void) {
     RUN(test_tick_reached_64bit);
     RUN(test_swtimer_one_shot_restart_from_callback);
     RUN(test_delete_blocked_task_leaves_wait_lists);
+    RUN(test_post_does_not_wake_suspended_waiter);
     /* Counted rather than written out: the literal said 12/12 while a
      * thirteenth test sat in this file uncalled, so the number agreed
      * with the omission instead of exposing it. */

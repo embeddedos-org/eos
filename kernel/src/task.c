@@ -831,7 +831,11 @@ void eos_task_block_with_timeout(eos_task_handle_t h, uint32_t timeout_ms)
 void eos_task_unblock(eos_task_handle_t h)
 {
     if (h >= EOS_MAX_TASKS) return;
-    g_tasks[h].state = EOS_TASK_READY;
+    /* What it waited for has arrived, but a task suspended while it waited
+     * stays suspended until eos_task_resume(), as eos_task_suspend()
+     * promises; the resume makes it READY and it then finds the result. */
+    if (g_tasks[h].state != EOS_TASK_SUSPENDED)
+        g_tasks[h].state = EOS_TASK_READY;
     g_tasks[h].wake_tick = 0;
     g_tasks[h].wake_armed = 0;
 #if EOS_SMP_CORES > 1
