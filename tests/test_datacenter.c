@@ -71,11 +71,37 @@ static void test_raid6_capacity_small_array(void)
     ASSERT(arr.usable_capacity == 2000, "four disks: two disks of data");
 }
 
+/* EOS_HEALTH_UNKNOWN is the largest enum value, so a check that had not
+ * reported outranked a critical one and overall read UNKNOWN. */
+static void test_health_critical_outranks_unknown(void)
+{
+    printf("test_health_critical_outranks_unknown:\n");
+    static EosHealthMonitor hm;
+    eos_health_init(&hm, 10);
+    eos_health_register(&hm, "psu", NULL);
+    eos_health_register(&hm, "fan", NULL);
+    hm.checks[0].status = EOS_HEALTH_CRITICAL;
+    hm.checks[1].status = EOS_HEALTH_UNKNOWN;
+    eos_health_run_all(&hm);
+    ASSERT(eos_health_overall(&hm) == EOS_HEALTH_CRITICAL, "critical, then unknown: overall critical");
+
+    hm.checks[0].status = EOS_HEALTH_UNKNOWN;
+    hm.checks[1].status = EOS_HEALTH_CRITICAL;
+    eos_health_run_all(&hm);
+    ASSERT(eos_health_overall(&hm) == EOS_HEALTH_CRITICAL, "unknown, then critical: overall critical");
+
+    hm.checks[0].status = EOS_HEALTH_OK;
+    hm.checks[1].status = EOS_HEALTH_WARNING;
+    eos_health_run_all(&hm);
+    ASSERT(eos_health_overall(&hm) == EOS_HEALTH_WARNING, "ok and warning: overall warning");
+}
+
 int main(void)
 {
     printf("=== EoS Datacenter Tests ===\n\n");
     test_raid_rebuild_rejects_bad_ids();
     test_raid6_capacity_small_array();
+    test_health_critical_outranks_unknown();
     printf("\n%d/%d assertions passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
