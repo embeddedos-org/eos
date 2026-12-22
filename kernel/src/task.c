@@ -107,6 +107,11 @@ uint32_t **g_next_sp = NULL;
 #endif
 static uint32_t g_stack_pool[EOS_TASK_STACK_POOL_SIZE / sizeof(uint32_t)];
 
+/* Task names, one per slot. eos_task_create() copies the caller's name here
+ * rather than keeping the caller's pointer, which may be a reused buffer or
+ * a stack array that goes out of scope while the task runs. */
+static char g_task_names[EOS_MAX_TASKS][EOS_TASK_NAME_MAX + 1];
+
 /* Idle task stacks, one per CPU */
 static uint32_t g_idle_stack[EOS_SMP_CORES][IDLE_STACK_SIZE / sizeof(uint32_t)];
 
@@ -513,7 +518,13 @@ int eos_task_create(const char *name, eos_task_func_t entry, void *arg,
     memset(&g_tasks[slot], 0, sizeof(eos_task_t));
     g_tasks[slot].state = EOS_TASK_DELETED;
     g_tasks[slot].id = (uint8_t)slot;
-    g_tasks[slot].name = name;
+    if (name) {
+        strncpy(g_task_names[slot], name, EOS_TASK_NAME_MAX);
+        g_task_names[slot][EOS_TASK_NAME_MAX] = '\0';
+        g_tasks[slot].name = g_task_names[slot];
+    } else {
+        g_tasks[slot].name = NULL;
+    }
     g_tasks[slot].arg = arg;
     g_tasks[slot].priority = priority;
     g_tasks[slot].base_priority = priority;
