@@ -177,6 +177,18 @@ if(NOT MSVC)
     add_test(NAME test_linux_ipc_recv_len COMMAND test_linux_ipc_recv_len)
 endif()
 
+# --- test_linux_ipc_accept_retry: a failed accept leaves the connection pending ---
+# #includes the emulation source: eos_linux_ipc is off by default. Not MSVC:
+# nothing builds this layer there yet.
+if(NOT MSVC)
+    add_executable(test_linux_ipc_accept_retry test_linux_ipc_accept_retry.c)
+    target_include_directories(test_linux_ipc_accept_retry PRIVATE
+        ${EoS_SOURCE_DIR}/services/linux_ipc/include)
+    target_link_libraries(test_linux_ipc_accept_retry PRIVATE eos_kernel eos_hal)
+    add_test(NAME test_linux_ipc_accept_retry COMMAND test_linux_ipc_accept_retry)
+    set_tests_properties(test_linux_ipc_accept_retry PROPERTIES TIMEOUT 30)
+endif()
+
 # --- test_crypto: SHA-256, CRC32 ---
 add_executable(test_crypto test_crypto.c)
 target_link_libraries(test_crypto PRIVATE eos_crypto)
