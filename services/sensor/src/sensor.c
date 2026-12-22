@@ -16,6 +16,11 @@ typedef struct {
     int      filter_count;
     float    last_filtered;
     uint32_t read_count;
+    /* Range of the values reported since registration or the last
+     * calibration change: eos_sensor_reading_t.min / .max. */
+    float    min_seen;
+    float    max_seen;
+    uint8_t  have_range;
 } sensor_ctx_t;
 
 static sensor_ctx_t g_s[EOS_SENSOR_MAX];
@@ -75,6 +80,14 @@ int eos_sensor_read(uint8_t id, eos_sensor_reading_t *r) {
         }
     } else raw = (float)g_s[id].read_count;
     r->value = (raw + g_s[id].calib.offset) * g_s[id].calib.scale;
+    sensor_ctx_t *s = &g_s[id];
+    if (r->value == r->value) {            /* NaN never joins the range */
+        if (!s->have_range || r->value < s->min_seen) s->min_seen = r->value;
+        if (!s->have_range || r->value > s->max_seen) s->max_seen = r->value;
+        s->have_range = 1;
+    }
+    r->min = s->have_range ? s->min_seen : r->value;
+    r->max = s->have_range ? s->max_seen : r->value;
     r->timestamp_ms = g_s[id].read_count++;
     r->valid = true;
     return 0;
@@ -124,7 +137,9 @@ int eos_sensor_read_filtered(uint8_t id, eos_sensor_reading_t *r) {
 
 int eos_sensor_calibrate(uint8_t id, const eos_sensor_calib_t *c) {
     if (!g_init || id >= EOS_SENSOR_MAX || !g_s[id].in_use || !c) return -1;
-    g_s[id].calib = *c; return 0;
+    g_s[id].calib = *c;
+    g_s[id].have_range = 0;   /* old min/max are in the old units */
+    return 0;
 }
 
 int eos_sensor_get_calibration(uint8_t id, eos_sensor_calib_t *c) {
@@ -145,6 +160,7 @@ int eos_sensor_auto_calibrate(uint8_t id) {
         eos_sensor_reading_t r;
         if (eos_sensor_read(id, &r) != 0) {
             g_s[id].calib = saved;
+            g_s[id].have_range = 0;
             return -1;
         }
         sum += r.value;
@@ -152,6 +168,7 @@ int eos_sensor_auto_calibrate(uint8_t id) {
     g_s[id].calib.scale = saved.scale;
     g_s[id].calib.offset = -(sum / 16.0f);
     g_s[id].calib.calibrated = true;
+    g_s[id].have_range = 0;   /* drop the calibration reads, and old units */
     return 0;
 }
 

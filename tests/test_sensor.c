@@ -282,6 +282,44 @@ static void test_sensor_auto_calibrate_uses_raw_value(void) {
     printf("[PASS] sensor auto-calibrate zeroes the raw reading\n");
 }
 
+static float seq_values[] = { 20.0f, 25.0f, 18.0f, 22.0f };
+static int seq_pos = 0;
+
+static int seq_read_fn(uint8_t id, float *raw_value) {
+    (void)id;
+    *raw_value = seq_values[seq_pos++ % 4];
+    return 0;
+}
+
+static void test_sensor_reading_min_max(void) {
+    /* reading.min / reading.max are the lowest and highest values the
+     * sensor has reported, as documented in ch14 (section 14.5). */
+    eos_sensor_init();
+    eos_sensor_config_t cfg; memset(&cfg, 0, sizeof(cfg));
+    cfg.id = 2; cfg.name = "seq"; cfg.type = EOS_SENSOR_TEMPERATURE;
+    cfg.read_fn = seq_read_fn;
+    seq_pos = 0;
+    assert(eos_sensor_register(&cfg) == 0);
+
+    eos_sensor_reading_t r;
+    memset(&r, 0xAB, sizeof(r));          /* caller's garbage */
+    assert(eos_sensor_read(2, &r) == 0);
+    assert(r.value == 20.0f && r.min == 20.0f && r.max == 20.0f);
+    assert(eos_sensor_read(2, &r) == 0);
+    assert(r.min == 20.0f && r.max == 25.0f);
+    memset(&r, 0, sizeof(r));
+    assert(eos_sensor_read_filtered(2, &r) == 0);
+    assert(r.value == 18.0f && r.min == 18.0f && r.max == 25.0f);
+
+    /* New calibration, new units: the range starts again. */
+    eos_sensor_calib_t cal = { .offset = 0.0f, .scale = 2.0f, .calibrated = true };
+    assert(eos_sensor_calibrate(2, &cal) == 0);
+    assert(eos_sensor_read(2, &r) == 0);
+    assert(r.value == 44.0f && r.min == 44.0f && r.max == 44.0f);
+    eos_sensor_deinit();
+    printf("[PASS] sensor reading reports min/max observed\n");
+}
+
 int main(void) {
     printf("=== EoS Sensor Tests ===\n");
     test_sensor_init();
@@ -299,6 +337,7 @@ int main(void) {
     test_sensor_filter_invalid_window();
     test_sensor_filter_invalid_type();
     test_sensor_null();
+    test_sensor_reading_min_max();
     printf("=== ALL SENSOR TESTS PASSED (15/15) ===\n");
     return 0;
 }
