@@ -40,12 +40,26 @@ Demonstrates asymmetric multiprocessing (AMP) with EoS. The primary core produce
 ## How to build
 
 ```bash
-cmake -B build -DEOS_PRODUCT=iot -DEOS_ENABLE_MULTICORE=1
+# Cross-compile for a dual-core target
+cmake -B build \
+  -DCMAKE_TOOLCHAIN_FILE=../../toolchains/arm-cortex-m4.cmake \
+  -DEOS_PRODUCT=iot
 cmake --build build
-./build/multicore-amp
+
+# Host build: compile check only. There is no host port for eos_kernel,
+# so no kernel example links on the host and this build produces no binary
+# -- it keeps main.c compiling (see CMakeLists.txt). Run it on target
+# hardware with two cores.
+cmake -B build -DEOS_PRODUCT=iot
+cmake --build build
 ```
 
+`CMakeLists.txt` turns on `EOS_ENABLE_MULTICORE` itself, so no extra flag is
+needed.
+
 ## Expected output
+
+On target hardware:
 
 ```
 === EoS Multicore AMP Demo ===
