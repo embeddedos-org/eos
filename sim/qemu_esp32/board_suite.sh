@@ -12,6 +12,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 py=${PYTHON:-python3}
 esptool=${ESPTOOL:-esptool}
 mkdir -p "$out"
+# Absolute, because the script changes into the repository root below and
+# writes everything under "$out" after that.
+out=$(cd "$out" && pwd)
 fail=0
 
 # EXTRA: more compiler flags for the next test (the SMP test's).
