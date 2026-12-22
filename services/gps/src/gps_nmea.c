@@ -13,7 +13,11 @@
 /* Parse standard NMEA $GPRMC sentence */
 int eos_gps_parse_gprmc(const char *nmea, eos_gps_data_t *data) {
     if (!nmea || !data) return -1;
-    if (strncmp(nmea, "$GPRMC", 6) != 0) return -1;
+    /* Any GNSS talker: GP (GPS), GN (multi-constellation, the default of
+     * e.g. u-blox M8/M9 receivers), GL, GA, GB, ... */
+    if (nmea[0] != '$' || nmea[1] != 'G' || nmea[2] < 'A' || nmea[2] > 'Z' ||
+        strncmp(nmea + 3, "RMC", 3) != 0)
+        return -1;
     
     char buf[128];
     strncpy(buf, nmea, sizeof(buf)-1);
