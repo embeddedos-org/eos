@@ -12,6 +12,7 @@
 #include "eos/config.h"
 #include "eos/lockfile.h"
 #include "eos/log.h"
+#include "eos/layer.h"
 
 static int tests_run = 0;
 static int tests_passed = 0;
@@ -563,6 +564,32 @@ static void test_config_load_option_overflow(void) {
     remove("test_eos_opt_overflow.yaml");
 }
 
+/* A layer directory with no layer.yaml gets its type and name inferred from
+ * its path. A Windows path uses '\\' between components, and must infer the
+ * same type and name as the '/' spelling of the same path. */
+static void test_layer_infer_windows_separators(void) {
+    printf("test_layer_infer_windows_separators\n");
+    static char paths[3][EOS_MAX_PATH];
+    snprintf(paths[0], EOS_MAX_PATH, "no_such_dir/layers/bsp/nrf52");
+    snprintf(paths[1], EOS_MAX_PATH, "no_such_dir\\layers\\bsp\\nrf52");
+    snprintf(paths[2], EOS_MAX_PATH, "C:\\work\\layers\\vendor/acme");
+    EosLayerSet set;
+    EosResult res = eos_layer_set_load(&set, (const char (*)[EOS_MAX_PATH])paths, 3);
+    ASSERT(res == EOS_OK && set.count == 3, "three inferred layers");
+    ASSERT(set.layers[0].type == EOS_LAYER_BSP &&
+           strcmp(set.layers[0].name, "nrf52") == 0,
+           "'/' path: type bsp, name nrf52");
+    ASSERT(set.layers[1].type == EOS_LAYER_BSP,
+           "'\\' path: type bsp, like the '/' spelling");
+    ASSERT(strcmp(set.layers[1].name, "nrf52") == 0,
+           "'\\' path: name nrf52, not empty");
+    ASSERT(set.layers[2].type == EOS_LAYER_VENDOR &&
+           strcmp(set.layers[2].name, "acme") == 0,
+           "mixed separators: type vendor, name acme");
+    ASSERT(strcmp(set.layers[1].path, paths[1]) == 0,
+           "the stored path is the path as given");
+}
+
 int main(void) {
     eos_log_set_level(EOS_LOG_ERROR);
 
@@ -578,6 +605,7 @@ int main(void) {
     test_package_option_accessors();
     test_config_load_option_overflow();
     test_lockfile_freshness();
+    test_layer_infer_windows_separators();
 
     printf("\n=== Results: %d/%d passed ===\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;

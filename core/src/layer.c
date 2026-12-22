@@ -88,16 +88,24 @@ EosResult eos_layer_set_load(EosLayerSet *set, const char (*paths)[EOS_MAX_PATH]
         if (res == EOS_OK) {
             set->count++;
         } else {
-            /* Try to infer type from path */
-            if (strstr(paths[i], "/bsp/"))         layer->type = EOS_LAYER_BSP;
-            else if (strstr(paths[i], "/distro/"))  layer->type = EOS_LAYER_DISTRO;
-            else if (strstr(paths[i], "/vendor/"))  layer->type = EOS_LAYER_VENDOR;
-            else if (strstr(paths[i], "/product/")) layer->type = EOS_LAYER_PRODUCT;
-            else if (strstr(paths[i], "/rtos/"))    layer->type = EOS_LAYER_RTOS;
-            else if (strstr(paths[i], "/core"))     layer->type = EOS_LAYER_CORE;
+            /* Try to infer type from path. A Windows path separates its
+             * components with '\\', so match on a copy that spells every
+             * separator '/'; the stored path stays as given. */
+            char norm[EOS_MAX_PATH];
+            strncpy(norm, paths[i], EOS_MAX_PATH - 1);
+            norm[EOS_MAX_PATH - 1] = '\0';
+            for (char *c = norm; *c; c++)
+                if (*c == '\\') *c = '/';
+
+            if (strstr(norm, "/bsp/"))         layer->type = EOS_LAYER_BSP;
+            else if (strstr(norm, "/distro/"))  layer->type = EOS_LAYER_DISTRO;
+            else if (strstr(norm, "/vendor/"))  layer->type = EOS_LAYER_VENDOR;
+            else if (strstr(norm, "/product/")) layer->type = EOS_LAYER_PRODUCT;
+            else if (strstr(norm, "/rtos/"))    layer->type = EOS_LAYER_RTOS;
+            else if (strstr(norm, "/core"))     layer->type = EOS_LAYER_CORE;
 
             strncpy(layer->path, paths[i], EOS_MAX_PATH - 1);
-            const char *last_slash = strrchr(paths[i], '/');
+            const char *last_slash = strrchr(norm, '/');
             if (last_slash)
                 strncpy(layer->name, last_slash + 1, EOS_MAX_NAME - 1);
             layer->loaded = 0;
