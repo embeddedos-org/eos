@@ -182,6 +182,23 @@ static void test_config_load_hybrid(void) {
     assert(strcmp(cfg.toolchain.rtos_target, "arm-none-eabi") == 0);
 }
 
+/* An unrecognised kernel provider (a typo of kbuild) warned and returned
+ * EOS_OK, so the build carried on without a kernel. The documented
+ * providers still succeed. */
+static void test_unknown_kernel_provider_fails(void) {
+    static EosSystem sys;
+    memset(&sys, 0, sizeof(sys));
+    strncpy(sys.kernel_provider, "kbiuld", EOS_MAX_NAME - 1);
+    assert(eos_system_build_kernel(&sys) != EOS_OK);
+
+    strncpy(sys.kernel_provider, "kbuild", EOS_MAX_NAME - 1);
+    assert(eos_system_build_kernel(&sys) == EOS_OK);
+    strncpy(sys.kernel_provider, "buildroot", EOS_MAX_NAME - 1);
+    assert(eos_system_build_kernel(&sys) == EOS_OK);
+    strncpy(sys.kernel_provider, "custom", EOS_MAX_NAME - 1);
+    assert(eos_system_build_kernel(&sys) == EOS_OK);
+}
+
 int main(void) {
     printf("\n=== EoS Firmware Tests ===\n\n");
 
@@ -196,6 +213,7 @@ int main(void) {
     TEST(test_firmware_graph_node);
     TEST(test_config_load_rtos);
     TEST(test_config_load_hybrid);
+    TEST(test_unknown_kernel_provider_fails);
 
     printf("\n=== Results: %d/%d passed ===\n\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
