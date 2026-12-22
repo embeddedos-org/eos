@@ -4,7 +4,12 @@ project(secure-ota LANGUAGES C)
 get_filename_component(EOS_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 add_subdirectory(${EOS_ROOT} ${CMAKE_BINARY_DIR}/eos)
 
-add_executable(secure-ota main.c)
+# Compile-only on the host: there is no host port for eos_kernel, so no
+# kernel example links on the host -- an executable failed with undefined
+# eos_port_init_stack / eos_port_enter_critical / ... As for ble-sensor
+# (#406), the object library keeps main.c compiling; a real binary links only
+# once a port is provided for the target.
+add_library(secure-ota OBJECT main.c)
 # eos/ota.h is empty unless the product enables OTA, and the EoS tree's
 # EOS_PRODUCT_<NAME> definition is directory-scoped to that tree, so this
 # target needs it too.
