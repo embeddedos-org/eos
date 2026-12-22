@@ -1,6 +1,6 @@
 #!/bin/bash
 set -e
-cd /home/spatchava/embeddedos-org/eos
+cd "$(dirname "$0")/.."
 CC=arm-none-eabi-gcc
 OBJCOPY=arm-none-eabi-objcopy
 SIZE=arm-none-eabi-size
