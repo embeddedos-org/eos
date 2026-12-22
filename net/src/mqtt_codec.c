@@ -419,8 +419,12 @@ eos_mqtt_status_t eos_mqtt_decode_suback(const uint8_t *buf, size_t len,
     if (body_len != 3) return EOS_MQTT_MALFORMED;
     uint16_t id = (uint16_t)((body[0] << 8) | body[1]);
     if (id == 0) return EOS_MQTT_MALFORMED;
+    /* Granted QoS 0/1, or 0x80 = failure. 2 is a valid code on the wire,
+     * but this client only ever requests QoS 0 or 1 (encode_subscribe
+     * refuses 2), and a server may grant a lower QoS than requested, never
+     * a higher one -- so a grant of 2 answers no SUBSCRIBE we sent. */
     uint8_t code = body[2];
-    if (!(code <= 2 || code == 0x80u)) return EOS_MQTT_MALFORMED;
+    if (!(code <= 1 || code == 0x80u)) return EOS_MQTT_MALFORMED;
     out->packet_id = id;
     out->return_code = code;
     return EOS_MQTT_OK;

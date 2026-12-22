@@ -349,6 +349,13 @@ static void test_subscribe_family(void)
     CHECK(eos_mqtt_decode_suback(bad_code, sizeof(bad_code), &suback)
               == EOS_MQTT_MALFORMED,
           "SUBACK return code 0x03 is malformed");
+    /* This client never requests QoS 2 (encode_subscribe refuses it), and a
+     * server may grant less than was requested but never more, so a grant
+     * of QoS 2 answers no SUBSCRIBE it can have sent. */
+    static const uint8_t qos2_code[] = {0x90, 0x03, 0x00, 0x07, 0x02};
+    CHECK(eos_mqtt_decode_suback(qos2_code, sizeof(qos2_code), &suback)
+              == EOS_MQTT_MALFORMED,
+          "SUBACK granting QoS 2 is malformed");
     static const uint8_t zero_id[] = {0x90, 0x03, 0x00, 0x00, 0x01};
     CHECK(eos_mqtt_decode_suback(zero_id, sizeof(zero_id), &suback)
               == EOS_MQTT_MALFORMED,
