@@ -596,6 +596,22 @@ if(UNIX)
     add_test(NAME test_posix_io COMMAND test_posix_io)
 endif()
 
+# --- test_posix_pipe: pipe() ends used with read()/write()/close() ---
+# #includes services/posix/src/posix_io.c and posix_ipc.c with their POSIX
+# names renamed, like test_posix_io, over the real kernel queues. It defines
+# the weak filesystem/console hooks itself, so it needs neither eos_posix
+# (off by default) nor eos_filesystem. Not MSVC: like the other posix suites
+# it keeps the host ssize_t from <sys/types.h>.
+if(NOT MSVC)
+    add_executable(test_posix_pipe test_posix_pipe.c)
+    target_include_directories(test_posix_pipe PRIVATE
+        ${EoS_SOURCE_DIR}/services/posix/include
+        ${EoS_SOURCE_DIR}/kernel/include
+        ${EoS_SOURCE_DIR}/hal/include)
+    target_link_libraries(test_posix_pipe PRIVATE eos_kernel)
+    add_test(NAME test_posix_pipe COMMAND test_posix_pipe)
+endif()
+
 # --- test_posix_time: 64-bit time (T64 slice 1, #269) — RTC conversion past
 # the 2038 and 2106 boundaries and the widened EoS timespec, with the tick
 # stubbed. #includes services/posix/src/posix_time.c with its POSIX names
