@@ -301,10 +301,24 @@ int eos_health_register(EosHealthMonitor *hm, const char *name, EosHealthStatus 
     return 0;
 }
 
+/* How bad a status is, worst highest. The enum is not in that order:
+ * EOS_HEALTH_UNKNOWN comes after EOS_HEALTH_CRITICAL, so comparing the
+ * values directly let one check that had not reported hide another that
+ * was critical. */
+static int health_severity(EosHealthStatus s) {
+    switch (s) {
+    case EOS_HEALTH_OK:       return 0;
+    case EOS_HEALTH_WARNING:  return 1;
+    case EOS_HEALTH_UNKNOWN:  return 2;
+    case EOS_HEALTH_CRITICAL: return 3;
+    }
+    return 2;
+}
+
 int eos_health_run_all(EosHealthMonitor *hm) {
     hm->overall = EOS_HEALTH_OK;
     for (int i = 0; i < hm->count; i++) {
-        if (hm->checks[i].status > hm->overall)
+        if (health_severity(hm->checks[i].status) > health_severity(hm->overall))
             hm->overall = hm->checks[i].status;
     }
     return 0;
