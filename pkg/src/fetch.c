@@ -323,6 +323,12 @@ EosResult eos_fetch_source(const char *url, const char *dest_dir,
                      archive_path, dest_dir);
         } else if (strstr(archive_path, ".zip")) {
             snprintf(cmd, sizeof(cmd), "unzip -o \"%s\" -d \"%s\"", archive_path, dest_dir);
+        } else if (strlen(archive_path) >= 4 &&
+                   strcmp(archive_path + strlen(archive_path) - 4, ".tar") == 0) {
+            /* An uncompressed tarball: is_tarball() accepts it, so it was
+             * downloaded and verified above and must not be refused now. */
+            snprintf(cmd, sizeof(cmd), "tar xf \"%s\" -C \"%s\" --strip-components=1",
+                     archive_path, dest_dir);
         } else {
             return EOS_ERR_INVALID;
         }

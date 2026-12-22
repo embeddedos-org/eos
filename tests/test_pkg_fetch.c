@@ -21,6 +21,9 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#endif
 
 static int tests_passed = 0;
 
@@ -46,6 +49,49 @@ static int marker_exists(void)
 }
 
 #define PASS(name) do { printf("[PASS] %s\n", name); tests_passed++; } while (0)
+
+#ifdef _WIN32
+/* A one-file ustar archive, byte for byte the same on every run (fixed
+ * mtime, uid, gid), so its SHA-256 can be pinned: top/hello.txt = "hello\n". */
+#define PLAIN_TAR      "eos_fetch_plain.tar"
+#define PLAIN_TAR_DEST "eos_fetch_plain_out"
+#define PLAIN_TAR_SHA256 \
+    "6f5a4a23c7391c8f880440b83854a1188ed9ffd8930d460289d2c8152faee4ac"
+
+static int write_plain_tar(void)
+{
+    unsigned char block[512];
+    unsigned int sum = 0;
+    const char body[] = "hello\n";
+    FILE *f = fopen(PLAIN_TAR, "wb");
+    if (!f) return -1;
+
+    memset(block, 0, sizeof(block));
+    memcpy(block, "top/hello.txt", 13);             /* name     */
+    memcpy(block + 100, "0000644", 7);              /* mode     */
+    memcpy(block + 108, "0000000", 7);              /* uid      */
+    memcpy(block + 116, "0000000", 7);              /* gid      */
+    memcpy(block + 124, "00000000006", 11);         /* size = 6 */
+    memcpy(block + 136, "00000000000", 11);         /* mtime    */
+    memset(block + 148, ' ', 8);                    /* chksum, as spaces */
+    block[156] = '0';                               /* regular file */
+    memcpy(block + 257, "ustar", 6);                /* magic + NUL */
+    memcpy(block + 263, "00", 2);                   /* version  */
+    for (size_t i = 0; i < sizeof(block); i++) sum += block[i];
+    snprintf((char *)block + 148, 8, "%06o", sum);  /* 6 digits, NUL */
+    block[155] = ' ';
+    fwrite(block, 1, sizeof(block), f);
+
+    memset(block, 0, sizeof(block));
+    memcpy(block, body, sizeof(body) - 1);
+    fwrite(block, 1, sizeof(block), f);
+
+    memset(block, 0, sizeof(block));                /* end of archive */
+    fwrite(block, 1, sizeof(block), f);
+    fwrite(block, 1, sizeof(block), f);
+    return fclose(f);
+}
+#endif
 
 int main(void)
 {
@@ -141,6 +187,36 @@ int main(void)
                             "/tmp/eos_t", "deadbeef") == EOS_ERR_INVALID);
     PASS("an unrecognised URL is refused rather than fetched unverified");
 
-    printf("\n%d/10 tests passed\n", tests_passed);
-    return tests_passed == 10 ? 0 : 1;
+#ifdef _WIN32
+    /* A plain, uncompressed .tar is one of the archives this function
+     * accepts, downloads and verifies -- and then refused to extract,
+     * returning EOS_ERR_INVALID after the download. Offline: curl reads a
+     * file:// URL. wget (the POSIX downloader) has no file:// support, so
+     * this case runs on Windows only. */
+    {
+        char cwd[512], url[640], out[64] = {0};
+        FILE *f;
+        ASSERT(write_plain_tar() == 0);
+        ASSERT(_getcwd(cwd, sizeof(cwd)) != NULL);
+        for (char *c = cwd; *c; c++) if (*c == '\\') *c = '/';
+        snprintf(url, sizeof(url), "file:///%s/" PLAIN_TAR, cwd);
+        ASSERT(eos_fetch_source(url, PLAIN_TAR_DEST, PLAIN_TAR_SHA256) == EOS_OK);
+        f = fopen(PLAIN_TAR_DEST "/hello.txt", "rb");
+        ASSERT(f != NULL);
+        ASSERT(fread(out, 1, sizeof(out) - 1, f) == 6);
+        fclose(f);
+        ASSERT(strcmp(out, "hello\n") == 0);
+        remove(PLAIN_TAR_DEST "/hello.txt");
+        remove(PLAIN_TAR_DEST "/" PLAIN_TAR);
+        _rmdir(PLAIN_TAR_DEST);
+        remove(PLAIN_TAR);
+        PASS("a plain .tar is extracted after its digest matches");
+    }
+#define FETCH_TESTS 11
+#else
+#define FETCH_TESTS 10
+#endif
+
+    printf("\n%d/%d tests passed\n", tests_passed, FETCH_TESTS);
+    return tests_passed == FETCH_TESTS ? 0 : 1;
 }
