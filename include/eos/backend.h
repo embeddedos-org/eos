@@ -54,7 +54,9 @@ typedef struct EosBackend {
 /** @brief Initialize the global backend registry. Must be called before register. */
 void eos_backend_registry_init(void);
 
-/** @brief Register a backend in the global registry. */
+/** @brief Register a backend in the global registry.
+ *  @return EOS_OK; EOS_ERR_INVALID for a NULL backend or a name that is
+ *          already registered; EOS_ERR_OVERFLOW when the registry is full. */
 EosResult eos_backend_register(EosBackend *backend);
 
 /** @brief Find a registered backend by name. Returns NULL if not found. */
