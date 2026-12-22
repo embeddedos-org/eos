@@ -52,6 +52,10 @@ static int      stub_sem_create_rc  = EOS_KERN_OK;
 static int      stub_sem_wait_rc    = EOS_KERN_OK;
 static int      stub_sem_deletes    = 0;
 static int      stub_sem_posts      = 0;
+/* What eos_sem_get_count() reports for a join semaphore. 1 by default: the
+ * join tests below model a thread that has finished, whose post is what lets
+ * stub_sem_wait_rc's immediate return stand for a wait that completed. */
+static uint32_t stub_sem_count      = 1;
 static uint8_t  stub_last_priority  = 0;
 static uint32_t stub_last_stack     = 0;
 static eos_task_func_t stub_entry   = NULL;
@@ -91,11 +95,15 @@ int eos_sem_create(eos_sem_handle_t *out, uint32_t initial, uint32_t max) {
     if (out) *out = 7;
     return stub_sem_create_rc;
 }
+static int stub_sem_waits;
 int eos_sem_wait(eos_sem_handle_t handle, uint32_t timeout_ms) {
-    (void)handle; (void)timeout_ms; return stub_sem_wait_rc;
+    (void)handle; (void)timeout_ms; stub_sem_waits++; return stub_sem_wait_rc;
 }
 int eos_sem_post(eos_sem_handle_t handle) {
     (void)handle; stub_sem_posts++; return EOS_KERN_OK;
+}
+uint32_t eos_sem_get_count(eos_sem_handle_t handle) {
+    (void)handle; return stub_sem_count;
 }
 int eos_sem_delete(eos_sem_handle_t handle) {
     (void)handle; stub_sem_deletes++; return EOS_KERN_OK;
@@ -114,6 +122,7 @@ static void reset(void) {
     stub_sem_wait_rc = EOS_KERN_OK;
     stub_sem_deletes = 0;
     stub_sem_posts = 0;
+    stub_sem_count = 1;
     stub_current = 0;
     stub_preempt_on_create = false;
     stub_last_deleted = -1;
@@ -363,6 +372,28 @@ static void test_join_reports_esrch_when_the_wait_fails(void) {
     PASS("pthread_join -> ESRCH when the join semaphore wait fails");
 }
 
+/* A thread that joins itself waits on a semaphore only its own exit posts:
+ * it would block forever. POSIX names EDEADLK for this, and the wait must
+ * not happen. */
+static void test_join_self_is_edeadlk(void) {
+    reset();
+    posix_thread_table[4].active = true;
+    posix_thread_table[4].eos_handle = 9;
+    stub_current = 9;                 /* thread 4 is the caller */
+    stub_sem_count = 0;               /* and it has not finished */
+    stub_sem_waits = 0;
+    assert(pthread_join(4, NULL) == EDEADLK);
+    assert(stub_sem_waits == 0);
+    assert(posix_thread_table[4].active);   /* nothing was torn down */
+
+    /* A finished thread whose kernel handle the caller now holds (handles
+     * are reused) is not the caller: joining it still collects it. */
+    stub_sem_count = 1;
+    assert(pthread_join(4, NULL) == 0);
+    assert(!posix_thread_table[4].active);
+    PASS("pthread_join of the calling thread -> EDEADLK, without waiting");
+}
+
 static void test_self_and_yield(void) {
     reset();
     posix_thread_table[5].active = true;
@@ -393,6 +424,7 @@ int main(void) {
     test_join_detached_thread_is_einval();
     test_join_returns_the_retval();
     test_join_reports_esrch_when_the_wait_fails();
+    test_join_self_is_edeadlk();
     test_self_and_yield();
     printf("\n=== ALL %d POSIX THREAD TESTS PASSED ===\n", passed);
     return 0;

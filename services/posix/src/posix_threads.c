@@ -190,6 +190,15 @@ int pthread_join(pthread_t thread, void **retval) {
     posix_thread_entry_t *entry = &posix_thread_table[thread];
     if (entry->detached) return EINVAL;
 
+    /* Joining oneself waits on a semaphore only one's own exit posts, so the
+     * wait could never end: refuse it, as POSIX's EDEADLK allows. Kernel
+     * handles are reused, so a matching handle alone could also be a
+     * finished thread whose handle the caller has since been given; that one
+     * has posted its semaphore and is still joined normally. */
+    if (entry->eos_handle == eos_task_get_current() &&
+        eos_sem_get_count(entry->join_sem) == 0)
+        return EDEADLK;
+
     /* Block until thread signals completion */
     int rc = eos_sem_wait(entry->join_sem, EOS_WAIT_FOREVER);
     if (rc != EOS_KERN_OK) return ESRCH;
