@@ -89,9 +89,14 @@ void eos_shell_cmd_word(EosShellCmd *cmd, const char *word);
  * as is_path_safe(), unchanged. The empty string is accepted; an empty
  * argument is "" and the program it reaches decides what that means.
  *
- * cmd.exe, which the Windows install commands reach, also expands %NAME%
- * inside quotes. That substitutes text; it does not run any. A percent
- * sign is therefore not refused, so a Windows path with one still works.
+ * On Windows, where the value reaches cmd.exe and then the program's CRT
+ * argv parser, the rule differs:
+ *   - a backslash is accepted, since it is the path separator and means
+ *     nothing inside double quotes -- except as the last character, where
+ *     the CRT reads \" as a literal quote, so a trailing backslash is
+ *     refused;
+ *   - % and ! are refused, because cmd.exe expands %NAME% (and !NAME!
+ *     under delayed expansion) even inside double quotes.
  */
 int eos_shell_arg_is_safe(const char *arg);
 
