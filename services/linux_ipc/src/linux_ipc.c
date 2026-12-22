@@ -483,6 +483,10 @@ int eos_unix_send(int fd, const void *buf, size_t len, int flags) {
     int peer = fd_table[fd].peer_fd;
     if (!valid_fd(peer) || !fd_table[peer].queue_valid) return -1;
 
+    /* Zero bytes on a stream send nothing. Queuing an empty message made
+     * the peer's recv() return 0, which on a stream means end of file. */
+    if (len == 0 && fd_table[fd].sock_type == EOS_SOCK_STREAM) return 0;
+
     unix_msg_t msg;
     size_t send_len = len < EOS_UNIX_SOCKET_MSG_SIZE ? len : EOS_UNIX_SOCKET_MSG_SIZE;
     memset(&msg, 0, sizeof(msg));
