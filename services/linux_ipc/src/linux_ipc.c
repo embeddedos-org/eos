@@ -147,6 +147,11 @@ int eos_pipe2(int pipefd[2], int flags) {
 
 #else /* RTOS emulation via EoS kernel primitives */
 
+/* The largest count a kernel semaphore takes: eos_sem_create() keeps the
+ * count in an int32_t and refuses a larger maximum. Asking for UINT32_MAX
+ * made every semaphore here fail to create. */
+#define IPC_SEM_COUNT_MAX ((uint32_t)INT32_MAX)
+
 /* ============================================================
  * Internal FD table
  * ============================================================ */
@@ -545,7 +550,7 @@ int eos_eventfd_create(unsigned int initval, int flags) {
     e->efd_counter = initval;
     e->efd_flags   = flags;
 
-    if (eos_sem_create(&e->sem, initval, UINT32_MAX) == EOS_KERN_OK) {
+    if (eos_sem_create(&e->sem, initval, IPC_SEM_COUNT_MAX) == EOS_KERN_OK) {
         e->sem_valid = true;
     } else {
         e->type = FD_TYPE_FREE;
