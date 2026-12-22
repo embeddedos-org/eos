@@ -404,7 +404,10 @@ void eos_gdb_handle_exception(EosGdbStub *stub, int signal) {
             send_packet(stub, "OK");
             break;
         case 's':
-            send_packet(stub, "S05");
+            /* No single-step support (no trace bit or step breakpoint is
+             * armed). "S05" told GDB an instruction had run when none
+             * had; the empty reply is the protocol's "not supported". */
+            send_packet(stub, "");
             break;
         case 'Z': handle_set_breakpoint(stub, pkt); break;
         case 'z': handle_remove_breakpoint(stub, pkt); break;
