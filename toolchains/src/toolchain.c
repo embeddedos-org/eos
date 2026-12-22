@@ -67,6 +67,10 @@ EosResult eos_toolchain_load(EosToolchain *tc, const char *yaml_path) {
     fclose(fp);
 
     tc->arch = arch_from_target(tc->target_triple);
+    /* arm-none-eabi serves Cortex-M and Cortex-R alike; only -mcpu tells
+     * them apart (toolchains/arm-none-eabi-r5.yaml). */
+    if (tc->arch == EOS_ARCH_ARM_CORTEX_M && strstr(tc->cflags, "-mcpu=cortex-r"))
+        tc->arch = EOS_ARCH_ARM_CORTEX_R;
 
     EOS_INFO("Toolchain loaded: %s (%s, arch=%s)",
                tc->name, tc->target_triple, eos_arch_str(tc->arch));
