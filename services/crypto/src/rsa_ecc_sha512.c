@@ -56,8 +56,12 @@ int eos_rsa_sign_sha256(const EosRsaKey *key, const uint8_t hash[32],
 #else
     /* Stub: produce a deterministic fake signature for testing.
      * Replace with real PKCS#1 v1.5 or PSS signing. */
+    if (key->key_bits < 0) return -1;
     size_t len = (size_t)(key->key_bits / 8);
     if (len == 0) len = 256;
+    /* The layout below is 00 01 ff.. 00 <32-byte hash>: under 35 bytes,
+     * len - 35 and len - 33 wrap around and the writes run off sig. */
+    if (len < 35) return -1;
     memset(sig, 0, len);
     sig[0] = 0x00; sig[1] = 0x01;
     memset(sig + 2, 0xff, len - 35);
@@ -74,9 +78,11 @@ int eos_rsa_verify_sha256(const EosRsaKey *key, const uint8_t hash[32],
     (void)key; (void)hash; (void)sig; (void)sig_len;
     EOS_STUB_CRYPTO_REFUSE("eos_rsa_verify_sha256");
 #else
-    if (!key) return -1;
+    if (!key || key->key_bits < 0) return -1;
     size_t len = (size_t)(key->key_bits / 8);
     if (len == 0) len = 256;
+    /* Under 32 bytes, sig + len - 32 points before the signature. */
+    if (len < 32) return -1;
     if (sig_len != len) return -1;
 
     /* Stub: check if signature ends with the hash (matches our stub signing) */
