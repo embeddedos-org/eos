@@ -275,6 +275,8 @@ int eos_acl_add_rule(EosAcl *acl, const char *subject, const char *resource,
 
 EosAclAction eos_acl_check(const EosAcl *acl, const char *subject,
                            const char *resource, const char *permission) {
+    /* Deny by default covers a request that cannot be evaluated, too. */
+    if (!acl || !subject || !resource || !permission) return EOS_ACL_DENY;
     for (int i = acl->count - 1; i >= 0; i--) {
         const EosAclRule *r = &acl->rules[i];
         int subj_match = (strcmp(r->subject, "*") == 0 || strcmp(r->subject, subject) == 0);
