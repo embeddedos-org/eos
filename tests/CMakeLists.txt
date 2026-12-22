@@ -678,6 +678,15 @@ add_test(NAME eos_include_guards
         -DBINARY=${EoS_BINARY_DIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/check_include_guards.cmake)
 
+# --- eos_product_profiles: every products/*.h is reachable from eos_config.h ---
+# A profile with no #elif in eos_config.h is never included, so
+# -DEOS_PRODUCT=<name> silently builds with every feature flag off. Pure CMake
+# script: it reads two text sources and runs on every host.
+add_test(NAME eos_product_profiles
+    COMMAND ${CMAKE_COMMAND}
+        -DROOT=${EoS_SOURCE_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/check_product_profiles.cmake)
+
 # --- eos_headers_standalone: every public header compiles on its own ---
 # services/posix/include/eos/posix_ipc.h used ssize_t but included only
 # <stdint.h>, <stddef.h> and <stdbool.h> (#264), so a translation unit
