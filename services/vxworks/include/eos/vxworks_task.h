@@ -40,13 +40,22 @@ typedef int TASK_ID;
 #define EOS_VXWORKS_TICK_PERIOD_MS  10
 #endif
 
+/* Longest task name taskSpawn() accepts, not counting the terminator. The
+ * name is copied into the VxWorks layer's task table, since the caller may
+ * reuse or free its buffer as soon as taskSpawn() returns. */
+#ifndef EOS_VXWORKS_TASK_NAME_MAX
+#define EOS_VXWORKS_TASK_NAME_MAX   31
+#endif
+
 /* VxWorks task entry function type: receives up to 10 int-sized arguments */
 typedef int (*FUNCPTR)(int, int, int, int, int, int, int, int, int, int);
 
 /**
  * Spawn a new task.
  *
- * @param name      Task name (may be NULL).
+ * @param name      Task name (may be NULL). Copied; at most
+ *                  EOS_VXWORKS_TASK_NAME_MAX characters, a longer name is
+ *                  refused rather than truncated.
  * @param priority  VxWorks priority 0 (highest) – 255 (lowest).
  * @param options   Task option flags (accepted, not all honored).
  * @param stackSize Stack size in bytes.
