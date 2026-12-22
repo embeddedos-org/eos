@@ -199,6 +199,40 @@ static void test_svc_rejects_names_that_do_not_fit(void) {
     printf("[PASS] service rejects names that do not fit\n");
 }
 
+/* eos_svc_stop_all() stopped services in reverse registration order. When
+ * a dependent was registered before its dependency, that stopped the
+ * dependency first, while the service that needs it was still running. */
+static char g_stop_order[8];
+static int  g_stop_n;
+static void svc_stop_record(void *ctx) {
+    g_stop_order[g_stop_n++] = *(const char *)ctx;
+    g_svc_started--;
+}
+
+static void test_svc_stop_all_stops_dependents_first(void) {
+    EosSvcManager mgr; eos_svc_init(&mgr);
+    static const char app_tag = 'a', db_tag = 'd';
+    EosSvcOps app_ops = { .start = svc_start, .stop = svc_stop_record,
+                          .ctx = (void *)&app_tag };
+    EosSvcOps db_ops  = { .start = svc_start, .stop = svc_stop_record,
+                          .ctx = (void *)&db_tag };
+    /* The dependent is registered first. */
+    assert(eos_svc_register(&mgr, "app", &app_ops) == 0);
+    assert(eos_svc_register(&mgr, "db", &db_ops) == 0);
+    assert(eos_svc_add_dependency(&mgr, "app", "db") == 0);
+    g_svc_started = 0;
+    assert(eos_svc_start_all(&mgr) == 0);
+    assert(g_svc_started == 2);
+
+    g_stop_n = 0;
+    eos_svc_stop_all(&mgr);
+    assert(g_svc_started == 0);
+    assert(g_stop_n == 2);
+    assert(g_stop_order[0] == 'a');   /* app before the db it needs */
+    assert(g_stop_order[1] == 'd');
+    printf("[PASS] service stop_all stops dependents first\n");
+}
+
 int main(void) {
     printf("=== EoS Service Manager Tests ===\n");
     test_svc_init();
@@ -210,6 +244,7 @@ int main(void) {
     test_svc_restart();
     test_svc_restart_waits_for_dependency();
     test_svc_rejects_names_that_do_not_fit();
+    test_svc_stop_all_stops_dependents_first();
     printf("=== ALL SERVICE TESTS PASSED ===\n");
     return 0;
 }

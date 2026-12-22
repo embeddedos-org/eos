@@ -137,9 +137,37 @@ int eos_svc_start_all(EosSvcManager *mgr) {
     return 0;
 }
 
+/* Is some service other than svc, not yet stopped, depending on svc? */
+static int has_live_dependent(EosSvcManager *mgr, const EosService *svc) {
+    for (int i = 0; i < mgr->count; i++) {
+        const EosService *other = &mgr->services[i];
+        if (other == svc || other->state == EOS_SVC_STOPPED) continue;
+        for (int d = 0; d < other->dep_count; d++)
+            if (strcmp(other->depends[d], svc->name) == 0) return 1;
+    }
+    return 0;
+}
+
 void eos_svc_stop_all(EosSvcManager *mgr) {
     if (!mgr) return;
-    /* Stop in reverse order */
+    /* Stop dependents before what they depend on -- the reverse of the
+     * order start_all() brings them up. Registration order says nothing
+     * about dependencies: a dependent registered first would otherwise
+     * outlive the service it needs. Each pass stops every service nothing
+     * live still depends on, latest-registered first. */
+    int stopped;
+    do {
+        stopped = 0;
+        for (int i = mgr->count - 1; i >= 0; i--) {
+            EosService *svc = &mgr->services[i];
+            if (svc->state != EOS_SVC_STOPPED && !has_live_dependent(mgr, svc)) {
+                eos_svc_stop(mgr, svc->name);
+                stopped++;
+            }
+        }
+    } while (stopped > 0);
+    /* A dependency cycle leaves services no pass could pick; stop them
+     * anyway, in reverse registration order. */
     for (int i = mgr->count - 1; i >= 0; i--)
         eos_svc_stop(mgr, mgr->services[i].name);
     mgr->running = 0;
