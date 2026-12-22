@@ -471,6 +471,42 @@ static void test_fs_access_flags_enforced(void) {
     printf("[PASS] fs access flags enforced\n");
 }
 
+/*
+ * Regression: a truncate past the inode's capacity was clamped to the
+ * capacity and still returned 0, so the caller believed the file had the
+ * size it asked for. It must fail and leave the file as it was.
+ */
+static void test_fs_truncate_past_capacity_fails(void) {
+    eos_fs_init(NULL);
+    eos_file_t fd = eos_fs_open("/big.txt", EOS_O_CREATE | EOS_O_WRITE | EOS_O_READ);
+    assert(fd != EOS_FILE_INVALID);
+    assert(eos_fs_write(fd, "abc", 3) == 3);
+
+    /* Capacity, found the same way the wrapping-length test does. */
+    char src[65536];
+    memset(src, 'Q', sizeof(src));
+    assert(eos_fs_seek(fd, 0, EOS_SEEK_SET) == 0);
+    int cap = eos_fs_write(fd, src, sizeof(src));
+    assert(cap > 3 && cap < (int)sizeof(src));
+    assert(eos_fs_truncate(fd, 3) == 0);
+
+    assert(eos_fs_truncate(fd, (uint32_t)cap + 1) == -1);
+    assert(eos_fs_seek(fd, 0, EOS_SEEK_END) == 0);
+    uint32_t pos;
+    assert(eos_fs_tell(fd, &pos) == 0);
+    assert(pos == 3);
+
+    /* Growing to exactly the capacity is still allowed. */
+    assert(eos_fs_truncate(fd, (uint32_t)cap) == 0);
+    assert(eos_fs_seek(fd, 0, EOS_SEEK_END) == 0);
+    assert(eos_fs_tell(fd, &pos) == 0);
+    assert(pos == (uint32_t)cap);
+
+    assert(eos_fs_close(fd) == 0);
+    eos_fs_deinit();
+    printf("[PASS] fs truncate past capacity fails\n");
+}
+
 int main(void) {
     printf("=== EoS Filesystem Tests ===\n");
     test_fs_init();
@@ -493,6 +529,7 @@ int main(void) {
     test_fs_open_does_not_leak_inode_when_fds_exhausted();
     test_fs_readdir_terminates_longest_name();
     test_fs_access_flags_enforced();
-    printf("=== ALL FS TESTS PASSED (19/19) ===\n");
+    test_fs_truncate_past_capacity_fails();
+    printf("=== ALL FS TESTS PASSED (20/20) ===\n");
     return 0;
 }
