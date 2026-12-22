@@ -656,6 +656,18 @@ add_test(NAME eos_include_guards
         -DBINARY=${EoS_BINARY_DIR}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/check_include_guards.cmake)
 
+# --- eos_platform_values: configure refuses an EOS_PLATFORM it does not know ---
+# Only "linux" is tested for, so a typo quietly meant "rtos" and a Linux cross
+# build compiled the RTOS HAL. Configures the tree in a scratch directory, so
+# it takes a few seconds.
+add_test(NAME eos_platform_values
+    COMMAND ${CMAKE_COMMAND}
+        -DROOT=${EoS_SOURCE_DIR}
+        -DBINARY=${CMAKE_CURRENT_BINARY_DIR}
+        "-DGENERATOR=${CMAKE_GENERATOR}"
+        -DCC=${CMAKE_C_COMPILER}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/check_platform_values.cmake)
+
 # --- eos_headers_standalone: every public header compiles on its own ---
 # services/posix/include/eos/posix_ipc.h used ssize_t but included only
 # <stdint.h>, <stddef.h> and <stdbool.h> (#264), so a translation unit

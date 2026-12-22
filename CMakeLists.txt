@@ -27,6 +27,14 @@ endif()
 
 option(EOS_BUILD_TESTS "Build unit tests" OFF)
 set(EOS_PLATFORM "linux" CACHE STRING "Target platform (linux|rtos)")
+set_property(CACHE EOS_PLATFORM PROPERTY STRINGS linux rtos)
+# The HAL selection below tests only `EOS_PLATFORM STREQUAL "linux"`, so any
+# other value -- a typo, or "Linux" -- would silently mean "rtos" and a Linux
+# cross build would compile hal_rtos.c. Refuse what is not one of the two.
+if(NOT EOS_PLATFORM STREQUAL "linux" AND NOT EOS_PLATFORM STREQUAL "rtos")
+    message(FATAL_ERROR "EOS_PLATFORM is \"${EOS_PLATFORM}\"; it must be "
+                        "\"linux\" or \"rtos\" (lower case)")
+endif()
 set(EOS_PRODUCT "" CACHE STRING "Target product profile (robot|vacuum|industrial|voice|aerospace|satellite|mobile|watch|adapter|gateway|medical|automotive|drone|iot|hmi|wearable|pos|printer|cockpit|banking|crypto_hw|telecom|diagnostic|telemedicine|ground_control|space_comm|plc|autonomous|infotainment|thermostat|security_cam|smart_home|xr_headset|computer|smart_tv|gaming|server|ai_edge|router|ev|fitness)")
 
 # ====================================================================
