@@ -117,6 +117,20 @@ TEST(test_keystore_multiple_keys) {
     ASSERT(eos_keystore_find(&ks, "aes256-key")->type == EOS_KEY_AES256);
 }
 
+/* eos_acl_check() is the deny-by-default decision. A request with no ACL,
+ * or with a missing subject, resource or permission -- a lookup that came
+ * back empty upstream -- must be denied, not dereferenced. */
+TEST(test_acl_check_null_is_denied) {
+    EosAcl acl;
+    eos_acl_init(&acl);
+    eos_acl_add_rule(&acl, "*", "*", "*", EOS_ACL_ALLOW);
+    ASSERT(eos_acl_check(NULL, "u", "r", "p") == EOS_ACL_DENY);
+    ASSERT(eos_acl_check(&acl, NULL, "r", "p") == EOS_ACL_DENY);
+    ASSERT(eos_acl_check(&acl, "u", NULL, "p") == EOS_ACL_DENY);
+    ASSERT(eos_acl_check(&acl, "u", "r", NULL) == EOS_ACL_DENY);
+    ASSERT(eos_acl_check(&acl, "u", "r", "p") == EOS_ACL_ALLOW);
+}
+
 TEST(test_acl_allow_deny) {
     EosAcl acl;
     eos_acl_init(&acl);
@@ -218,11 +232,12 @@ int main(void) {
     run_test_keystore_multiple_keys();
     run_test_acl_allow_deny();
     run_test_acl_default_deny();
+    run_test_acl_check_null_is_denied();
     run_test_acl_wildcard();
     run_test_acl_last_match_wins();
     run_test_acl_rejects_overlong_fields();
     run_test_acl_overlong_allow_does_not_grant_prefix();
-    tests_run = 13;
+    tests_run = 14;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
