@@ -90,7 +90,8 @@ int pthread_create(pthread_t *thread, const pthread_attr_t *attr,
  *
  * @param thread  Thread to join.
  * @param retval  Unused on EoS (set to NULL).
- * @return 0 on success, errno on failure.
+ * @return 0 on success, errno on failure: EDEADLK if @p thread is the
+ *         calling thread.
  */
 int pthread_join(pthread_t thread, void **retval);
 
