@@ -30,6 +30,13 @@ extern "C" {
 #define EOS_MAX_TASKS       16
 #endif
 
+/* Longest task name the kernel keeps, not counting the terminator.
+ * eos_task_create() copies the name into a kernel-owned buffer of this
+ * size per task slot; a longer name is cut to this length. */
+#ifndef EOS_TASK_NAME_MAX
+#define EOS_TASK_NAME_MAX   31
+#endif
+
 /* Smallest stack eos_task_create() accepts, in bytes: the port's initial
  * context frame (17 words on Cortex-M), 8-byte alignment slack and the
  * canary word, with headroom. A smaller stack had its initial frame written
@@ -121,7 +128,9 @@ void eos_kernel_start(void);
 bool eos_kernel_is_running(void);
 
 /* stack_size 0 selects 1024 bytes; any other value below
- * EOS_MIN_STACK_SIZE returns EOS_KERN_INVALID. */
+ * EOS_MIN_STACK_SIZE returns EOS_KERN_INVALID. name (may be NULL) is
+ * copied, cut to EOS_TASK_NAME_MAX characters, so the caller's buffer
+ * need not outlive the call. */
 int eos_task_create(const char *name, eos_task_func_t entry, void *arg,
                      uint8_t priority, uint32_t stack_size);
 

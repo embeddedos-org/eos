@@ -33,6 +33,37 @@ static void test_task_create(void) {
     printf("[PASS] task create\n");
 }
 
+/* The kernel keeps its own copy of a task's name: a caller that builds the
+ * name in a buffer it then reuses (sprintf(buf, "worker%d", i) in a loop) or
+ * that goes out of scope must not rename the task or leave it pointing at
+ * dead memory. A name longer than EOS_TASK_NAME_MAX is cut to that length. */
+static void test_task_name_is_copied(void) {
+    eos_kernel_init();
+    char buf[64];
+    strcpy(buf, "worker0");
+    int a = eos_task_create(buf, test_entry, NULL, 5, 1024);
+    assert(a >= 0);
+    strcpy(buf, "worker1");
+    int b = eos_task_create(buf, test_entry, NULL, 5, 1024);
+    assert(b >= 0);
+    memset(buf, 'X', sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = '\0';
+    assert(strcmp(eos_task_get_name((eos_task_handle_t)a), "worker0") == 0);
+    assert(strcmp(eos_task_get_name((eos_task_handle_t)b), "worker1") == 0);
+
+    /* buf is now 63 'X's: stored cut to EOS_TASK_NAME_MAX characters. */
+    int c = eos_task_create(buf, test_entry, NULL, 5, 1024);
+    assert(c >= 0);
+    assert(strlen(eos_task_get_name((eos_task_handle_t)c)) == EOS_TASK_NAME_MAX);
+    assert(strncmp(eos_task_get_name((eos_task_handle_t)c), buf,
+                   EOS_TASK_NAME_MAX) == 0);
+
+    /* A NULL name is still reported as before. */
+    int d = eos_task_create(NULL, test_entry, NULL, 5, 1024);
+    assert(d >= 0);
+    assert(strcmp(eos_task_get_name((eos_task_handle_t)d), "invalid") == 0);
+}
+
 static void test_task_create_invalid(void) {
     eos_kernel_init();
     assert(eos_task_create("t", NULL, NULL, 5, 1024) == EOS_KERN_INVALID);
@@ -827,6 +858,7 @@ int main(void) {
     RUN(test_idle_task_is_permanent);
     RUN(test_scheduler_selects_valid_task_and_tracks_stack);
     RUN(test_task_create);
+    RUN(test_task_name_is_copied);
     RUN(test_task_create_invalid);
     RUN(test_task_delete);
     RUN(test_task_delete_frees_stack);
