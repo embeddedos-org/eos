@@ -282,7 +282,11 @@ int eos_ima_generate_kernel_params(const EosIma *ima, char *params, size_t param
         params[0] = '\0';
         return 0;
     }
-    const char *mode_str[] = {"off", "fix", "log", "enforce"};
+    /* ima_appraise= takes off | log | fix | enforce. Measure-only appraises
+     * nothing, so it is "off". It used to be "fix", which makes the kernel
+     * rewrite each file's security.ima hash with the file's current
+     * contents -- re-blessing a tampered file rather than measuring it. */
+    const char *mode_str[] = {"off", "off", "log", "enforce"};
     snprintf(params, params_sz, "ima_policy=tcb ima_appraise=%s ima_hash=%s",
              mode_str[ima->mode], ima->algo);
     return 0;

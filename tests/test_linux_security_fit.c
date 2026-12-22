@@ -99,11 +99,38 @@ static void test_ima_paths_that_do_not_fit_are_refused(void) {
     CHECK(strcmp(ima.key_file, path) == 0);
 }
 
+/* Each IMA mode maps to the kernel's ima_appraise= value of the same
+ * meaning. Measure-only had become ima_appraise=fix, the mode in which the
+ * kernel rewrites every file's security.ima hash with what is on disk now:
+ * a tampered binary gets re-blessed instead of merely measured. */
+static void test_ima_mode_maps_to_matching_appraise_param(void) {
+    EosIma ima;
+    char params[256];
+
+    eos_ima_init(&ima, EOS_IMA_MEASURE);
+    CHECK(eos_ima_generate_kernel_params(&ima, params, sizeof(params)) == 0);
+    CHECK(strstr(params, "ima_appraise=off") != NULL);
+    CHECK(strstr(params, "ima_appraise=fix") == NULL);
+
+    eos_ima_init(&ima, EOS_IMA_APPRAISE);
+    CHECK(eos_ima_generate_kernel_params(&ima, params, sizeof(params)) == 0);
+    CHECK(strstr(params, "ima_appraise=log") != NULL);
+
+    eos_ima_init(&ima, EOS_IMA_ENFORCE);
+    CHECK(eos_ima_generate_kernel_params(&ima, params, sizeof(params)) == 0);
+    CHECK(strstr(params, "ima_appraise=enforce") != NULL);
+
+    eos_ima_init(&ima, EOS_IMA_OFF);
+    CHECK(eos_ima_generate_kernel_params(&ima, params, sizeof(params)) == 0);
+    CHECK(params[0] == '\0');
+}
+
 int main(void) {
     printf("test_linux_security_fit\n");
     test_selinux_policy_that_does_not_fit_is_refused();
     test_selinux_policy_that_fits_is_stored();
     test_ima_paths_that_do_not_fit_are_refused();
+    test_ima_mode_maps_to_matching_appraise_param();
     if (failures) {
         printf("test_linux_security_fit: %d check(s) failed\n", failures);
         return 1;
