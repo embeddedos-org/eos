@@ -180,6 +180,108 @@ static int test_no_hash_still_keys_and_toolchain_separates(void)
     printf("[PASS]\n"); \
 } while (0)
 
+/* A fake backend that counts builds per package, by build directory. */
+static int dep_builds_lib;
+static int dep_builds_app;
+
+static EosResult dep_configure(EosBackend *self, const char *src,
+                               const char *build, const char *tc,
+                               const EosPackage *pkg)
+{
+    (void)self; (void)src; (void)build; (void)tc; (void)pkg;
+    return EOS_OK;
+}
+
+static EosResult dep_build(EosBackend *self, const char *build, int jobs)
+{
+    (void)self; (void)jobs;
+    if (strstr(build, "deplib")) dep_builds_lib++;
+    if (strstr(build, "depapp")) dep_builds_app++;
+    return EOS_OK;
+}
+
+static EosResult dep_install(EosBackend *self, const char *build,
+                             const char *install)
+{
+    (void)self; (void)build; (void)install;
+    return EOS_OK;
+}
+
+/* The cache lives in a directory the test owns; start and end without it. */
+static void dep_remove_tree(void)
+{
+#ifdef _WIN32
+    (void)system("if exist test_sched_deps rmdir /s /q test_sched_deps");
+#else
+    (void)system("rm -rf test_sched_deps");
+#endif
+}
+
+/* A package's cache key covered only its own name, version, options and
+ * hash. Bumping a library's version rebuilt the library, and the package
+ * that depends on it was then a cache hit -- an artifact built against the
+ * old library. */
+static int test_dependency_change_rebuilds_dependent(void)
+{
+    static EosPackageSet set;
+    static EosGraph graph;
+    static EosBackend be;
+    EosScheduler sched;
+
+    dep_remove_tree();
+    MKDIR("test_sched_deps");
+    MKDIR("test_sched_deps/build");
+
+    memset(&be, 0, sizeof(be));
+    strncpy(be.name, "dep-fake", EOS_MAX_NAME - 1);
+    be.type = EOS_BUILD_CMAKE;
+    be.configure = dep_configure;
+    be.build = dep_build;
+    be.install = dep_install;
+    eos_backend_registry_init();
+    eos_backend_register(&be);
+
+    memset(&set, 0, sizeof(set));
+    EosPackage *lib = &set.packages[0];
+    EosPackage *app = &set.packages[1];
+    strcpy(lib->name, "deplib");
+    strcpy(lib->version, "1.0");
+    lib->build_type = EOS_BUILD_CMAKE;
+    strcpy(lib->src_dir, "test_sched_deps/src-deplib");
+    strcpy(lib->build_dir, "test_sched_deps/deplib");
+    strcpy(app->name, "depapp");
+    strcpy(app->version, "1.0");
+    app->build_type = EOS_BUILD_CMAKE;
+    strcpy(app->deps[0], "deplib");
+    app->dep_count = 1;
+    strcpy(app->src_dir, "test_sched_deps/src-depapp");
+    strcpy(app->build_dir, "test_sched_deps/depapp");
+    set.count = 2;
+
+    ASSERT(eos_package_build_graph(&set, &graph) == EOS_OK);
+    eos_scheduler_init(&sched, &graph);
+    sched.build_dir = "test_sched_deps/build";
+    sched.packages = &set;
+
+    dep_builds_lib = dep_builds_app = 0;
+    ASSERT(eos_scheduler_execute(&sched) == EOS_OK);
+    ASSERT(dep_builds_lib == 1 && dep_builds_app == 1);
+
+    /* Nothing changed: both come from the cache. */
+    ASSERT(eos_scheduler_execute(&sched) == EOS_OK);
+    ASSERT(dep_builds_lib == 1 && dep_builds_app == 1);
+
+    /* The library changes: it and the package built against it rebuild. */
+    strcpy(lib->version, "1.1");
+    ASSERT(eos_scheduler_execute(&sched) == EOS_OK);
+    int lib_rebuilt = dep_builds_lib == 2;
+    int app_rebuilt = dep_builds_app == 2;
+    dep_remove_tree();
+    ASSERT(lib_rebuilt);
+    ASSERT(app_rebuilt);
+    return 0;
+}
+
 int main(void)
 {
     printf("=== EoS: scheduler cache-key tests ===\n\n");
@@ -188,6 +290,7 @@ int main(void)
     RUN(test_hash_still_separates_packages_at_the_reserve_boundary);
     RUN(test_key_is_produced_and_stable_for_every_option_count);
     RUN(test_no_hash_still_keys_and_toolchain_separates);
+    RUN(test_dependency_change_rebuilds_dependent);
 
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
