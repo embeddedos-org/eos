@@ -43,7 +43,9 @@ static EosResult zephyr_configure(EosBackend *self, const char *src_dir,
         eos_shell_cmd_arg(&cmd, src_dir);
         eos_shell_cmd_text(&cmd, " -B ");
         eos_shell_cmd_arg(&cmd, build_dir);
-        eos_shell_cmd_text(&cmd, " -G Ninja -DBOARD=native_posix");
+        /* native_posix was deprecated in Zephyr 4.0 for native_sim (in
+         * Zephyr since 3.5) and has since been removed. */
+        eos_shell_cmd_text(&cmd, " -G Ninja -DBOARD=native_sim");
     }
     if (toolchain_file && toolchain_file[0]) {
         eos_shell_cmd_text(&cmd, " -DCMAKE_TOOLCHAIN_FILE=");
