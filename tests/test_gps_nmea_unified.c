@@ -36,7 +36,7 @@ static void test_gga_valid_fix(void) {
 
 static void test_gga_invalid_fix(void) {
     const char *nmea =
-        "$GPGGA,123519,4807.038,N,01131.000,E,0,00,0.9,545.4,M,46.9,M,,*47";
+        "$GPGGA,123519,4807.038,N,01131.000,E,0,00,0.9,545.4,M,46.9,M,,*4E";
     eos_gps_data_t data = {0};
 
     assert(eos_gps_parse_gga(nmea, &data) == 0);
@@ -69,9 +69,9 @@ static void test_both_parsers_share_one_struct(void) {
      * GPGGA fills satellites/altitude. If the headers still defined
      * two types this would not compile. */
     const char *rmc =
-        "$GPRMC,092750.000,A,3746.4949,N,12225.1644,W,0.00,0.00,270526,,,A*7B";
+        "$GPRMC,092750.000,A,3746.4949,N,12225.1644,W,0.00,0.00,270526,,,A*76";
     const char *gga =
-        "$GPGGA,123519,3746.4949,N,12225.1644,W,1,08,0.9,545.4,M,46.9,M,,*47";
+        "$GPGGA,123519,3746.4949,N,12225.1644,W,1,08,0.9,545.4,M,46.9,M,,*50";
     eos_gps_data_t data = {0};
 
     assert(eos_gps_parse_gprmc(rmc, &data) == 0);
@@ -94,15 +94,15 @@ static void test_gga_rejects_out_of_range_coordinates(void) {
      * a fix either, and quality 6 (estimated/dead-reckoning) is not
      * a fix. */
     const char *bad[] = {
-        "$GPGGA,123519,9500.0000,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47",
-        "$GPGGA,123519,4807.038,N,18100.0000,E,1,08,0.9,545.4,M,46.9,M,,*47",
-        "$GPGGA,123519,4860.000,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47",
-        "$GPGGA,123519,4807.038,N,01160.000,E,1,08,0.9,545.4,M,46.9,M,,*47",
-        "$GPGGA,123519,1e20,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47",
-        "$GPGGA,123519,4807.038,N,1e20,E,1,08,0.9,545.4,M,46.9,M,,*47",
-        "$GPGGA,123519,nan,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47",
-        "$GPGGA,123519,,N,,E,1,08,0.9,545.4,M,46.9,M,,*47",
-        "$GPGGA,123519,4807.038,N,01131.000,E,6,08,0.9,545.4,M,46.9,M,,*47",
+        "$GPGGA,123519,9500.0000,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*7B",
+        "$GPGGA,123519,4807.038,N,18100.0000,E,1,08,0.9,545.4,M,46.9,M,,*7D",
+        "$GPGGA,123519,4860.000,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*4D",
+        "$GPGGA,123519,4807.038,N,01160.000,E,1,08,0.9,545.4,M,46.9,M,,*43",
+        "$GPGGA,123519,1e20,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*0F",
+        "$GPGGA,123519,4807.038,N,1e20,E,1,08,0.9,545.4,M,46.9,M,,*3D",
+        "$GPGGA,123519,nan,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*38",
+        "$GPGGA,123519,,N,,E,1,08,0.9,545.4,M,46.9,M,,*75",
+        "$GPGGA,123519,4807.038,N,01131.000,E,6,08,0.9,545.4,M,46.9,M,,*40",
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         eos_gps_data_t data = {0};
@@ -137,7 +137,41 @@ static void test_gprmc_rejects_out_of_range_coordinates(void) {
     printf("[PASS] gps gprmc rejects out-of-range coordinates\n");
 }
 
+/* A sentence whose "*hh" checksum does not match its body was corrupted
+ * on the wire and is not a fix. Here one latitude digit flipped
+ * (4807 -> 4907) under the original sentence's *47. */
+static void test_parsers_reject_bad_checksum(void) {
+    eos_gps_data_t data = {0};
+    assert(eos_gps_parse_gga(
+        "$GPGGA,123519,4907.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47",
+        &data) == -4);
+    assert(!data.fix_valid);
+
+    eos_gps_data_t rmc = {0};
+    assert(eos_gps_parse_gprmc(
+        "$GPRMC,092750.000,A,3746.4949,N,12225.1644,W,0.00,0.00,270526,,,A*00",
+        &rmc) == -3);
+    assert(!rmc.fix_valid);
+
+    /* Malformed checksum digits are refused too. */
+    assert(eos_gps_parse_gga(
+        "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*G7",
+        &data) == -4);
+
+    /* Lower-case hex and a trailing CR LF are a valid checksum. */
+    assert(eos_gps_parse_gga(
+        "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47\r\n",
+        &data) == 0);
+    assert(data.fix_valid);
+    assert(eos_gps_parse_gprmc(
+        "$GPRMC,092750.000,A,3746.4949,N,12225.1644,W,0.00,0.00,270526,,,A*76",
+        &rmc) == 0);
+    assert(rmc.fix_valid);
+    printf("[PASS] gps parsers reject a sentence whose checksum does not match\n");
+}
+
 int main(void) {
+    test_parsers_reject_bad_checksum();
     test_gga_valid_fix();
     test_gga_invalid_fix();
     test_gga_rejects_wrong_sentence();

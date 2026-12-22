@@ -9,7 +9,7 @@
 
 static void test_gprmc_valid_fix(void) {
     const char *nmea =
-        "$GPRMC,092750.000,A,3746.4949,N,12225.1644,W,0.00,0.00,270526,,,A*7B";
+        "$GPRMC,092750.000,A,3746.4949,N,12225.1644,W,0.00,0.00,270526,,,A*76";
     eos_gps_data_t data;
 
     assert(eos_gps_parse_gprmc(nmea, &data) == 0);
@@ -21,7 +21,7 @@ static void test_gprmc_valid_fix(void) {
 
 static void test_gprmc_void_fix(void) {
     const char *nmea =
-        "$GPRMC,092750.000,V,3746.4949,N,12225.1644,W,0.00,0.00,270526,,,A*7B";
+        "$GPRMC,092750.000,V,3746.4949,N,12225.1644,W,0.00,0.00,270526,,,A*61";
     eos_gps_data_t data;
 
     assert(eos_gps_parse_gprmc(nmea, &data) == 0);

@@ -31,11 +31,12 @@ extern "C" {
  * Parse a standard NMEA $GPRMC sentence.
  *
  * @param nmea NUL-terminated NMEA sentence, e.g.
- *             "$GPRMC,092750.000,A,3746.4949,N,12225.1644,W,0.00,0.00,270526,,,A*7B"
+ *             "$GPRMC,092750.000,A,3746.4949,N,12225.1644,W,0.00,0.00,270526,,,A*76"
  * @param data Output struct populated on success.
  * @return 0 on success (data->fix_valid indicates whether the fix is valid),
  *         -1 on invalid arguments or sentence type, -2 if the sentence has
- *         too few fields to parse.
+ *         too few fields to parse, -3 if it carries a "*hh" checksum
+ *         that does not match (data is then left untouched).
  */
 int eos_gps_parse_gprmc(const char *nmea, eos_gps_data_t *data);
 

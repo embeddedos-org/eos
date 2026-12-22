@@ -30,7 +30,9 @@ extern "C" {
  * @return 0 on success (data->fix_valid indicates whether the fix is
  *         valid: fix quality 1..5 with in-range coordinates),
  *         -1 on invalid arguments, -2 if the sentence is not GPGGA,
- *         -3 if the sentence has too few fields to parse.
+ *         -3 if the sentence has too few fields to parse, -4 if it
+ *         carries a "*hh" checksum that does not match (data is then
+ *         left untouched).
  *
  * @note GPGGA carries no speed, so data->speed_knots is set to 0.0f.
  *       GPGGA's UTC time field is not kept: the unified struct has no
