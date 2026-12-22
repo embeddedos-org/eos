@@ -137,6 +137,7 @@ int eos_ota_set_source(EosOtaUpdate *ota, const char *url,
      * still a fetchable URL: download would fetch a different resource.
      * Refuse it instead. The same goes for the digest -- a truncated hash
      * is simply a different hash, and it would be compared as one. */
+    if (!ota || !url) return -1;
     size_t url_len = strlen(url);
     size_t hash_len = (expected_hash != NULL) ? strlen(expected_hash) : 0;
     if (url_len >= sizeof(ota->url)) return -1;
