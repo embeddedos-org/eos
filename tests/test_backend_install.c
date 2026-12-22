@@ -328,6 +328,61 @@ static void test_nuttx_configure_uses_board_option(void) {
 }
 #endif
 
+/* --- make --- */
+/* The scheduler configures with a source and a separate build directory,
+ * then runs `make -C <build>` for build, install and clean. make_configure
+ * ran ./configure in the source directory, or did nothing when there was
+ * no configure script, so the build directory never held a Makefile and
+ * every Make package failed to build. */
+static void test_make_configure_script_runs_in_build_dir(void) {
+    EosBackend b;
+    char src[1024], build[1024], tool[1100], mk[1100];
+
+    join(src, sizeof(src), g_root, "make-cfg-src");
+    join(build, sizeof(build), g_root, "make-cfg-build");
+    make_dirs(build);
+#ifdef _WIN32
+    /* make_configure looks for "configure"; cmd.exe runs configure.bat. */
+    join(tool, sizeof(tool), src, "configure");
+    write_file(tool, "");
+    join(tool, sizeof(tool), src, "configure.bat");
+    write_file(tool, "@echo all:> Makefile\r\n");
+#else
+    join(tool, sizeof(tool), src, "configure");
+    write_file(tool, "#!/bin/sh\necho 'all:' > Makefile\n");
+#endif
+    eos_backend_make_init(&b);
+    assert(b.configure(&b, src, build, NULL, NULL) == EOS_OK);
+    join(mk, sizeof(mk), build, "Makefile");
+    assert(file_exists(mk));
+    join(mk, sizeof(mk), src, "Makefile");
+    assert(!file_exists(mk));
+}
+
+static void test_make_plain_makefile_is_reachable_from_build_dir(void) {
+    EosBackend b;
+    char src[1024], build[1024], mk[1100], text[4096];
+
+    join(src, sizeof(src), g_root, "make-plain-src");
+    join(build, sizeof(build), g_root, "make-plain-build");
+    make_dirs(build);
+    join(mk, sizeof(mk), src, "Makefile");
+    write_file(mk, "all:\n\t@echo built\n");
+
+    eos_backend_make_init(&b);
+    assert(b.configure(&b, src, build, NULL, NULL) == EOS_OK);
+    /* The build directory now has a Makefile, and it hands every goal to
+     * the source tree's. */
+    join(mk, sizeof(mk), build, "Makefile");
+    FILE *f = fopen(mk, "r");
+    assert(f != NULL);
+    size_t n = fread(text, 1, sizeof(text) - 1, f);
+    fclose(f);
+    text[n] = '\0';
+    assert(strstr(text, "$(MAKE) -C ") != NULL);
+    assert(strstr(text, "make-plain-src") != NULL);
+}
+
 /* --- freertos --- */
 static void test_freertos_install_missing_artifacts(void) {
     EosBackend b;
@@ -370,6 +425,8 @@ int main(void) {
 #ifndef _WIN32
     TEST(test_nuttx_configure_uses_board_option);
 #endif
+    TEST(test_make_configure_script_runs_in_build_dir);
+    TEST(test_make_plain_makefile_is_reachable_from_build_dir);
     TEST(test_freertos_install_missing_artifacts);
     TEST(test_freertos_install_copies_images);
 
