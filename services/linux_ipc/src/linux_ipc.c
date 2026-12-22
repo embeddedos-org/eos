@@ -147,6 +147,11 @@ int eos_pipe2(int pipefd[2], int flags) {
 
 #else /* RTOS emulation via EoS kernel primitives */
 
+/* The largest count a kernel semaphore takes: eos_sem_create() keeps the
+ * count in an int32_t and refuses a larger maximum. Asking for UINT32_MAX
+ * made every semaphore here fail to create. */
+#define IPC_SEM_COUNT_MAX ((uint32_t)INT32_MAX)
+
 /* ============================================================
  * Internal FD table
  * ============================================================ */
@@ -545,7 +550,7 @@ int eos_eventfd_create(unsigned int initval, int flags) {
     e->efd_counter = initval;
     e->efd_flags   = flags;
 
-    if (eos_sem_create(&e->sem, initval, UINT32_MAX) == EOS_KERN_OK) {
+    if (eos_sem_create(&e->sem, initval, IPC_SEM_COUNT_MAX) == EOS_KERN_OK) {
         e->sem_valid = true;
     } else {
         e->type = FD_TYPE_FREE;
@@ -559,6 +564,15 @@ int eos_eventfd_write(int fd, uint64_t value) {
     if (!valid_fd(fd)) return -1;
     if (fd_table[fd].type != FD_TYPE_EVENTFD) return -1;
     if (!fd_table[fd].sem_valid) return -1;
+
+    /* 0xffffffffffffffff is invalid (EINVAL in eventfd(2)), and a value the
+     * semaphore cannot hold on top of its count cannot be added. Refuse both
+     * before posting anything: posting unit by unit until the semaphore was
+     * full took ~2^31 posts and left them all behind. */
+    uint32_t count = eos_sem_get_count(fd_table[fd].sem);
+    if (value == UINT64_MAX || value > (uint64_t)(IPC_SEM_COUNT_MAX - count)) {
+        return -1;
+    }
 
     for (uint64_t i = 0; i < value; i++) {
         if (eos_sem_post(fd_table[fd].sem) != EOS_KERN_OK) {

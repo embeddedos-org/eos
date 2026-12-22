@@ -177,6 +177,30 @@ if(NOT MSVC)
     add_test(NAME test_linux_ipc_recv_len COMMAND test_linux_ipc_recv_len)
 endif()
 
+# --- test_linux_ipc_eventfd_overflow: eventfd write refuses a value the counter cannot take ---
+# #includes the emulation source: eos_linux_ipc is off by default. Not MSVC:
+# nothing builds this layer there yet.
+if(NOT MSVC)
+    add_executable(test_linux_ipc_eventfd_overflow test_linux_ipc_eventfd_overflow.c)
+    target_include_directories(test_linux_ipc_eventfd_overflow PRIVATE
+        ${EoS_SOURCE_DIR}/services/linux_ipc/include)
+    target_link_libraries(test_linux_ipc_eventfd_overflow PRIVATE eos_kernel eos_hal)
+    add_test(NAME test_linux_ipc_eventfd_overflow COMMAND test_linux_ipc_eventfd_overflow)
+    set_tests_properties(test_linux_ipc_eventfd_overflow PROPERTIES TIMEOUT 30)
+endif()
+
+# --- test_linux_ipc_sem_create: eventfd and semget create usable semaphores ---
+# #includes the emulation source: eos_linux_ipc is off by default. Not MSVC:
+# nothing builds this layer there yet.
+if(NOT MSVC)
+    add_executable(test_linux_ipc_sem_create test_linux_ipc_sem_create.c)
+    target_include_directories(test_linux_ipc_sem_create PRIVATE
+        ${EoS_SOURCE_DIR}/services/linux_ipc/include)
+    target_link_libraries(test_linux_ipc_sem_create PRIVATE eos_kernel eos_hal)
+    add_test(NAME test_linux_ipc_sem_create COMMAND test_linux_ipc_sem_create)
+    set_tests_properties(test_linux_ipc_sem_create PROPERTIES TIMEOUT 30)
+endif()
+
 # --- test_crypto: SHA-256, CRC32 ---
 add_executable(test_crypto test_crypto.c)
 target_link_libraries(test_crypto PRIVATE eos_crypto)
