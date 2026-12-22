@@ -13,7 +13,8 @@
  * Limitations:
  *  - SEM_UNDO is not supported (semaphore undo on process exit).
  *  - Permissions (mode bits) are stored but not enforced.
- *  - IPC_PRIVATE generates sequential private keys internally.
+ *  - An IPC_PRIVATE object keeps EOS_IPC_PRIVATE as its key, so no key
+ *    lookup finds it: each IPC_PRIVATE request creates a new object.
  */
 
 #include "eos/linux_sysv_ipc.h"
@@ -180,16 +181,7 @@ typedef struct {
 static sysv_shm_entry_t shm_table[EOS_SYSV_SHM_MAX];
 static sysv_msg_entry_t msg_table[EOS_SYSV_MSG_MAX];
 static sysv_sem_entry_t sem_table[EOS_SYSV_SEM_MAX];
-static eos_key_t        private_key_counter = -1;
 static bool             sysv_initialized = false;
-
-/* ============================================================
- * Helpers
- * ============================================================ */
-
-static eos_key_t next_private_key(void) {
-    return private_key_counter--;
-}
 
 /* ============================================================
  * Module Init / Deinit
@@ -201,7 +193,6 @@ int eos_sysv_ipc_init(void) {
     memset(shm_table, 0, sizeof(shm_table));
     memset(msg_table, 0, sizeof(msg_table));
     memset(sem_table, 0, sizeof(sem_table));
-    private_key_counter = -1;
 
     sysv_initialized = true;
     return EOS_KERN_OK;
@@ -239,10 +230,12 @@ void eos_sysv_ipc_deinit(void) {
  * ============================================================ */
 
 int eos_shmget(eos_key_t key, size_t size, int shmflg) {
-    eos_key_t effective_key = (key == EOS_IPC_PRIVATE) ? next_private_key() : key;
-
-    for (int i = 0; i < EOS_SYSV_SHM_MAX; i++) {
-        if (shm_table[i].used && shm_table[i].key == effective_key) {
+    /* IPC_PRIVATE always creates: it is never looked up, and the object
+     * keeps EOS_IPC_PRIVATE as its key so no later lookup finds it. Private
+     * objects used to get keys -1, -2, ..., which a caller's own key could
+     * equal, handing one caller's object to the other. */
+    for (int i = 0; key != EOS_IPC_PRIVATE && i < EOS_SYSV_SHM_MAX; i++) {
+        if (shm_table[i].used && shm_table[i].key == key) {
             if ((shmflg & EOS_IPC_CREAT) && (shmflg & EOS_IPC_EXCL)) {
                 return -1;
             }
@@ -262,7 +255,7 @@ int eos_shmget(eos_key_t key, size_t size, int shmflg) {
 
     sysv_shm_entry_t *e = &shm_table[slot];
     e->used      = true;
-    e->key       = effective_key;
+    e->key       = key;
     e->size      = size;
     e->ref_count = 0;
     e->perm      = (uint16_t)(shmflg & 0x1FF);
@@ -351,10 +344,9 @@ int eos_shmctl(int shmid, int cmd, eos_shmid_ds_t *buf) {
  * ============================================================ */
 
 int eos_msgget(eos_key_t key, int msgflg) {
-    eos_key_t effective_key = (key == EOS_IPC_PRIVATE) ? next_private_key() : key;
-
-    for (int i = 0; i < EOS_SYSV_MSG_MAX; i++) {
-        if (msg_table[i].used && msg_table[i].key == effective_key) {
+    /* IPC_PRIVATE always creates; see eos_shmget(). */
+    for (int i = 0; key != EOS_IPC_PRIVATE && i < EOS_SYSV_MSG_MAX; i++) {
+        if (msg_table[i].used && msg_table[i].key == key) {
             if ((msgflg & EOS_IPC_CREAT) && (msgflg & EOS_IPC_EXCL)) {
                 return -1;
             }
@@ -374,7 +366,7 @@ int eos_msgget(eos_key_t key, int msgflg) {
 
     sysv_msg_entry_t *e = &msg_table[slot];
     e->used = true;
-    e->key  = effective_key;
+    e->key  = key;
     e->perm = (uint16_t)(msgflg & 0x1FF);
 
     size_t item_size = sizeof(long) + EOS_SYSV_MSG_SIZE_MAX;
@@ -498,10 +490,9 @@ int eos_msgctl(int msqid, int cmd, eos_msqid_ds_t *buf) {
 int eos_semget(eos_key_t key, int nsems, int semflg) {
     if (nsems < 0 || nsems > EOS_SYSV_SEM_NSEMS_MAX) return -1;
 
-    eos_key_t effective_key = (key == EOS_IPC_PRIVATE) ? next_private_key() : key;
-
-    for (int i = 0; i < EOS_SYSV_SEM_MAX; i++) {
-        if (sem_table[i].used && sem_table[i].key == effective_key) {
+    /* IPC_PRIVATE always creates; see eos_shmget(). */
+    for (int i = 0; key != EOS_IPC_PRIVATE && i < EOS_SYSV_SEM_MAX; i++) {
+        if (sem_table[i].used && sem_table[i].key == key) {
             if ((semflg & EOS_IPC_CREAT) && (semflg & EOS_IPC_EXCL)) {
                 return -1;
             }
@@ -521,7 +512,7 @@ int eos_semget(eos_key_t key, int nsems, int semflg) {
 
     sysv_sem_entry_t *e = &sem_table[slot];
     e->used  = true;
-    e->key   = effective_key;
+    e->key   = key;
     e->nsems = (uint16_t)nsems;
     e->perm  = (uint16_t)(semflg & 0x1FF);
 
