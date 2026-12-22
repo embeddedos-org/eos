@@ -263,9 +263,12 @@ int eos_thermal_check_alarms(EosThermalMgr *tm) {
         tm->zones[i].alarm = (tm->zones[i].temp_mc >= tm->zones[i].warning_mc);
         if (tm->zones[i].alarm) alarms++;
     }
+    /* Recomputed on every check, like the zone alarms above. It used to be
+     * set and never cleared, so one slow reading (a fan still spinning up)
+     * marked the fan failed for good, with no call that could clear it. */
     for (int i = 0; i < tm->fan_count; i++) {
-        if (tm->fans[i].rpm < tm->fans[i].min_rpm && tm->fans[i].duty_pct > 0)
-            tm->fans[i].failed = 1;
+        tm->fans[i].failed = tm->fans[i].rpm < tm->fans[i].min_rpm &&
+                             tm->fans[i].duty_pct > 0;
     }
     return alarms;
 }

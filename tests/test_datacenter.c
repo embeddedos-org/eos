@@ -71,11 +71,32 @@ static void test_raid6_capacity_small_array(void)
     ASSERT(arr.usable_capacity == 2000, "four disks: two disks of data");
 }
 
+/* A fan below its minimum speed was marked failed and never cleared, so a
+ * fan that recovered stayed failed until the manager was re-initialised. */
+static void test_fan_failure_clears_on_recovery(void)
+{
+    printf("test_fan_failure_clears_on_recovery:\n");
+    static EosThermalMgr tm;
+    eos_thermal_init(&tm);
+    ASSERT(eos_thermal_add_fan(&tm, "fan0", 1000, 5000) == 0, "fan added");
+    tm.fans[0].rpm = 200;
+    eos_thermal_check_alarms(&tm);
+    ASSERT(tm.fans[0].failed == 1, "fan below min_rpm is failed");
+    tm.fans[0].rpm = 3000;
+    eos_thermal_check_alarms(&tm);
+    ASSERT(tm.fans[0].failed == 0, "fan back above min_rpm is not failed");
+    tm.fans[0].rpm = 0;
+    tm.fans[0].duty_pct = 0;
+    eos_thermal_check_alarms(&tm);
+    ASSERT(tm.fans[0].failed == 0, "a fan driven at 0% is not failed for standing still");
+}
+
 int main(void)
 {
     printf("=== EoS Datacenter Tests ===\n\n");
     test_raid_rebuild_rejects_bad_ids();
     test_raid6_capacity_small_array();
+    test_fan_failure_clears_on_recovery();
     printf("\n%d/%d assertions passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
