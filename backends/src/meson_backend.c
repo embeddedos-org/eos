@@ -77,7 +77,7 @@ static EosResult meson_clean(EosBackend *self, const char *build_dir) {
 void eos_backend_meson_init(EosBackend *b) {
     memset(b, 0, sizeof(*b));
     strncpy(b->name, "meson", EOS_MAX_NAME - 1);
-    b->type = EOS_BUILD_MAKE;
+    b->type = EOS_BUILD_MESON;
     b->configure = meson_configure;
     b->build = meson_build;
     b->install = meson_install;

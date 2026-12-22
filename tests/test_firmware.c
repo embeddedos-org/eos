@@ -9,6 +9,7 @@
 #include "eos/config.h"
 #include "eos/system.h"
 #include "eos/graph.h"
+#include "eos/backend.h"
 
 static int tests_run = 0;
 static int tests_passed = 0;
@@ -67,6 +68,38 @@ static void test_rtos_build_types(void) {
     assert(eos_build_type_from_str("zephyr") == EOS_BUILD_ZEPHYR);
     assert(eos_build_type_from_str("freertos") == EOS_BUILD_FREERTOS);
     assert(eos_build_type_from_str("nuttx") == EOS_BUILD_NUTTX);
+}
+
+/* A package's "build:" value must reach the backend of that name. meson,
+ * buildroot and cargo had no build type of their own: "meson", "buildroot"
+ * and "cargo" parsed as cmake, so those packages were built by the CMake
+ * backend, and the cargo backend answered for "custom". The registry below
+ * is the one cmd/eos/main.c registers, in the same order. */
+static void test_every_backend_reachable_by_build_type(void) {
+    static EosBackend be[11];
+    static void (*const init[11])(EosBackend *) = {
+        eos_backend_cmake_init, eos_backend_ninja_init, eos_backend_make_init,
+        eos_backend_kbuild_init, eos_backend_zephyr_init,
+        eos_backend_freertos_init, eos_backend_nuttx_init,
+        eos_backend_meson_init, eos_backend_autotools_init,
+        eos_backend_buildroot_init, eos_backend_cargo_init,
+    };
+    eos_backend_registry_init();
+    for (int i = 0; i < 11; i++) {
+        init[i](&be[i]);
+        assert(eos_backend_register(&be[i]) == EOS_OK);
+    }
+    for (int i = 0; i < 11; i++) {
+        EosBuildType t = eos_build_type_from_str(be[i].name);
+        assert(strcmp(eos_build_type_str(t), be[i].name) == 0);
+        EosBackend *found = eos_backend_find_by_type(t);
+        assert(found != NULL);
+        assert(strcmp(found->name, be[i].name) == 0);
+    }
+    /* "custom" is a user build script, not Cargo. */
+    EosBackend *custom = eos_backend_find_by_type(eos_build_type_from_str("custom"));
+    assert(custom == NULL || strcmp(custom->name, "cargo") != 0);
+    eos_backend_registry_init();
 }
 
 static void test_arm_cortex_arch(void) {
@@ -189,6 +222,7 @@ int main(void) {
     TEST(test_rtos_provider_strings);
     TEST(test_firmware_format_strings);
     TEST(test_rtos_build_types);
+    TEST(test_every_backend_reachable_by_build_type);
     TEST(test_arm_cortex_arch);
     TEST(test_firmware_init);
     TEST(test_firmware_dry_run);

@@ -67,6 +67,9 @@ typedef enum {
     EOS_BUILD_FREERTOS,   /**< FreeRTOS (CMake / Make / vendor SDK) */
     EOS_BUILD_NUTTX,      /**< Apache NuttX (native configure + Make) */
     EOS_BUILD_CUSTOM,     /**< User-defined build script */
+    EOS_BUILD_MESON,      /**< Meson + Ninja */
+    EOS_BUILD_BUILDROOT,  /**< Buildroot (kernel + rootfs + image) */
+    EOS_BUILD_CARGO,      /**< Rust Cargo */
     EOS_BUILD_TYPE_COUNT  /**< Sentinel */
 } EosBuildType;
 
@@ -178,6 +181,9 @@ static inline const char *eos_build_type_str(EosBuildType t) {
         case EOS_BUILD_FREERTOS:  return "freertos";
         case EOS_BUILD_NUTTX:     return "nuttx";
         case EOS_BUILD_CUSTOM:    return "custom";
+        case EOS_BUILD_MESON:     return "meson";
+        case EOS_BUILD_BUILDROOT: return "buildroot";
+        case EOS_BUILD_CARGO:     return "cargo";
         default:                    return "unknown";
     }
 }
@@ -194,6 +200,9 @@ static inline EosBuildType eos_build_type_from_str(const char *s) {
     if (strcmp(s, "freertos") == 0)  return EOS_BUILD_FREERTOS;
     if (strcmp(s, "nuttx") == 0)     return EOS_BUILD_NUTTX;
     if (strcmp(s, "custom") == 0)    return EOS_BUILD_CUSTOM;
+    if (strcmp(s, "meson") == 0)     return EOS_BUILD_MESON;
+    if (strcmp(s, "buildroot") == 0) return EOS_BUILD_BUILDROOT;
+    if (strcmp(s, "cargo") == 0)     return EOS_BUILD_CARGO;
     return EOS_BUILD_CMAKE;
 }
 
