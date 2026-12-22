@@ -392,6 +392,25 @@ static void test_gdb_watchpoint_types_are_unsupported(void) {
     printf("[PASS] gdb watchpoint Z/z types answered as unsupported\n");
 }
 
+/* The stub cannot single-step: it has no trace bit or step breakpoint to
+ * arm. It answered 's' with "S05" anyway, a stop reply that tells GDB one
+ * instruction ran when none did -- stepi then reports a step with the PC
+ * unchanged, and step/next re-sends 's' forever waiting for the line to
+ * change. As for watchpoints, the honest answer is the empty reply. */
+static void test_gdb_step_is_unsupported(void) {
+    static const char *const pkts[] = { "s", "s08000100" };
+    for (size_t i = 0; i < sizeof(pkts) / sizeof(pkts[0]); i++) {
+        gdb_reset();
+        gdb_push(pkts[i]);
+        gdb_push("D");
+        gdb_run_authed();
+        assert(tx_has("$#00"));             /* unsupported */
+        /* The only stop reply is the one sent on authentication. */
+        assert(tx_count("$S05#") == 1);
+    }
+    printf("[PASS] gdb single-step answered as unsupported\n");
+}
+
 /* Software (0) and hardware (1) breakpoints are still set and removed.
  * Asserted on the breakpoint table, not just the replies, so the test
  * fails if the handlers answer OK without touching the table. */
@@ -930,6 +949,7 @@ int main(void) {
     test_gdb_packet_of_the_advertised_size_is_accepted();
     test_gdb_packet_longer_than_advertised_does_not_desync();
     test_gdb_watchpoint_types_are_unsupported();
+    test_gdb_step_is_unsupported();
     test_gdb_breakpoint_types_still_supported();
     test_gdb_corrupt_checksum_is_nacked_and_the_session_continues();
     test_gdb_body_that_never_ends_is_abandoned();
