@@ -520,6 +520,39 @@ static int cmd_hybrid(const CliArgs *args) {
     return 0;
 }
 
+/* Where a new package entry belongs in an existing config: the end of the
+ * top-level "packages:" section -- the first later line that starts a new
+ * top-level key -- or the end of the file. *has_section reports whether
+ * there was a "packages:" line at all. Appending at the end of the file put
+ * the entry under whatever section came last ("system:", "toolchain:"),
+ * where the loader never reads it as a package. */
+static size_t add_insert_offset(const char *text, size_t len, int *has_section) {
+    size_t i = 0;
+    int in_packages = 0;
+    *has_section = 0;
+    while (i < len) {
+        size_t eol = i;
+        while (eol < len && text[eol] != '\n') eol++;
+        char c = text[i];
+        int top_level = (eol > i) && c != ' ' && c != '\t' && c != '#' &&
+                        c != '\r' && c != '-';
+        if (in_packages && top_level) {
+            /* Keep the blank lines that separate the next section. */
+            while (i >= 2 && text[i - 1] == '\n' &&
+                   (text[i - 2] == '\n' ||
+                    (text[i - 2] == '\r' && i >= 3 && text[i - 3] == '\n')))
+                i -= (text[i - 2] == '\r') ? 2 : 1;
+            return i;
+        }
+        if (top_level && strncmp(text + i, "packages:", 9) == 0) {
+            in_packages = 1;
+            *has_section = 1;
+        }
+        i = (eol < len) ? eol + 1 : eol;
+    }
+    return len;
+}
+
 static int cmd_add(const CliArgs *args) {
     if (!args->add_package) {
         EOS_ERROR("Usage: eos add <package-name>");
@@ -528,26 +561,66 @@ static int cmd_add(const CliArgs *args) {
 
     EOS_INFO("Adding package: %s", args->add_package);
 
-    /* Read existing config and append package */
-    FILE *fp = fopen(args->config_path, "a");
-    if (!fp) {
-        /* Config doesn't exist, create minimal one */
-        fp = fopen(args->config_path, "w");
-        if (!fp) {
-            EOS_ERROR("Cannot open %s for writing", args->config_path);
+    char entry[512];
+    int n = snprintf(entry, sizeof(entry),
+                     "  - name: %s\n"
+                     "    version: latest\n"
+                     "    build:\n"
+                     "      type: cmake\n", args->add_package);
+    if (n < 0 || (size_t)n >= sizeof(entry)) {
+        EOS_ERROR("Package name too long: %s", args->add_package);
+        return 1;
+    }
+
+    /* Read the existing config, if any, so the entry can go inside its
+     * packages section rather than after whatever section is last. */
+    char *text = NULL;
+    size_t len = 0;
+    FILE *fp = fopen(args->config_path, "rb");
+    if (fp) {
+        long size;
+        if (fseek(fp, 0, SEEK_END) != 0 || (size = ftell(fp)) < 0 ||
+            fseek(fp, 0, SEEK_SET) != 0) {
+            fclose(fp);
+            EOS_ERROR("Cannot read %s", args->config_path);
             return 1;
         }
+        text = (char *)malloc((size_t)size + 1);
+        if (!text) { fclose(fp); EOS_ERROR("Out of memory"); return 1; }
+        len = fread(text, 1, (size_t)size, fp);
+        fclose(fp);
+        text[len] = '\0';
+    }
+
+    fp = fopen(args->config_path, "wb");
+    if (!fp) {
+        free(text);
+        EOS_ERROR("Cannot open %s for writing", args->config_path);
+        return 1;
+    }
+
+    if (!text) {
+        /* Config doesn't exist, create minimal one */
         fprintf(fp, "project:\n");
         fprintf(fp, "  name: my-project\n");
         fprintf(fp, "  version: 0.1.0\n\n");
         fprintf(fp, "packages:\n");
+        fputs(entry, fp);
+    } else {
+        int has_section;
+        size_t at = add_insert_offset(text, len, &has_section);
+        fwrite(text, 1, at, fp);
+        if (at > 0 && text[at - 1] != '\n') fputc('\n', fp);
+        if (!has_section) fputs("\npackages:\n", fp);
+        fputs(entry, fp);
+        fwrite(text + at, 1, len - at, fp);
+        free(text);
     }
 
-    fprintf(fp, "  - name: %s\n", args->add_package);
-    fprintf(fp, "    version: latest\n");
-    fprintf(fp, "    build:\n");
-    fprintf(fp, "      type: cmake\n");
-    fclose(fp);
+    if (fclose(fp) != 0) {
+        EOS_ERROR("Cannot write %s", args->config_path);
+        return 1;
+    }
 
     EOS_INFO("Added %s to %s", args->add_package, args->config_path);
     return 0;
