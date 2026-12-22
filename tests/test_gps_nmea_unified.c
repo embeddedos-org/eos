@@ -137,7 +137,43 @@ static void test_gprmc_rejects_out_of_range_coordinates(void) {
     printf("[PASS] gps gprmc rejects out-of-range coordinates\n");
 }
 
+/* A coordinate without its hemisphere is not a position: an empty or
+ * unknown N/S or E/W field used to read as N or E, a fix up to the
+ * whole globe away from the receiver. */
+static void test_parsers_require_hemisphere(void) {
+    const char *gga[] = {
+        "$GPGGA,123519,4807.038,,01131.000,E,1,08,0.9,545.4,M,46.9,M,,",
+        "$GPGGA,123519,4807.038,N,01131.000,,1,08,0.9,545.4,M,46.9,M,,",
+        "$GPGGA,123519,4807.038,X,01131.000,E,1,08,0.9,545.4,M,46.9,M,,",
+        "$GPGGA,123519,4807.038,N,01131.000,N,1,08,0.9,545.4,M,46.9,M,,",
+    };
+    for (size_t i = 0; i < sizeof(gga) / sizeof(gga[0]); i++) {
+        eos_gps_data_t data = {0};
+        data.latitude = 12.5;
+        data.longitude = -34.5;
+        assert(eos_gps_parse_gga(gga[i], &data) == 0);
+        assert(!data.fix_valid);
+        assert(data.latitude == 12.5 && data.longitude == -34.5);
+    }
+    const char *rmc[] = {
+        "$GPRMC,092750.000,A,3746.4949,,12225.1644,W,0.00",
+        "$GPRMC,092750.000,A,3746.4949,N,12225.1644,,0.00",
+        "$GPRMC,092750.000,A,3746.4949,E,12225.1644,W,0.00",
+        "$GPRMC,092750.000,A,3746.4949,N,12225.1644,S,0.00",
+    };
+    for (size_t i = 0; i < sizeof(rmc) / sizeof(rmc[0]); i++) {
+        eos_gps_data_t data = {0};
+        data.latitude = 12.5;
+        data.longitude = -34.5;
+        assert(eos_gps_parse_gprmc(rmc[i], &data) == 0);
+        assert(!data.fix_valid);
+        assert(data.latitude == 12.5 && data.longitude == -34.5);
+    }
+    printf("[PASS] gps parsers require the hemisphere fields\n");
+}
+
 int main(void) {
+    test_parsers_require_hemisphere();
     test_gga_valid_fix();
     test_gga_invalid_fix();
     test_gga_rejects_wrong_sentence();
