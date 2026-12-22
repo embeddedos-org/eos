@@ -94,12 +94,18 @@ def parse_matrix(matrix_path: str) -> list[TraceabilityRow]:
     return rows
 
 
+def build_filename_index(root: str) -> set[str]:
+    """Index all filenames under the project root in a single traversal."""
+    indexed: set[str] = set()
+    for _, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d != ".git"]
+        indexed.update(filenames)
+    return indexed
+
+
 def find_file(root: str, filename: str) -> bool:
     """Search for a file anywhere under the project root."""
-    for dirpath, _, filenames in os.walk(root):
-        if filename in filenames:
-            return True
-    return False
+    return filename in build_filename_index(root)
 
 
 def extract_filenames(cell_value: str) -> list[str]:
@@ -134,12 +140,13 @@ def validate_references(
 ) -> ValidationResult:
     """Validate that all referenced files exist on disk."""
     result = ValidationResult()
+    known_files = build_filename_index(project_root)
 
     for row in rows:
         # Check source files
         source_files = extract_filenames(row.source_file)
         for sf in source_files:
-            if find_file(project_root, sf):
+            if sf in known_files:
                 result.valid_source_files.append((row.req_id, sf, row.line_number))
             else:
                 result.missing_source_files.append((row.req_id, sf, row.line_number))
@@ -153,7 +160,7 @@ def validate_references(
         # Check test files
         test_files = extract_filenames(row.test_case)
         for tf in test_files:
-            if find_file(project_root, tf):
+            if tf in known_files:
                 result.valid_test_files.append((row.req_id, tf, row.line_number))
             else:
                 result.missing_test_files.append((row.req_id, tf, row.line_number))

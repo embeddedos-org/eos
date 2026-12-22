@@ -179,21 +179,21 @@ static void sha512_transform(EosSha512 *ctx, const uint8_t *block) {
 void eos_sha512_update(EosSha512 *ctx, const void *data, size_t len) {
     if (!ctx || !data || len == 0) return;
     const uint8_t *p = (const uint8_t *)data;
-    size_t off = (size_t)(ctx->total % 128);
+    size_t off = (size_t)(ctx->total & 127u);
     ctx->total += len;
     while (len > 0) {
-        size_t n = 128 - off;
+        size_t n = 128u - off;
         if (n > len) n = len;
         memcpy(ctx->buf + off, p, n);
         p += n; len -= n; off += n;
-        if (off == 128) { sha512_transform(ctx, ctx->buf); off = 0; }
+        if (off == 128u) { sha512_transform(ctx, ctx->buf); off = 0; }
     }
 }
 
 void eos_sha512_final(EosSha512 *ctx, uint8_t digest[EOS_SHA512_DIGEST_SIZE]) {
     if (!ctx || !digest) return;
     uint64_t bits = ctx->total * 8;
-    size_t off = (size_t)(ctx->total % 128);
+    size_t off = (size_t)(ctx->total & 127u);
     ctx->buf[off++] = 0x80;
     if (off > 112) {
         memset(ctx->buf + off, 0, 128 - off);
@@ -217,7 +217,12 @@ void eos_sha512_final(EosSha512 *ctx, uint8_t digest[EOS_SHA512_DIGEST_SIZE]) {
 
 void eos_sha512_hex(const uint8_t digest[EOS_SHA512_DIGEST_SIZE],
                     char hex[EOS_SHA512_HEX_SIZE]) {
+    static const char digits[] = "0123456789abcdef";
     if (!digest || !hex) return;
-    for (int i=0;i<64;i++) sprintf(hex+i*2, "%02x", digest[i]);
+    for (int i = 0; i < 64; i++) {
+        uint8_t b = digest[i];
+        hex[i * 2]     = digits[b >> 4];
+        hex[i * 2 + 1] = digits[b & 0x0Fu];
+    }
     hex[128] = '\0';
 }

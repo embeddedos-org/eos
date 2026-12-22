@@ -118,9 +118,13 @@ void eos_sha256_final(EosSha256 *ctx, uint8_t digest[32]) {
 }
 
 void eos_sha256_hex(const uint8_t digest[32], char hex[65]) {
+    static const char digits[] = "0123456789abcdef";
     if (!digest || !hex) return;
-    for (int i = 0; i < 32; i++)
-        snprintf(hex + i * 2, 3, "%02x", digest[i]);
+    for (int i = 0; i < 32; i++) {
+        uint8_t b = digest[i];
+        hex[i * 2]     = digits[b >> 4];
+        hex[i * 2 + 1] = digits[b & 0x0Fu];
+    }
     hex[64] = '\0';
 }
 

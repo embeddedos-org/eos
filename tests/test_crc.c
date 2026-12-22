@@ -42,6 +42,13 @@ static void test_crc32_check_value(void) {
 static void test_crc64_check_value(void) {
     /* CRC-64/XZ. CRC-64/ECMA-182 would be 0x6c40df5f0b497347. */
     assert(eos_crc64(0, "123456789", 9) == 0x995dc9bbdf1939faULL);
+    uint64_t inc = eos_crc64(0, "1234", 4);
+    inc = eos_crc64(inc, "56789", 5);
+    assert(inc == 0x995dc9bbdf1939faULL);
+    assert(eos_crc64(0x12345678ULL, "", 0) == 0x12345678ULL);
+    assert(eos_crc64(0x12345678ULL, NULL, 4) == 0x12345678ULL);
+    assert(eos_crc32(0x12345678U, "", 0) == 0x12345678U);
+    assert(eos_crc32(0x12345678U, NULL, 4) == 0x12345678U);
     printf("[PASS] crc64 check value\n");
 }
 

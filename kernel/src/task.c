@@ -89,6 +89,8 @@ typedef struct {
 } swtimer_t;
 
 static swtimer_t g_timers[EOS_MAX_TIMERS];
+static int g_wake_armed_count = 0;
+static int g_active_timer_count = 0;
 
 /* ============================================================
  * Stack Allocation
@@ -120,16 +122,15 @@ static int find_next_task(void)
 {
     int best = -1;
     uint8_t best_prio = 255;
-    int start = (g_current + 1) % EOS_MAX_TASKS;
+    int idx = (g_current + 1 < EOS_MAX_TASKS) ? (g_current + 1) : 0;
 
     for (int i = 0; i < EOS_MAX_TASKS; i++) {
-        int idx = (start + i) % EOS_MAX_TASKS;
         eos_task_t *t = &g_tasks[idx];
-        if (t->state != EOS_TASK_READY) continue;
-        if (t->priority < best_prio) {
+        if (t->state == EOS_TASK_READY && t->priority < best_prio) {
             best_prio = t->priority;
             best = idx;
         }
+        if (++idx == EOS_MAX_TASKS) idx = 0;
     }
     return best;
 }
@@ -154,6 +155,11 @@ void eos_schedule(void)
         if (g_tasks[g_current].stack_base[0] != EOS_STACK_CANARY) {
             /* Stack overflow detected! */
             /* In production: trigger fault handler or reboot */
+            if (g_tasks[g_current].wake_armed) {
+                g_tasks[g_current].wake_armed = 0;
+                g_tasks[g_current].wake_tick = 0;
+                if (g_wake_armed_count > 0) g_wake_armed_count--;
+            }
             g_tasks[g_current].state = EOS_TASK_DELETED;
         }
     }
@@ -172,15 +178,21 @@ void eos_schedule(void)
  */
 void eos_task_wake_check(uint32_t current_tick)
 {
-    for (int i = 0; i < EOS_MAX_TASKS; i++) {
+    if (g_wake_armed_count <= 0) return;
+
+    int remaining = g_wake_armed_count;
+    for (int i = 0; i < EOS_MAX_TASKS && remaining > 0; i++) {
         eos_task_t *t = &g_tasks[i];
+        if (!t->wake_armed) continue;
+        remaining--;
         /* wake_armed, not wake_tick > 0: a deadline of 0 is valid when
          * g_tick + timeout wraps. WAIT_FOREVER leaves wake_armed clear. */
-        if (t->state == EOS_TASK_BLOCKED && t->wake_armed &&
+        if (t->state == EOS_TASK_BLOCKED &&
             tick_expired(current_tick, t->wake_tick)) {
             t->state = EOS_TASK_READY;
             t->wake_armed = 0;
             t->wake_tick = 0;
+            g_wake_armed_count--;
         }
     }
 }
@@ -224,6 +236,8 @@ int eos_kernel_init(void)
     g_stack_pool_offset = 0;
     g_current_sp = NULL;
     g_next_sp = NULL;
+    g_wake_armed_count = 0;
+    g_active_timer_count = 0;
 
     /* Create idle task at lowest priority */
     eos_task_t *idle = &g_tasks[0];
@@ -327,6 +341,11 @@ int eos_task_delete(eos_task_handle_t h)
     if (h >= EOS_MAX_TASKS) return EOS_KERN_INVALID;
     if (g_tasks[h].state == EOS_TASK_DELETED || g_tasks[h].entry == NULL)
         return EOS_KERN_INVALID;
+    if (g_tasks[h].wake_armed) {
+        g_tasks[h].wake_armed = 0;
+        g_tasks[h].wake_tick = 0;
+        if (g_wake_armed_count > 0) g_wake_armed_count--;
+    }
     g_tasks[h].state = EOS_TASK_DELETED;
     g_tasks[h].entry = NULL;
     g_task_count--;
@@ -369,7 +388,10 @@ void eos_task_delay_ms(uint32_t ms)
     if (g_current >= 0) {
         uint32_t crit = eos_port_enter_critical();
         g_tasks[g_current].wake_tick = g_tick + ms;
-        g_tasks[g_current].wake_armed = 1;
+        if (!g_tasks[g_current].wake_armed) {
+            g_tasks[g_current].wake_armed = 1;
+            g_wake_armed_count++;
+        }
         g_tasks[g_current].state = EOS_TASK_BLOCKED;
         eos_port_exit_critical(crit);
         eos_port_yield();
@@ -436,14 +458,20 @@ int eos_swtimer_start(eos_swtimer_handle_t h)
 {
     if (h >= EOS_MAX_TIMERS || !g_timers[h].in_use) return EOS_KERN_INVALID;
     g_timers[h].next_tick = g_tick + g_timers[h].period_ticks;
-    g_timers[h].active = 1;
+    if (!g_timers[h].active) {
+        g_timers[h].active = 1;
+        g_active_timer_count++;
+    }
     return EOS_KERN_OK;
 }
 
 int eos_swtimer_stop(eos_swtimer_handle_t h)
 {
     if (h >= EOS_MAX_TIMERS || !g_timers[h].in_use) return EOS_KERN_INVALID;
-    g_timers[h].active = 0;
+    if (g_timers[h].active) {
+        g_timers[h].active = 0;
+        if (g_active_timer_count > 0) g_active_timer_count--;
+    }
     return EOS_KERN_OK;
 }
 
@@ -457,6 +485,9 @@ int eos_swtimer_reset(eos_swtimer_handle_t h)
 int eos_swtimer_delete(eos_swtimer_handle_t h)
 {
     if (h >= EOS_MAX_TIMERS || !g_timers[h].in_use) return EOS_KERN_INVALID;
+    if (g_timers[h].active && g_active_timer_count > 0) {
+        g_active_timer_count--;
+    }
     g_timers[h].in_use = 0;
     g_timers[h].active = 0;
     return EOS_KERN_OK;
@@ -467,15 +498,22 @@ int eos_swtimer_delete(eos_swtimer_handle_t h)
  */
 void eos_swtimer_tick(uint32_t current_tick)
 {
-    for (int i = 0; i < EOS_MAX_TIMERS; i++) {
+    if (g_active_timer_count <= 0) return;
+
+    int remaining = g_active_timer_count;
+    for (int i = 0; i < EOS_MAX_TIMERS && remaining > 0; i++) {
         swtimer_t *t = &g_timers[i];
         if (!t->in_use || !t->active) continue;
+        remaining--;
         if (tick_expired(current_tick, t->next_tick)) {
             t->callback((eos_swtimer_handle_t)i, t->ctx);
-            if (t->auto_reload) {
-                t->next_tick = current_tick + t->period_ticks;
-            } else {
-                t->active = 0;
+            if (t->active) {
+                if (t->auto_reload) {
+                    t->next_tick = current_tick + t->period_ticks;
+                } else {
+                    t->active = 0;
+                    if (g_active_timer_count > 0) g_active_timer_count--;
+                }
             }
         }
     }
@@ -508,10 +546,16 @@ void eos_task_block_with_timeout(eos_task_handle_t h, uint32_t timeout_ms)
     g_tasks[h].state = EOS_TASK_BLOCKED;
     if (timeout_ms == EOS_WAIT_FOREVER) {
         g_tasks[h].wake_tick = 0;
-        g_tasks[h].wake_armed = 0;  /* Never auto-wake */
+        if (g_tasks[h].wake_armed) {
+            g_tasks[h].wake_armed = 0;  /* Never auto-wake */
+            if (g_wake_armed_count > 0) g_wake_armed_count--;
+        }
     } else {
         g_tasks[h].wake_tick = g_tick + timeout_ms;
-        g_tasks[h].wake_armed = 1;
+        if (!g_tasks[h].wake_armed) {
+            g_tasks[h].wake_armed = 1;
+            g_wake_armed_count++;
+        }
     }
 }
 
@@ -520,7 +564,10 @@ void eos_task_unblock(eos_task_handle_t h)
     if (h >= EOS_MAX_TASKS) return;
     g_tasks[h].state = EOS_TASK_READY;
     g_tasks[h].wake_tick = 0;
-    g_tasks[h].wake_armed = 0;
+    if (g_tasks[h].wake_armed) {
+        g_tasks[h].wake_armed = 0;
+        if (g_wake_armed_count > 0) g_wake_armed_count--;
+    }
 }
 
 /* ============================================================

@@ -90,6 +90,30 @@ void eos_aes_init(EosAesCtx *ctx, const uint8_t *key, int key_bits) {
     }
 }
 
+static inline uint8_t xtime(uint8_t x) {
+    return (uint8_t)(((uint8_t)(x << 1)) ^ (uint8_t)(((x >> 7) & 1u) * 0x1bu));
+}
+
+static inline void add_round_key(uint8_t s[16], const uint32_t *rk) {
+    for (int c = 0; c < 4; c++) {
+        uint32_t k = rk[c];
+        int i = c * 4;
+        s[i]     ^= (uint8_t)(k >> 24);
+        s[i + 1] ^= (uint8_t)(k >> 16);
+        s[i + 2] ^= (uint8_t)(k >> 8);
+        s[i + 3] ^= (uint8_t)k;
+    }
+}
+
+static inline void mix_column(uint8_t s[4]) {
+    uint8_t a0 = s[0], a1 = s[1], a2 = s[2], a3 = s[3];
+    uint8_t r0 = (uint8_t)(a0 ^ a1 ^ a2 ^ a3);
+    s[0] = (uint8_t)(a0 ^ xtime((uint8_t)(a0 ^ a1)) ^ r0);
+    s[1] = (uint8_t)(a1 ^ xtime((uint8_t)(a1 ^ a2)) ^ r0);
+    s[2] = (uint8_t)(a2 ^ xtime((uint8_t)(a2 ^ a3)) ^ r0);
+    s[3] = (uint8_t)(a3 ^ xtime((uint8_t)(a3 ^ a0)) ^ r0);
+}
+
 void eos_aes_encrypt_block(const EosAesCtx *ctx,
                            const uint8_t in[16], uint8_t out[16]) {
     if (!ctx || !in || !out || ctx->nr == 0) return;
@@ -97,40 +121,25 @@ void eos_aes_encrypt_block(const EosAesCtx *ctx,
     uint8_t s[16];
     memcpy(s, in, 16);
 
-    /* AddRoundKey */
-    for (int i=0;i<16;i++) s[i] ^= (uint8_t)(ctx->rk[i/4] >> (24-8*(i%4)));
+    add_round_key(s, ctx->rk);
 
-    for (int r=1;r<=ctx->nr;r++) {
+    for (int r = 1; r <= ctx->nr; r++) {
         uint8_t t[16];
-        /* SubBytes */
-        for (int i=0;i<16;i++) t[i] = sbox[s[i]];
-
-        /* ShiftRows */
-        s[0]=t[0];s[1]=t[5];s[2]=t[10];s[3]=t[15];
-        s[4]=t[4];s[5]=t[9];s[6]=t[14];s[7]=t[3];
-        s[8]=t[8];s[9]=t[13];s[10]=t[2];s[11]=t[7];
-        s[12]=t[12];s[13]=t[1];s[14]=t[6];s[15]=t[11];
+        /* Fused SubBytes + ShiftRows */
+        t[0]  = sbox[s[0]];  t[1]  = sbox[s[5]];  t[2]  = sbox[s[10]]; t[3]  = sbox[s[15]];
+        t[4]  = sbox[s[4]];  t[5]  = sbox[s[9]];  t[6]  = sbox[s[14]]; t[7]  = sbox[s[3]];
+        t[8]  = sbox[s[8]];  t[9]  = sbox[s[13]]; t[10] = sbox[s[2]];  t[11] = sbox[s[7]];
+        t[12] = sbox[s[12]]; t[13] = sbox[s[1]];  t[14] = sbox[s[6]];  t[15] = sbox[s[11]];
 
         /* MixColumns (skip on last round) */
         if (r < ctx->nr) {
-            for (int c=0;c<4;c++) {
-                int i=c*4;
-                uint8_t a0=s[i],a1=s[i+1],a2=s[i+2],a3=s[i+3];
-                uint8_t r0=(uint8_t)(a0^a1^a2^a3);
-                uint8_t t0,t1,t2,t3;
-                t0=a0^a1; t0=((t0<<1)^((t0&0x80)?0x1b:0));
-                t1=a1^a2; t1=((t1<<1)^((t1&0x80)?0x1b:0));
-                t2=a2^a3; t2=((t2<<1)^((t2&0x80)?0x1b:0));
-                t3=a3^a0; t3=((t3<<1)^((t3&0x80)?0x1b:0));
-                s[i]  =a0^t0^r0;
-                s[i+1]=a1^t1^r0;
-                s[i+2]=a2^t2^r0;
-                s[i+3]=a3^t3^r0;
+            for (int c = 0; c < 4; c++) {
+                mix_column(&t[c * 4]);
             }
         }
 
-        /* AddRoundKey */
-        for (int i=0;i<16;i++) s[i] ^= (uint8_t)(ctx->rk[r*4+i/4] >> (24-8*(i%4)));
+        add_round_key(t, &ctx->rk[r * 4]);
+        memcpy(s, t, 16);
     }
     memcpy(out, s, 16);
 }
@@ -142,56 +151,32 @@ void eos_aes_decrypt_block(const EosAesCtx *ctx,
     uint8_t s[16];
     memcpy(s, in, 16);
 
-    /* AddRoundKey (last round key) */
-    for (int i=0;i<16;i++) s[i] ^= (uint8_t)(ctx->rk[ctx->nr*4+i/4] >> (24-8*(i%4)));
+    add_round_key(s, &ctx->rk[ctx->nr * 4]);
 
-    for (int r=ctx->nr-1;r>=0;r--) {
-        /* InvShiftRows */
+    for (int r = ctx->nr - 1; r >= 0; r--) {
         uint8_t t[16];
-        t[0]=s[0];t[5]=s[1];t[10]=s[2];t[15]=s[3];
-        t[4]=s[4];t[9]=s[5];t[14]=s[6];t[3]=s[7];
-        t[8]=s[8];t[13]=s[9];t[2]=s[10];t[7]=s[11];
-        t[12]=s[12];t[1]=s[13];t[6]=s[14];t[11]=s[15];
+        /* Fused InvShiftRows + InvSubBytes */
+        t[0]  = rsbox[s[0]];  t[5]  = rsbox[s[1]];  t[10] = rsbox[s[2]];  t[15] = rsbox[s[3]];
+        t[4]  = rsbox[s[4]];  t[9]  = rsbox[s[5]];  t[14] = rsbox[s[6]];  t[3]  = rsbox[s[7]];
+        t[8]  = rsbox[s[8]];  t[13] = rsbox[s[9]];  t[2]  = rsbox[s[10]]; t[7]  = rsbox[s[11]];
+        t[12] = rsbox[s[12]]; t[1]  = rsbox[s[13]]; t[6]  = rsbox[s[14]]; t[11] = rsbox[s[15]];
 
-        /* InvSubBytes */
-        for (int i=0;i<16;i++) s[i] = rsbox[t[i]];
+        add_round_key(t, &ctx->rk[r * 4]);
 
-        /* AddRoundKey */
-        for (int i=0;i<16;i++) s[i] ^= (uint8_t)(ctx->rk[r*4+i/4] >> (24-8*(i%4)));
-
-        /* InvMixColumns (skip on round 0) */
+        /* InvMixColumns via GF(2^8) preprocessing + MixColumns (skip on round 0) */
         if (r > 0) {
             for (int c = 0; c < 4; c++) {
                 int ii = c * 4;
-                uint8_t a0 = s[ii], a1 = s[ii+1], a2 = s[ii+2], a3 = s[ii+3];
-
-                /* xtime: multiply by 2 in GF(2^8) */
-                #define XT(x) ((uint8_t)(((x)<<1) ^ (((x)&0x80) ? 0x1b : 0)))
-
-                /* Multiply by n in GF(2^8) using xtime */
-                #define MUL2(x) XT(x)
-                #define MUL4(x) XT(XT(x))
-                #define MUL8(x) XT(XT(XT(x)))
-                #define MUL9(x)  ((uint8_t)(MUL8(x) ^ (x)))
-                #define MUL11(x) ((uint8_t)(MUL8(x) ^ MUL2(x) ^ (x)))
-                #define MUL13(x) ((uint8_t)(MUL8(x) ^ MUL4(x) ^ (x)))
-                #define MUL14(x) ((uint8_t)(MUL8(x) ^ MUL4(x) ^ MUL2(x)))
-
-                s[ii]   = (uint8_t)(MUL14(a0) ^ MUL11(a1) ^ MUL13(a2) ^ MUL9(a3));
-                s[ii+1] = (uint8_t)(MUL9(a0)  ^ MUL14(a1) ^ MUL11(a2) ^ MUL13(a3));
-                s[ii+2] = (uint8_t)(MUL13(a0) ^ MUL9(a1)  ^ MUL14(a2) ^ MUL11(a3));
-                s[ii+3] = (uint8_t)(MUL11(a0) ^ MUL13(a1) ^ MUL9(a2)  ^ MUL14(a3));
-
-                #undef XT
-                #undef MUL2
-                #undef MUL4
-                #undef MUL8
-                #undef MUL9
-                #undef MUL11
-                #undef MUL13
-                #undef MUL14
+                uint8_t u = xtime(xtime((uint8_t)(t[ii] ^ t[ii + 2])));
+                uint8_t v = xtime(xtime((uint8_t)(t[ii + 1] ^ t[ii + 3])));
+                t[ii]     ^= u;
+                t[ii + 1] ^= v;
+                t[ii + 2] ^= u;
+                t[ii + 3] ^= v;
+                mix_column(&t[ii]);
             }
         }
+        memcpy(s, t, 16);
     }
     memcpy(out, s, 16);
 }
