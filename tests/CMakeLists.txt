@@ -667,6 +667,31 @@ if(TARGET eos)
     )
 endif()
 
+# --- eos_cli_bad_option: a mistyped or incomplete option stops the CLI ---
+# parse_args() used to drop any option it did not know, so `eos build
+# --dry-rnu` ran a real build, and `-j abc` or a trailing `-c` was ignored.
+# Each case must be refused before any config is read: run in an empty
+# directory, reaching cmd_*() would log "Failed to load config".
+if(TARGET eos)
+    set(_eos_cli_bad_dir ${CMAKE_CURRENT_BINARY_DIR}/eos_cli_bad_option)
+    file(MAKE_DIRECTORY ${_eos_cli_bad_dir})
+    foreach(_case
+            "unknown|build;--dry-rnu|Unknown option: --dry-rnu"
+            "jobs_nan|build;-j;abc|needs a positive number, not 'abc'"
+            "jobs_missing|build;-j|Option -j needs a number"
+            "config_missing|info;-c|Option -c needs a file")
+        string(REPLACE "|" ";" _parts "${_case}")
+        list(GET _parts 0 _name)
+        list(GET _parts -1 _expect)
+        list(REMOVE_AT _parts 0 -1)
+        add_test(NAME eos_cli_bad_option_${_name} COMMAND eos ${_parts}
+                 WORKING_DIRECTORY ${_eos_cli_bad_dir})
+        set_tests_properties(eos_cli_bad_option_${_name} PROPERTIES
+            PASS_REGULAR_EXPRESSION "${_expect}"
+            FAIL_REGULAR_EXPRESSION "Failed to load config")
+    endforeach()
+endif()
+
 # --- eos_include_guards: no two headers share an include guard ---
 # Three guards were each used by two headers (#260), so whichever header of a
 # pair was included first silently suppressed the other. Pure CMake script:
