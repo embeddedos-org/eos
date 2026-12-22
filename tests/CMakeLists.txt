@@ -511,6 +511,15 @@ add_executable(test_crypto_failclosed test_crypto_failclosed.c)
 target_link_libraries(test_crypto_failclosed PRIVATE eos_crypto)
 add_test(NAME test_crypto_failclosed COMMAND test_crypto_failclosed)
 
+# --- test_crypto_stub_rsa: stub RSA bounds with EOS_ALLOW_STUB_CRYPTO ---
+# #includes services/crypto/src/rsa_ecc_sha512.c with the opt-in defined, so
+# the placeholder bodies are exercised without changing how eos_crypto (which
+# refuses them) is built. Only crypto.h is needed from eos_crypto.
+add_executable(test_crypto_stub_rsa test_crypto_stub_rsa.c)
+target_include_directories(test_crypto_stub_rsa PRIVATE
+    ${EoS_SOURCE_DIR}/services/crypto/include)
+add_test(NAME test_crypto_stub_rsa COMMAND test_crypto_stub_rsa)
+
 add_executable(test_crc test_crc.c)
 target_link_libraries(test_crc PRIVATE eos_crypto)
 add_test(NAME test_crc COMMAND test_crc)
