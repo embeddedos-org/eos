@@ -61,7 +61,13 @@ int eos_motor_ctrl_set_position(uint8_t id, int32_t pos) {
 
 int eos_motor_ctrl_move_relative(uint8_t id, int32_t delta) {
     if (!g_init || id >= EOS_MOTOR_CTRL_MAX || !g_m[id].in_use) return -1;
-    g_m[id].status.target_position += delta; g_m[id].status.in_motion = true;
+    /* Refuse a move whose target does not fit int32_t: the sum would
+     * overflow (undefined behaviour), in practice wrapping the target to
+     * the opposite end of the travel range. */
+    int32_t cur = g_m[id].status.target_position;
+    if ((delta > 0 && cur > INT32_MAX - delta) ||
+        (delta < 0 && cur < INT32_MIN - delta)) return -1;
+    g_m[id].status.target_position = cur + delta; g_m[id].status.in_motion = true;
     return 0;
 }
 

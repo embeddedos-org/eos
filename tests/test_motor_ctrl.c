@@ -78,6 +78,40 @@ static void test_motor_move_relative(void) {
     eos_motor_ctrl_deinit();
     PASS("motor move relative");
 }
+/* A relative move past either end of int32_t used to overflow
+ * target_position -- undefined behaviour that in practice wrapped the
+ * target to the far side of the travel range. It is refused, and the
+ * target the motor already had is kept. */
+static void test_motor_move_relative_refuses_overflow(void) {
+    eos_motor_ctrl_init();
+    eos_motor_ctrl_config_t cfg = {0};
+    cfg.motor_id = 0;
+    cfg.encoder_cpr = 1024;
+    cfg.control_rate_hz = 100;
+    eos_motor_ctrl_configure(&cfg);
+    eos_motor_ctrl_status_t st;
+
+    assert(eos_motor_ctrl_set_position(0, INT32_MAX - 10) == 0);
+    assert(eos_motor_ctrl_move_relative(0, 100) == -1);
+    assert(eos_motor_ctrl_get_status(0, &st) == 0);
+    assert(st.target_position == INT32_MAX - 10);
+
+    assert(eos_motor_ctrl_set_position(0, INT32_MIN + 10) == 0);
+    assert(eos_motor_ctrl_move_relative(0, -100) == -1);
+    assert(eos_motor_ctrl_get_status(0, &st) == 0);
+    assert(st.target_position == INT32_MIN + 10);
+
+    /* Up to the limits is still a valid move. */
+    assert(eos_motor_ctrl_move_relative(0, -10) == 0);
+    assert(eos_motor_ctrl_get_status(0, &st) == 0);
+    assert(st.target_position == INT32_MIN);
+    assert(eos_motor_ctrl_set_position(0, INT32_MAX - 10) == 0);
+    assert(eos_motor_ctrl_move_relative(0, 10) == 0);
+    assert(eos_motor_ctrl_get_status(0, &st) == 0);
+    assert(st.target_position == INT32_MAX);
+    eos_motor_ctrl_deinit();
+    PASS("motor move relative refuses int32 overflow");
+}
 static void test_motor_stop(void) {
     eos_motor_ctrl_init();
     eos_motor_ctrl_config_t cfg = {0};
@@ -254,6 +288,7 @@ int main(void) {
     test_motor_set_speed();
     test_motor_set_position();
     test_motor_move_relative();
+    test_motor_move_relative_refuses_overflow();
     test_motor_stop();
     test_motor_emergency_stop();
     test_motor_reset_position();
