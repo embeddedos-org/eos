@@ -44,10 +44,20 @@ def project_version() -> str:
     return match.group(1) if match else "0.0.0"
 
 
+def release_version(fields: dict[str, str]) -> str:
+    """The upstream release, or "" for an untagged import.
+
+    third_party/README.md has `version: none` mark an untagged revision; that
+    is not a version, and the revision has to identify the code instead.
+    """
+    version = fields.get("version", "")
+    return "" if version.lower() == "none" else version
+
+
 def purl(fields: dict[str, str]) -> str:
     """Best-effort package URL. Generic type keeps it honest for source imports."""
     name = fields.get("name", "unknown")
-    version = fields.get("version", "")
+    version = release_version(fields)
     repository = fields.get("repository", "")
     revision = fields.get("revision", "")
     qualifiers = []
@@ -75,7 +85,7 @@ def component(fields: dict[str, str]) -> dict:
         "type": _TYPE_BY_KIND.get(kind, "library"),
         "bom-ref": purl(fields),
         "name": fields.get("name", "unknown"),
-        "version": fields.get("version", "") or fields.get("revision", "")[:12],
+        "version": release_version(fields) or fields.get("revision", "")[:12],
         "purl": purl(fields),
         "scope": "required" if fields.get("linked", "").lower() == "yes" else "optional",
         "description": fields.get("purpose", ""),
