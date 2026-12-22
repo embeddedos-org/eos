@@ -62,6 +62,19 @@ TEST(test_secureboot_null_paths) {
     ASSERT(eos_secureboot_verify_image(NULL, "img", "sig", "key") == -1);
 }
 
+/* The same for signing: eos_firmware_sign() copied all three paths with
+ * strncpy() before looking at any of them, so a NULL path -- or a NULL
+ * result struct, via memset() -- crashed instead of returning -1. */
+TEST(test_firmware_sign_null_args) {
+    EosSignedFirmware sf;
+    ASSERT(eos_firmware_sign(NULL, "fw", "key", "out") == -1);
+    ASSERT(eos_firmware_sign(&sf, NULL, "key", "out") == -1);
+    ASSERT(sf.signed_ok == 0);
+    ASSERT(eos_firmware_sign(&sf, "fw", NULL, "out") == -1);
+    ASSERT(eos_firmware_sign(&sf, "fw", "key", NULL) == -1);
+    ASSERT(sf.signed_ok == 0);
+}
+
 TEST(test_secureboot_dump_null) {
     eos_secureboot_dump(NULL);
     ASSERT(1);
@@ -212,6 +225,7 @@ int main(void) {
     run_test_secureboot_init();
     run_test_secureboot_null_paths();
     run_test_secureboot_dump_null();
+    run_test_firmware_sign_null_args();
     run_test_keystore_add_find();
     run_test_keystore_rejects_overlong_id();
     run_test_keystore_not_found();
@@ -222,7 +236,7 @@ int main(void) {
     run_test_acl_last_match_wins();
     run_test_acl_rejects_overlong_fields();
     run_test_acl_overlong_allow_does_not_grant_prefix();
-    tests_run = 13;
+    tests_run = 14;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
