@@ -180,6 +180,36 @@ static void test_zephyr_install_copies_elf_fallback(void) {
     assert(file_exists(expected));
 }
 
+/* With no "board" option, zephyr_configure falls back to a plain CMake
+ * configure for the host board. It named native_posix, which Zephyr 4.0
+ * deprecated in favour of native_sim and has since removed, so the
+ * fallback configure failed on a current Zephyr. A stand-in project
+ * records the BOARD it was configured with before anything else can fail. */
+static void test_zephyr_configure_falls_back_to_native_sim(void) {
+    static EosPackage pkg;
+    EosBackend b;
+    char src[1024], build[1024], path[1100], board[64] = "";
+
+    join(src, sizeof(src), g_root, "zephyr-fallback-src");
+    join(build, sizeof(build), g_root, "zephyr-fallback-build");
+    join(path, sizeof(path), src, "CMakeLists.txt");
+    write_file(path,
+               "cmake_minimum_required(VERSION 3.10)\n"
+               "file(WRITE \"${CMAKE_BINARY_DIR}/eos-board.txt\" \"${BOARD}\")\n"
+               "project(eos_zephyr_fallback_probe NONE)\n");
+
+    memset(&pkg, 0, sizeof(pkg));
+    eos_backend_zephyr_init(&b);
+    (void)b.configure(&b, src, build, NULL, &pkg);   /* Ninja may be absent */
+
+    join(path, sizeof(path), build, "eos-board.txt");
+    FILE *f = fopen(path, "r");
+    assert(f != NULL);
+    assert(fgets(board, sizeof(board), f) != NULL);
+    fclose(f);
+    assert(strcmp(board, "native_sim") == 0);
+}
+
 #ifndef _WIN32
 /* zephyr_build must hand the job count to the build tool. Arguments after
  * "--" are CMake options to west, so "west build -d <dir> -- -j4" re-ran
@@ -360,6 +390,7 @@ int main(void) {
     TEST(test_cargo_install_copies_executables);
     TEST(test_zephyr_install_missing_artifacts);
     TEST(test_zephyr_install_copies_elf_fallback);
+    TEST(test_zephyr_configure_falls_back_to_native_sim);
 #ifndef _WIN32
     TEST(test_zephyr_build_passes_jobs_to_build_tool);
 #endif
