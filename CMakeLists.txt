@@ -33,6 +33,13 @@ set(EOS_PRODUCT "" CACHE STRING "Target product profile (robot|vacuum|industrial
 # Product Configuration
 # ====================================================================
 if(EOS_PRODUCT)
+    # A name with no products/<name>.h (a typo, or a profile that was never
+    # written) would only define EOS_PRODUCT_<NAME>, which eos_config.h does
+    # not map to anything: the build would succeed with every feature off.
+    if(NOT EXISTS "${EoS_SOURCE_DIR}/products/${EOS_PRODUCT}.h")
+        message(FATAL_ERROR
+            "EOS_PRODUCT=${EOS_PRODUCT}: no profile products/${EOS_PRODUCT}.h")
+    endif()
     string(TOUPPER "${EOS_PRODUCT}" EOS_PRODUCT_UPPER)
     add_compile_definitions(EOS_PRODUCT_${EOS_PRODUCT_UPPER})
     message(STATUS "  Product: ${EOS_PRODUCT}")
