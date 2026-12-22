@@ -111,7 +111,10 @@ int pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex) {
 }
 
 int pthread_cond_signal(pthread_cond_t *cond) {
-    if (!cond || !cond->initialized) return EINVAL;
+    if (!cond) return EINVAL;
+    /* Still as PTHREAD_COND_INITIALIZER left it: nobody has waited (a wait
+     * creates it), so there is no one to wake. */
+    if (!cond->initialized) return 0;
 
     eos_irq_disable();
     if (cond->waiters > 0) {
@@ -125,7 +128,8 @@ int pthread_cond_signal(pthread_cond_t *cond) {
 }
 
 int pthread_cond_broadcast(pthread_cond_t *cond) {
-    if (!cond || !cond->initialized) return EINVAL;
+    if (!cond) return EINVAL;
+    if (!cond->initialized) return 0;   /* as in pthread_cond_signal() */
 
     eos_irq_disable();
     uint32_t n = cond->waiters;
@@ -179,8 +183,17 @@ int pthread_rwlock_destroy(pthread_rwlock_t *rwlock) {
     return 0;
 }
 
+/* PTHREAD_RWLOCK_INITIALIZER leaves the lock uncreated; create it on first
+ * use, as pthread_mutex_lock() does for PTHREAD_MUTEX_INITIALIZER. */
+static int rwlock_init_if_static(pthread_rwlock_t *rwlock) {
+    if (rwlock->initialized) return 0;
+    return pthread_rwlock_init(rwlock, NULL);
+}
+
 int pthread_rwlock_rdlock(pthread_rwlock_t *rwlock) {
-    if (!rwlock || !rwlock->initialized) return EINVAL;
+    if (!rwlock) return EINVAL;
+    int irc = rwlock_init_if_static(rwlock);
+    if (irc != 0) return irc;
     /* Acquire one reader slot */
     int rc = eos_sem_wait(rwlock->reader_sem, EOS_WAIT_FOREVER);
     if (rc != EOS_KERN_OK) return EINVAL;
@@ -192,7 +205,9 @@ int pthread_rwlock_rdlock(pthread_rwlock_t *rwlock) {
 }
 
 int pthread_rwlock_wrlock(pthread_rwlock_t *rwlock) {
-    if (!rwlock || !rwlock->initialized) return EINVAL;
+    if (!rwlock) return EINVAL;
+    int irc = rwlock_init_if_static(rwlock);
+    if (irc != 0) return irc;
 
     /* Exclusive: acquire writer mutex first */
     if (eos_mutex_lock(rwlock->writer_mutex, EOS_WAIT_FOREVER) != EOS_KERN_OK)
