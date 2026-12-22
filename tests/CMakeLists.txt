@@ -645,6 +645,17 @@ if(TARGET eos)
     )
 endif()
 
+# --- eos_cli_add_section: eos add writes into the packages section ---
+# The entry used to be appended at the end of the file, under whatever
+# section came last, so eos info never loaded it.
+if(TARGET eos)
+    add_test(NAME eos_cli_add_section
+        COMMAND ${CMAKE_COMMAND}
+            -DEOS=$<TARGET_FILE:eos>
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/eos_cli_add_section
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/check_cli_add_section.cmake)
+endif()
+
 # --- eos_include_guards: no two headers share an include guard ---
 # Three guards were each used by two headers (#260), so whichever header of a
 # pair was included first silently suppressed the other. Pure CMake script:
