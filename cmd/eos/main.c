@@ -2,6 +2,8 @@
 // Copyright (c) 2026 EoS Project
 // ISO/IEC 25000 | ISO/IEC/IEEE 15288:2023
 
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -150,7 +152,11 @@ typedef struct {
     int no_docs;
 } CliArgs;
 
-static void parse_args(CliArgs *args, int argc, char **argv) {
+/* Returns 0, or -1 after reporting an option it does not know or one whose
+ * value is missing or malformed: a mistyped option (`--dry-rnu`) must not be
+ * dropped, or the command runs without it -- a real build instead of a dry
+ * run. */
+static int parse_args(CliArgs *args, int argc, char **argv) {
     memset(args, 0, sizeof(*args));
     args->config_path = DEFAULT_CONFIG;
     args->jobs = 4;
@@ -176,13 +182,34 @@ static void parse_args(CliArgs *args, int argc, char **argv) {
             args->no_docs = 1;
         } else if (strcmp(argv[i], "--help") == 0) {
             args->show_help = 1;
-        } else if ((strcmp(argv[i], "-c") == 0 || strcmp(argv[i], "--config") == 0) && i + 1 < argc) {
+        } else if (strcmp(argv[i], "-c") == 0 || strcmp(argv[i], "--config") == 0) {
+            if (i + 1 >= argc) {
+                EOS_ERROR("Option %s needs a file", argv[i]);
+                return -1;
+            }
             args->config_path = argv[++i];
-        } else if ((strcmp(argv[i], "-j") == 0 || strcmp(argv[i], "--jobs") == 0) && i + 1 < argc) {
-            args->jobs = atoi(argv[++i]);
-            if (args->jobs < 1) args->jobs = 1;
+        } else if (strcmp(argv[i], "-j") == 0 || strcmp(argv[i], "--jobs") == 0) {
+            char *end = NULL;
+            long jobs;
+            if (i + 1 >= argc) {
+                EOS_ERROR("Option %s needs a number", argv[i]);
+                return -1;
+            }
+            errno = 0;
+            jobs = strtol(argv[i + 1], &end, 10);
+            if (end == argv[i + 1] || *end != '\0' || errno == ERANGE ||
+                jobs < 1 || jobs > INT_MAX) {
+                EOS_ERROR("Option %s needs a positive number, not '%s'", argv[i], argv[i + 1]);
+                return -1;
+            }
+            args->jobs = (int)jobs;
+            i++;
+        } else if (argv[i][0] == '-') {
+            EOS_ERROR("Unknown option: %s", argv[i]);
+            return -1;
         }
     }
+    return 0;
 }
 
 static void init_backends(void) {
@@ -651,7 +678,10 @@ static int cmd_clean(const CliArgs *args) {
 
 int main(int argc, char **argv) {
     CliArgs args;
-    parse_args(&args, argc, argv);
+    if (parse_args(&args, argc, argv) != 0) {
+        print_usage();
+        return 1;
+    }
 
     if (args.verbose) {
         eos_log_set_level(EOS_LOG_DEBUG);
