@@ -56,11 +56,12 @@ static EosResult meson_install(EosBackend *self, const char *build_dir,
     (void)self;
     EosShellCmd cmd;
     eos_shell_cmd_init(&cmd);
-    eos_shell_cmd_text(&cmd, "DESTDIR=");
-    eos_shell_cmd_arg(&cmd, install_dir);
-    eos_shell_cmd_text(&cmd, " ninja -C ");
+    /* meson's own --destdir, not a DESTDIR=... prefix: that assignment is
+     * POSIX shell syntax, and cmd.exe ran "DESTDIR=..." as a program. */
+    eos_shell_cmd_text(&cmd, "meson install -C ");
     eos_shell_cmd_arg(&cmd, build_dir);
-    eos_shell_cmd_text(&cmd, " install");
+    eos_shell_cmd_text(&cmd, " --destdir ");
+    eos_shell_cmd_arg(&cmd, install_dir);
     return eos_shell_cmd_run(&cmd, "Meson install");
 }
 

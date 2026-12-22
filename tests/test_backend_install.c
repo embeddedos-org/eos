@@ -328,6 +328,65 @@ static void test_nuttx_configure_uses_board_option(void) {
 }
 #endif
 
+/* --- meson --- */
+/* meson_install ran `DESTDIR="<dir>" ninja -C <build> install`. That
+ * prefix assignment is POSIX shell syntax: cmd.exe, which system() uses on
+ * Windows, reads DESTDIR=... as a program name and fails ("'DESTDIR' is not
+ * recognized"), so a Meson package never installed there. A fake meson on
+ * PATH records the arguments it was given. */
+static void test_meson_install_reaches_meson_with_destdir(void) {
+    EosBackend b;
+    char cwd[1024], bindir[2100], tool[2200], log[2100], build[1024], inst[1024];
+    char script[4400], path_env[8192], saved_path[4096], line[2048];
+
+    assert(getcwd(cwd, sizeof(cwd)) != NULL);
+    if (!eos_shell_arg_is_safe(cwd)) {
+        printf("SKIP (checkout path is not shell-safe)\n");
+        return;
+    }
+    snprintf(bindir, sizeof(bindir), "%s" PATH_SEP "%s" PATH_SEP "meson-bin", cwd, g_root);
+    snprintf(log, sizeof(log), "%s" PATH_SEP "%s" PATH_SEP "meson.log", cwd, g_root);
+    join(build, sizeof(build), g_root, "meson-b");
+    join(inst, sizeof(inst), g_root, "meson-i");
+    make_dirs(build);
+#ifdef _WIN32
+    snprintf(tool, sizeof(tool), "%s\\meson.bat", bindir);
+    snprintf(script, sizeof(script), "@echo %%* > \"%s\"\r\n", log);
+#else
+    char qlog[4300];
+    snprintf(tool, sizeof(tool), "%s/meson", bindir);
+    assert(shquote(qlog, sizeof(qlog), log));
+    snprintf(script, sizeof(script), "#!/bin/sh\necho \"$@\" > %s\n", qlog);
+#endif
+    write_file(tool, script);
+
+    const char *old_path = getenv("PATH");
+    snprintf(saved_path, sizeof(saved_path), "%s", old_path ? old_path : "");
+#ifdef _WIN32
+    snprintf(path_env, sizeof(path_env), "%s;%s", bindir, saved_path);
+    _putenv_s("PATH", path_env);
+#else
+    snprintf(path_env, sizeof(path_env), "%s:%s", bindir, saved_path);
+    setenv("PATH", path_env, 1);
+#endif
+    eos_backend_meson_init(&b);
+    EosResult res = b.install(&b, build, inst);
+#ifdef _WIN32
+    _putenv_s("PATH", saved_path);
+#else
+    setenv("PATH", saved_path, 1);
+#endif
+    assert(res == EOS_OK);
+
+    FILE *f = fopen(log, "r");
+    assert(f != NULL);
+    assert(fgets(line, sizeof(line), f) != NULL);
+    fclose(f);
+    assert(strncmp(line, "install ", 8) == 0);
+    assert(strstr(line, "--destdir") != NULL);
+    assert(strstr(line, "meson-i") != NULL);
+}
+
 /* --- freertos --- */
 static void test_freertos_install_missing_artifacts(void) {
     EosBackend b;
@@ -370,6 +429,7 @@ int main(void) {
 #ifndef _WIN32
     TEST(test_nuttx_configure_uses_board_option);
 #endif
+    TEST(test_meson_install_reaches_meson_with_destdir);
     TEST(test_freertos_install_missing_artifacts);
     TEST(test_freertos_install_copies_images);
 
