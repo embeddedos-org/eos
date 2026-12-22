@@ -1372,6 +1372,47 @@ static uint32_t eos_pkg_enforceable_capabilities(void)
     return 0;
 }
 
+#if defined(_WIN32)
+/* Append one argument to a Windows command line so that the child's CRT
+ * parses it back as exactly that argument (the CommandLineToArgvW / MSVC
+ * rules): an argument with no space, tab, newline or quote goes in as is;
+ * any other is quoted, with backslashes doubled where they precede a quote
+ * or the closing quote, and each quote escaped. Returns -1 if it does not
+ * fit. */
+static int eos_pkg_win_append_arg(char *buf, size_t cap, size_t *len,
+                                  const char *arg)
+{
+    size_t n = *len;
+    const char *p;
+#define EOS_PKG_PUT(c) do { if (n + 1 >= cap) return -1; buf[n++] = (c); } while (0)
+    if (n > 0) EOS_PKG_PUT(' ');
+    if (arg[0] != '\0' && strpbrk(arg, " \t\n\v\"") == NULL) {
+        for (p = arg; *p; p++) EOS_PKG_PUT(*p);
+    } else {
+        EOS_PKG_PUT('"');
+        for (p = arg; ; p++) {
+            size_t backslashes = 0, i;
+            while (*p == '\\') { backslashes++; p++; }
+            if (*p == '\0') {
+                for (i = 0; i < backslashes * 2; i++) EOS_PKG_PUT('\\');
+                break;
+            }
+            if (*p == '"') {
+                for (i = 0; i < backslashes * 2 + 1; i++) EOS_PKG_PUT('\\');
+            } else {
+                for (i = 0; i < backslashes; i++) EOS_PKG_PUT('\\');
+            }
+            EOS_PKG_PUT(*p);
+        }
+        EOS_PKG_PUT('"');
+    }
+#undef EOS_PKG_PUT
+    buf[n] = '\0';
+    *len = n;
+    return 0;
+}
+#endif
+
 int eos_pkg_run(const eapp_db_t *db, const char *package_id, int argc, char **argv)
 {
     if (!db || !package_id) return -1;
@@ -1430,38 +1471,43 @@ int eos_pkg_run(const eapp_db_t *db, const char *package_id, int argc, char **ar
     }
 
 #if defined(_WIN32)
-    char **spawn_argv = (char **)malloc((size_t)(argc + 2) * sizeof(char *));
-    if (!spawn_argv) {
-        fprintf(stderr, "eos-pkg: out of memory\n");
+    /* The installed binary has no extension, and _spawnvp() never runs
+     * such a file: it only tries the name with .com, .exe, .bat and .cmd
+     * appended, so every launch failed. It also joined argv with spaces
+     * unquoted, so an argument with a space reached the child as two.
+     * CreateProcess() takes the exact file as lpApplicationName (no
+     * extension is assumed there) and a command line quoted per argument. */
+    static char cmdline[32768];
+    size_t cmdlen = 0;
+    cmdline[0] = '\0';
+    if (eos_pkg_win_append_arg(cmdline, sizeof(cmdline), &cmdlen, binary_path) != 0) {
+        fprintf(stderr, "eos-pkg: command line too long for '%s'\n", pkg->name);
         return -1;
     }
-    spawn_argv[0] = binary_path;
     for (int i = 0; i < argc; i++) {
-        spawn_argv[i + 1] = argv[i];
+        if (eos_pkg_win_append_arg(cmdline, sizeof(cmdline), &cmdlen, argv[i]) != 0) {
+            fprintf(stderr, "eos-pkg: command line too long for '%s'\n", pkg->name);
+            return -1;
+        }
     }
-    spawn_argv[argc + 1] = NULL;
 
-    /* _spawnvp() with _P_NOWAIT returns a process HANDLE, not a PID:
-     * the pidfile must hold the real PID, which stop() hands to
-     * OpenProcess(). */
-    intptr_t child = _spawnvp(_P_NOWAIT, binary_path, (const char *const *)spawn_argv);
-    free(spawn_argv);
-
-    if (child == -1) {
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    memset(&pi, 0, sizeof(pi));
+    if (!CreateProcessA(binary_path, cmdline, NULL, NULL, FALSE, 0,
+                        NULL, NULL, &si, &pi)) {
         fprintf(stderr, "eos-pkg: failed to launch '%s'\n", binary_path);
         pkg->state = EAPP_STATE_ERROR;
         return -1;
     }
+    CloseHandle(pi.hThread);
 
-    DWORD pid = GetProcessId((HANDLE)child);
-    if (pid == 0) {
-        fprintf(stderr, "eos-pkg: cannot get pid for '%s' -- stopping it\n",
-                pkg->name);
-        (void)TerminateProcess((HANDLE)child, 1);
-        CloseHandle((HANDLE)child);
-        pkg->state = EAPP_STATE_ERROR;
-        return -1;
-    }
+    /* The pidfile must hold the real PID, which stop() hands to
+     * OpenProcess(); the handle is kept for the start time below. */
+    intptr_t child = (intptr_t)pi.hProcess;
+    DWORD pid = pi.dwProcessId;
 
     /* The start time is the identity stop() checks the PID against, so
      * it is read from the spawn handle before the handle is closed. */

@@ -399,8 +399,92 @@ TEST(test_run_launches_a_package_with_no_capabilities)
 }
 #endif
 
-int main(void)
+#ifdef _WIN32
+/* The Windows launch test runs this executable as the package: it is a
+ * real PE file, so whatever eos_pkg_run() does with it is what it would do
+ * with a package binary. Started with CHILD_FLAG, it records the arguments
+ * it received, one per line in brackets, and exits. */
+#define CHILD_FLAG   "--eos-pkg-run-child"
+#define ARGS_MARKER  "test_envelope_caps_args"
+
+static int run_as_child(int argc, char **argv)
 {
+    FILE *f = fopen(ARGS_MARKER ".tmp", "wb");
+    int i;
+    if (!f) return 1;
+    for (i = 2; i < argc; i++) fprintf(f, "[%s]\n", argv[i]);
+    fclose(f);
+    /* Publish complete: the parent polls for ARGS_MARKER. */
+    return rename(ARGS_MARKER ".tmp", ARGS_MARKER) == 0 ? 0 : 1;
+}
+
+TEST(test_run_launches_the_installed_binary_with_its_arguments_on_windows)
+{
+    /* The installed binary has no extension (install_path\<name>), and
+     * _spawnvp() never runs a file named that way: it only tries .com,
+     * .exe, .bat and .cmd. So eos_pkg_run() failed every launch on Windows
+     * ("failed to launch"). It also handed argv to _spawnvp() unquoted, so
+     * an argument with a space reached the child as two. */
+    static const char expect[] =
+        "[two words]\n[]\n[say \"hi\"]\n[C:\\dir\\]\n[plain]\n";
+    char self[MAX_PATH], got[256] = {0};
+    char *run_argv[] = { (char *)CHILD_FLAG, (char *)"two words", (char *)"",
+                         (char *)"say \"hi\"", (char *)"C:\\dir\\",
+                         (char *)"plain", NULL };
+    uint8_t *exe;
+    long size;
+    size_t n;
+    FILE *f;
+    eapp_db_t db;
+    int waited;
+
+    ASSERT(GetModuleFileNameA(NULL, self, sizeof(self)) > 0);
+    f = fopen(self, "rb");
+    ASSERT(f != NULL);
+    ASSERT(fseek(f, 0, SEEK_END) == 0);
+    size = ftell(f);
+    ASSERT(size > 0 && fseek(f, 0, SEEK_SET) == 0);
+    exe = (uint8_t *)malloc((size_t)size);
+    ASSERT(exe != NULL);
+    ASSERT(fread(exe, 1, (size_t)size, f) == (size_t)size);
+    fclose(f);
+
+    fresh_db(&db);
+    remove(ARGS_MARKER);
+    write_eapp_caps(GOOD_NAME, GOOD_ID, 0, exe, (uint32_t)size,
+                    NULL, 0, 0, 0);
+    free(exe);
+    ASSERT(eos_pkg_install(&db, EAPP_PATH) == 0);
+    ASSERT(eos_pkg_run(&db, GOOD_ID, 6, run_argv) == 0);
+
+    waited = 0;
+    while (!path_exists(ARGS_MARKER) && waited < 100) {
+        Sleep(50);
+        waited++;
+    }
+    f = fopen(ARGS_MARKER, "rb");
+    ASSERT(f != NULL);
+    n = fread(got, 1, sizeof(got) - 1, f);
+    fclose(f);
+    got[n] = '\0';
+    remove(ARGS_MARKER);
+    if (strcmp(got, expect) != 0)
+        printf("\n    child received:\n%s", got);
+    ASSERT(strcmp(got, expect) == 0);
+
+    /* The child has exited; stop() finds it gone and clears the state. */
+    (void)eos_pkg_stop(&db, GOOD_ID);
+}
+#endif
+
+int main(int argc, char **argv)
+{
+#ifdef _WIN32
+    if (argc > 1 && strcmp(argv[1], CHILD_FLAG) == 0)
+        return run_as_child(argc, argv);
+#else
+    (void)argc; (void)argv;
+#endif
     printf("eos_pkg envelope capabilities\n");
 
     run_test_payload_size_bound_accepts_small_payloads();
@@ -412,6 +496,8 @@ int main(void)
     run_test_run_refuses_every_defined_capability();
 #ifndef _WIN32
     run_test_run_launches_a_package_with_no_capabilities();
+#else
+    run_test_run_launches_the_installed_binary_with_its_arguments_on_windows();
 #endif
 
     clean_fixture();
