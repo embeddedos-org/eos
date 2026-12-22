@@ -205,6 +205,15 @@ int  eos_i2c_init(const eos_i2c_config_t *cfg);
 void eos_i2c_deinit(uint8_t port);
 int  eos_i2c_write(uint8_t port, uint16_t addr, const uint8_t *data, size_t len);
 int  eos_i2c_read(uint8_t port, uint16_t addr, uint8_t *data, size_t len);
+/* Register helpers built on eos_i2c_write()/eos_i2c_read().
+ *
+ * eos_i2c_write_reg() sends reg followed by len data bytes as one write
+ * transaction and returns len on success; len may be at most
+ * EOS_I2C_REG_XFER_MAX. eos_i2c_read_reg() writes reg, then reads len bytes
+ * in a second transaction (a STOP and a new START between them, not a
+ * repeated START), and returns what eos_i2c_read() returned. Both return a
+ * negative value on bad arguments or a failed transfer. */
+#define EOS_I2C_REG_XFER_MAX 64
 int  eos_i2c_write_reg(uint8_t port, uint16_t addr, uint8_t reg,
                         const uint8_t *data, size_t len);
 int  eos_i2c_read_reg(uint8_t port, uint16_t addr, uint8_t reg,

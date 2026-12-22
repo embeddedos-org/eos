@@ -216,18 +216,30 @@ int eos_i2c_read(uint8_t port, uint16_t addr, uint8_t *data, size_t len)
     return active_backend->i2c_read(port, addr, data, len);
 }
 
+/* Register access as the common write-then-data and write-then-read
+ * transfers, so it works on every backend that has eos_i2c_write() and
+ * eos_i2c_read(). These used to return -1 without touching the bus. */
 int eos_i2c_write_reg(uint8_t port, uint16_t addr, uint8_t reg,
                        const uint8_t *data, size_t len)
 {
-    (void)port; (void)addr; (void)reg; (void)data; (void)len;
-    return -1;
+    if ((!data && len) || len > EOS_I2C_REG_XFER_MAX) return -1;
+    /* reg and data in one transaction: two writes would put a STOP and a
+     * new START between the register address and its value. */
+    uint8_t buf[1 + EOS_I2C_REG_XFER_MAX];
+    buf[0] = reg;
+    if (len) memcpy(&buf[1], data, len);
+    int rc = eos_i2c_write(port, addr, buf, len + 1);
+    if (rc < 0) return rc;
+    return (int)len;
 }
 
 int eos_i2c_read_reg(uint8_t port, uint16_t addr, uint8_t reg,
                       uint8_t *data, size_t len)
 {
-    (void)port; (void)addr; (void)reg; (void)data; (void)len;
-    return -1;
+    if (!data) return -1;
+    int rc = eos_i2c_write(port, addr, &reg, 1);
+    if (rc < 0) return rc;
+    return eos_i2c_read(port, addr, data, len);
 }
 
 /* ---- Timer ---- */

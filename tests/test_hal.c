@@ -67,8 +67,26 @@ static int mock_spi_transfer(uint8_t p, const uint8_t *tx, uint8_t *rx, size_t l
 
 static int mock_i2c_init(const eos_i2c_config_t *c) { (void)c; return 0; }
 static void mock_i2c_deinit(uint8_t p) { (void)p; }
-static int mock_i2c_write(uint8_t p, uint16_t a, const uint8_t *d, size_t l) { (void)p; (void)a; (void)d; (void)l; return 0; }
-static int mock_i2c_read(uint8_t p, uint16_t a, uint8_t *d, size_t l) { (void)p; (void)a; (void)d; (void)l; return 0; }
+/* The I2C mock records each transaction so the register helpers can be
+ * checked against the bytes that would reach the bus. */
+static uint8_t  mock_i2c_wbuf[128];
+static size_t   mock_i2c_wlen;
+static uint16_t mock_i2c_waddr;
+static int      mock_i2c_writes, mock_i2c_reads;
+static int mock_i2c_write(uint8_t p, uint16_t a, const uint8_t *d, size_t l) {
+    (void)p;
+    mock_i2c_writes++;
+    mock_i2c_waddr = a;
+    mock_i2c_wlen = l < sizeof(mock_i2c_wbuf) ? l : sizeof(mock_i2c_wbuf);
+    memcpy(mock_i2c_wbuf, d, mock_i2c_wlen);
+    return (int)l;
+}
+static int mock_i2c_read(uint8_t p, uint16_t a, uint8_t *d, size_t l) {
+    (void)p; (void)a;
+    mock_i2c_reads++;
+    for (size_t i = 0; i < l; i++) d[i] = (uint8_t)(0xA0 + i);
+    return (int)l;
+}
 
 static int mock_timer_init(const eos_timer_config_t *c) { (void)c; return 0; }
 static void mock_timer_deinit(uint8_t id) { (void)id; }
@@ -143,6 +161,36 @@ TEST(test_tick_counter) {
     ASSERT(t2 > t1);
 }
 
+/* The register helpers are the usual way to talk to a sensor (the
+ * ble-sensor example reads its temperature with eos_i2c_read_reg()). They
+ * used to return -1 without touching the bus, whatever the backend. */
+TEST(test_i2c_register_helpers) {
+    setup();
+    eos_hal_init();
+    mock_i2c_writes = mock_i2c_reads = 0;
+
+    const uint8_t val[3] = { 0x11, 0x22, 0x33 };
+    ASSERT(eos_i2c_write_reg(0, 0x48, 0x05, val, sizeof(val)) == 3);
+    ASSERT(mock_i2c_writes == 1);          /* one transaction: reg then data */
+    ASSERT(mock_i2c_waddr == 0x48);
+    ASSERT(mock_i2c_wlen == 4);
+    ASSERT(mock_i2c_wbuf[0] == 0x05 && mock_i2c_wbuf[1] == 0x11 &&
+           mock_i2c_wbuf[2] == 0x22 && mock_i2c_wbuf[3] == 0x33);
+
+    uint8_t got[2] = { 0, 0 };
+    ASSERT(eos_i2c_read_reg(0, 0x48, 0x00, got, sizeof(got)) == 2);
+    ASSERT(mock_i2c_writes == 2 && mock_i2c_wlen == 1 && mock_i2c_wbuf[0] == 0x00);
+    ASSERT(mock_i2c_reads == 1);
+    ASSERT(got[0] == 0xA0 && got[1] == 0xA1);
+
+    /* Bad arguments never reach the bus. */
+    ASSERT(eos_i2c_write_reg(0, 0x48, 0x05, NULL, 1) == -1);
+    ASSERT(eos_i2c_read_reg(0, 0x48, 0x05, NULL, 1) == -1);
+    uint8_t big[EOS_I2C_REG_XFER_MAX + 1] = { 0 };
+    ASSERT(eos_i2c_write_reg(0, 0x48, 0x05, big, sizeof(big)) == -1);
+    ASSERT(mock_i2c_writes == 2 && mock_i2c_reads == 1);
+}
+
 TEST(test_no_backend) {
     eos_hal_register_backend(NULL);
     ASSERT(eos_hal_init() == -1);
@@ -208,8 +256,9 @@ int main(void) {
     run_test_gpio_toggle();
     run_test_tick_counter();
     run_test_an_application_backend_is_not_overridden();
+    run_test_i2c_register_helpers();
     run_test_no_backend();
-    tests_run = 8;
+    tests_run = 9;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
