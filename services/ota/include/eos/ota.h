@@ -33,6 +33,12 @@ typedef enum {
     EOS_OTA_STATE_ERROR      = 5,
 } eos_ota_state_t;
 
+/* Largest signature eos_ota_begin() keeps for the authenticator: an
+ * RSA-4096 signature. */
+#ifndef EOS_OTA_MAX_SIGNATURE_LEN
+#define EOS_OTA_MAX_SIGNATURE_LEN 512
+#endif
+
 typedef enum {
     EOS_OTA_SLOT_A = 0,
     EOS_OTA_SLOT_B = 1,
@@ -51,7 +57,9 @@ typedef struct {
 
     /* Signature over the image, handed to the authenticator callback. May be
      * empty: expected_sha256 alone proves only that the download was not
-     * corrupted in transit, never who produced it. */
+     * corrupted in transit, never who produced it. eos_ota_begin() copies
+     * it, like every other field, so the buffer need not outlive that call;
+     * one longer than EOS_OTA_MAX_SIGNATURE_LEN is refused. */
     const uint8_t *signature;
     size_t         signature_len;
 } eos_ota_source_t;
