@@ -30,9 +30,18 @@
 extern "C" {
 #endif
 
-/* Forward-declare LVGL opaque types so this header compiles without lvgl.h */
+/* Take the LVGL types from LVGL where it is installed: the struct names behind
+ * them changed in LVGL 9.2, so a copy here cannot match every version.
+ * Without LVGL, declare them so that this header still compiles. */
+#if defined(__has_include)
+#  if __has_include(<lvgl.h>)
+#    include <lvgl.h>
+#  endif
+#endif
+#ifndef LVGL_VERSION_MAJOR
 typedef struct _lv_display_t lv_display_t;
 typedef struct _lv_indev_t   lv_indev_t;
+#endif
 
 /* ============================================================
  * Configuration
