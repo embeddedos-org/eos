@@ -108,14 +108,14 @@ them on every task is the behaviour this standard exists to prevent.
 | Before you... | Read |
 |---------------|------|
 | Break a request into work | [MODES.md](./MODES.md), [TASKS.md](./TASKS.md) |
-| Decide structure or add a dependency | [.ai/architect.md](../.ai/architect.md), [MEMORY.md](./MEMORY.md) |
-| Write code | [QUALITY.md](../QUALITY.md), your role in [.ai/](../.ai/) |
-| Write or change tests | [TESTING.md](../TESTING.md) |
-| Touch input, auth, secrets or dependencies | [SECURITY-STANDARDS.md](../SECURITY-STANDARDS.md) |
+| Decide structure or add a dependency | [.ai/architect.md](../../.ai/architect.md), [MEMORY.md](./MEMORY.md) |
+| Write code | [QUALITY.md](../../QUALITY.md), your role in [.ai/](../../.ai/) |
+| Write or change tests | [TESTING.md](../../TESTING.md) |
+| Touch input, auth, secrets or dependencies | [SECURITY-STANDARDS.md](../../SECURITY-STANDARDS.md) |
 | Claim anything is done | [VERIFY.md](./VERIFY.md) |
 | Change role, or run low on context | [HANDOFF.md](./HANDOFF.md) |
 | Record a decision worth keeping | [MEMORY.md](./MEMORY.md) |
-| Prepare a deployment | [.ai/release.md](../.ai/release.md) |
+| Prepare a deployment | [.ai/release.md](../../.ai/release.md) |
 
 Roles: [AGENTS.md](./AGENTS.md). Flow between them:
 [ORCHESTRATION.md](./ORCHESTRATION.md).
