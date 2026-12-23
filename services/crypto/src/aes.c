@@ -57,6 +57,82 @@ static uint32_t rot_word(uint32_t w) {
     return (w<<8)|(w>>24);
 }
 
+/* Multiply by x (that is, by 2) in GF(2^8), reducing by the AES polynomial
+ * x^8 + x^4 + x^3 + x + 1. */
+#define XTIME(x) ((uint8_t)(((x)<<1) ^ (((x)&0x80) ? 0x1b : 0)))
+
+/* Multiply by the InvMixColumns coefficients, built from repeated xtime. */
+#define MUL2(x)  XTIME(x)
+#define MUL4(x)  XTIME(XTIME(x))
+#define MUL8(x)  XTIME(XTIME(XTIME(x)))
+#define MUL9(x)  ((uint8_t)(MUL8(x) ^ (x)))
+#define MUL11(x) ((uint8_t)(MUL8(x) ^ MUL2(x) ^ (x)))
+#define MUL13(x) ((uint8_t)(MUL8(x) ^ MUL4(x) ^ (x)))
+#define MUL14(x) ((uint8_t)(MUL8(x) ^ MUL4(x) ^ MUL2(x)))
+
+/*
+ * Round transformations (FIPS-197 section 5). s[] is the 16-byte state in
+ * input order: column c is s[4c..4c+3].
+ */
+
+/* AddRoundKey: XOR in the four round-key words rk[0..3], high byte first. */
+static void add_round_key(uint8_t s[EOS_AES_BLOCK_SIZE], const uint32_t *rk) {
+    for (int i=0;i<16;i++) s[i] ^= (uint8_t)(rk[i/4] >> (24-8*(i%4)));
+}
+
+/* SubBytes, then ShiftRows (row r rotates left by r columns). */
+static void sub_bytes_shift_rows(uint8_t s[EOS_AES_BLOCK_SIZE]) {
+    uint8_t t[16];
+    for (int i=0;i<16;i++) t[i] = sbox[s[i]];
+
+    s[0]=t[0];s[1]=t[5];s[2]=t[10];s[3]=t[15];
+    s[4]=t[4];s[5]=t[9];s[6]=t[14];s[7]=t[3];
+    s[8]=t[8];s[9]=t[13];s[10]=t[2];s[11]=t[7];
+    s[12]=t[12];s[13]=t[1];s[14]=t[6];s[15]=t[11];
+}
+
+/* InvShiftRows, then InvSubBytes. */
+static void inv_shift_rows_sub_bytes(uint8_t s[EOS_AES_BLOCK_SIZE]) {
+    uint8_t t[16];
+    t[0]=s[0];t[5]=s[1];t[10]=s[2];t[15]=s[3];
+    t[4]=s[4];t[9]=s[5];t[14]=s[6];t[3]=s[7];
+    t[8]=s[8];t[13]=s[9];t[2]=s[10];t[7]=s[11];
+    t[12]=s[12];t[1]=s[13];t[6]=s[14];t[11]=s[15];
+
+    for (int i=0;i<16;i++) s[i] = rsbox[t[i]];
+}
+
+/* MixColumns: multiply each column by the {02,03,01,01} circulant matrix. */
+static void mix_columns(uint8_t s[EOS_AES_BLOCK_SIZE]) {
+    for (int c=0;c<4;c++) {
+        int i=c*4;
+        uint8_t a0=s[i],a1=s[i+1],a2=s[i+2],a3=s[i+3];
+        uint8_t r0=(uint8_t)(a0^a1^a2^a3);
+        uint8_t t0,t1,t2,t3;
+        t0=a0^a1; t0=XTIME(t0);
+        t1=a1^a2; t1=XTIME(t1);
+        t2=a2^a3; t2=XTIME(t2);
+        t3=a3^a0; t3=XTIME(t3);
+        s[i]  =a0^t0^r0;
+        s[i+1]=a1^t1^r0;
+        s[i+2]=a2^t2^r0;
+        s[i+3]=a3^t3^r0;
+    }
+}
+
+/* InvMixColumns: multiply each column by the {0e,0b,0d,09} circulant. */
+static void inv_mix_columns(uint8_t s[EOS_AES_BLOCK_SIZE]) {
+    for (int c = 0; c < 4; c++) {
+        int ii = c * 4;
+        uint8_t a0 = s[ii], a1 = s[ii+1], a2 = s[ii+2], a3 = s[ii+3];
+
+        s[ii]   = (uint8_t)(MUL14(a0) ^ MUL11(a1) ^ MUL13(a2) ^ MUL9(a3));
+        s[ii+1] = (uint8_t)(MUL9(a0)  ^ MUL14(a1) ^ MUL11(a2) ^ MUL13(a3));
+        s[ii+2] = (uint8_t)(MUL13(a0) ^ MUL9(a1)  ^ MUL14(a2) ^ MUL11(a3));
+        s[ii+3] = (uint8_t)(MUL11(a0) ^ MUL13(a1) ^ MUL9(a2)  ^ MUL14(a3));
+    }
+}
+
 /*
  * Only 128, 192 and 256 are accepted. ctx->rk holds exactly the 60 words an
  * AES-256 schedule needs, so a larger key_bits drives the expansion loop past
@@ -97,40 +173,13 @@ void eos_aes_encrypt_block(const EosAesCtx *ctx,
     uint8_t s[16];
     memcpy(s, in, 16);
 
-    /* AddRoundKey */
-    for (int i=0;i<16;i++) s[i] ^= (uint8_t)(ctx->rk[i/4] >> (24-8*(i%4)));
+    add_round_key(s, &ctx->rk[0]);
 
     for (int r=1;r<=ctx->nr;r++) {
-        uint8_t t[16];
-        /* SubBytes */
-        for (int i=0;i<16;i++) t[i] = sbox[s[i]];
-
-        /* ShiftRows */
-        s[0]=t[0];s[1]=t[5];s[2]=t[10];s[3]=t[15];
-        s[4]=t[4];s[5]=t[9];s[6]=t[14];s[7]=t[3];
-        s[8]=t[8];s[9]=t[13];s[10]=t[2];s[11]=t[7];
-        s[12]=t[12];s[13]=t[1];s[14]=t[6];s[15]=t[11];
-
-        /* MixColumns (skip on last round) */
-        if (r < ctx->nr) {
-            for (int c=0;c<4;c++) {
-                int i=c*4;
-                uint8_t a0=s[i],a1=s[i+1],a2=s[i+2],a3=s[i+3];
-                uint8_t r0=(uint8_t)(a0^a1^a2^a3);
-                uint8_t t0,t1,t2,t3;
-                t0=a0^a1; t0=((t0<<1)^((t0&0x80)?0x1b:0));
-                t1=a1^a2; t1=((t1<<1)^((t1&0x80)?0x1b:0));
-                t2=a2^a3; t2=((t2<<1)^((t2&0x80)?0x1b:0));
-                t3=a3^a0; t3=((t3<<1)^((t3&0x80)?0x1b:0));
-                s[i]  =a0^t0^r0;
-                s[i+1]=a1^t1^r0;
-                s[i+2]=a2^t2^r0;
-                s[i+3]=a3^t3^r0;
-            }
-        }
-
-        /* AddRoundKey */
-        for (int i=0;i<16;i++) s[i] ^= (uint8_t)(ctx->rk[r*4+i/4] >> (24-8*(i%4)));
+        sub_bytes_shift_rows(s);
+        if (r < ctx->nr)            /* the last round has no MixColumns */
+            mix_columns(s);
+        add_round_key(s, &ctx->rk[r*4]);
     }
     memcpy(out, s, 16);
 }
@@ -142,56 +191,13 @@ void eos_aes_decrypt_block(const EosAesCtx *ctx,
     uint8_t s[16];
     memcpy(s, in, 16);
 
-    /* AddRoundKey (last round key) */
-    for (int i=0;i<16;i++) s[i] ^= (uint8_t)(ctx->rk[ctx->nr*4+i/4] >> (24-8*(i%4)));
+    add_round_key(s, &ctx->rk[ctx->nr*4]);
 
     for (int r=ctx->nr-1;r>=0;r--) {
-        /* InvShiftRows */
-        uint8_t t[16];
-        t[0]=s[0];t[5]=s[1];t[10]=s[2];t[15]=s[3];
-        t[4]=s[4];t[9]=s[5];t[14]=s[6];t[3]=s[7];
-        t[8]=s[8];t[13]=s[9];t[2]=s[10];t[7]=s[11];
-        t[12]=s[12];t[1]=s[13];t[6]=s[14];t[11]=s[15];
-
-        /* InvSubBytes */
-        for (int i=0;i<16;i++) s[i] = rsbox[t[i]];
-
-        /* AddRoundKey */
-        for (int i=0;i<16;i++) s[i] ^= (uint8_t)(ctx->rk[r*4+i/4] >> (24-8*(i%4)));
-
-        /* InvMixColumns (skip on round 0) */
-        if (r > 0) {
-            for (int c = 0; c < 4; c++) {
-                int ii = c * 4;
-                uint8_t a0 = s[ii], a1 = s[ii+1], a2 = s[ii+2], a3 = s[ii+3];
-
-                /* xtime: multiply by 2 in GF(2^8) */
-                #define XT(x) ((uint8_t)(((x)<<1) ^ (((x)&0x80) ? 0x1b : 0)))
-
-                /* Multiply by n in GF(2^8) using xtime */
-                #define MUL2(x) XT(x)
-                #define MUL4(x) XT(XT(x))
-                #define MUL8(x) XT(XT(XT(x)))
-                #define MUL9(x)  ((uint8_t)(MUL8(x) ^ (x)))
-                #define MUL11(x) ((uint8_t)(MUL8(x) ^ MUL2(x) ^ (x)))
-                #define MUL13(x) ((uint8_t)(MUL8(x) ^ MUL4(x) ^ (x)))
-                #define MUL14(x) ((uint8_t)(MUL8(x) ^ MUL4(x) ^ MUL2(x)))
-
-                s[ii]   = (uint8_t)(MUL14(a0) ^ MUL11(a1) ^ MUL13(a2) ^ MUL9(a3));
-                s[ii+1] = (uint8_t)(MUL9(a0)  ^ MUL14(a1) ^ MUL11(a2) ^ MUL13(a3));
-                s[ii+2] = (uint8_t)(MUL13(a0) ^ MUL9(a1)  ^ MUL14(a2) ^ MUL11(a3));
-                s[ii+3] = (uint8_t)(MUL11(a0) ^ MUL13(a1) ^ MUL9(a2)  ^ MUL14(a3));
-
-                #undef XT
-                #undef MUL2
-                #undef MUL4
-                #undef MUL8
-                #undef MUL9
-                #undef MUL11
-                #undef MUL13
-                #undef MUL14
-            }
-        }
+        inv_shift_rows_sub_bytes(s);
+        add_round_key(s, &ctx->rk[r*4]);
+        if (r > 0)                  /* round 0 has no InvMixColumns */
+            inv_mix_columns(s);
     }
     memcpy(out, s, 16);
 }
