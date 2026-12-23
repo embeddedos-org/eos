@@ -176,6 +176,45 @@ static int test_semaphore_ceiling(void)
     return 0;
 }
 
+static uint8_t       g_race_sem;
+static volatile bool g_race_stop;
+
+static void posting_task(void *arg)
+{
+    (void)arg;
+    while (!g_race_stop) (void)eos_posix_adapter.sem_post(g_race_sem);
+}
+
+/* The ceiling was checked and the semaphore posted in two steps, so two tasks
+ * posting at once could both pass the check. */
+static int test_semaphore_ceiling_is_atomic(void)
+{
+    printf("-- posix semaphore ceiling with two posters --\n");
+    const eos_os_adapter_t *a = &eos_posix_adapter;
+
+    CHECK(a->sem_create(&g_race_sem, 0, 1) == 0, "created 0/1");
+    g_race_stop = false;
+    const int h1 = a->task_create("post1", posting_task, NULL, 5, 65536);
+    const int h2 = a->task_create("post2", posting_task, NULL, 5, 65536);
+    CHECK(h1 >= 0 && h2 >= 0, "posting tasks created");
+
+    uint32_t highest = 0;
+    const uint32_t t0 = a->get_tick_ms();
+    while (highest <= 1u && a->get_tick_ms() - t0 < 500u) {
+        const uint32_t n = a->sem_get_count(g_race_sem);
+        if (n > highest) highest = n;
+        (void)a->sem_wait(g_race_sem, EOS_OSA_NO_WAIT);
+    }
+    g_race_stop = true;
+    CHECK(a->task_delete((uint8_t)h1) == 0, "poster 1 ended");
+    CHECK(a->task_delete((uint8_t)h2) == 0, "poster 2 ended");
+    CHECK(highest == 1u, "a binary semaphore never counts above 1");
+    CHECK(a->sem_delete(g_race_sem) == 0, "deleted");
+
+    printf("  [PASS] ceiling holds with two posters\n");
+    return 0;
+}
+
 static int test_queue(void)
 {
     printf("-- posix queue --\n");
@@ -307,6 +346,7 @@ int main(void)
     if (test_tasks_actually_run()) return 1;
     if (test_mutex()) return 1;
     if (test_semaphore_ceiling()) return 1;
+    if (test_semaphore_ceiling_is_atomic()) return 1;
     if (test_queue()) return 1;
     if (test_timers()) return 1;
     if (test_tick_is_monotonic()) return 1;
