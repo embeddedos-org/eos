@@ -67,6 +67,9 @@ COPYLEFT = {
 
 KINDS = {"source", "weights", "tool"}
 
+# Accepted values of the yes/no fields (linked, redistribution), compared lower-case.
+YES_NO = {"yes", "no"}
+
 # Model weights are not source. Their licences are bespoke agreements, not SPDX
 # identifiers, and several restrict redistribution, commercial use, or use as
 # training data for other models. A weight file waved through the source
@@ -107,7 +110,7 @@ def check_weights(name: str, fields: dict[str, str], licence: str) -> list[str]:
     problems: list[str] = []
 
     redistribution = fields.get("redistribution", "").lower()
-    if redistribution not in {"yes", "no"}:
+    if redistribution not in YES_NO:
         problems.append(
             f"{name}: weights must declare 'redistribution: yes|no' — whether this "
             "project may ship the weight file itself, as opposed to telling users to "
@@ -134,6 +137,76 @@ def check_weights(name: str, fields: dict[str, str], licence: str) -> list[str]:
         )
 
     return problems
+
+
+def check_linked_licence(name: str, licence: str) -> list[str]:
+    """The ADR-017 allow-list, for source code linked into a shipped artifact."""
+    if licence in COPYLEFT:
+        return [
+            f"{name}: {licence} is copyleft and this code is linked into a shipped "
+            "artifact. EoS ships MIT; a copyleft dependency changes what downstream "
+            "users may do. Invoke it as a separate process (linked: no), or find an "
+            "alternative."
+        ]
+    if licence not in PERMISSIVE:
+        return [
+            f"{name}: {licence} is not on the allow-list for linked code "
+            f"({', '.join(sorted(PERMISSIVE))}). If it belongs there, amend ADR-017 "
+            "and this script together."
+        ]
+    return []
+
+
+def check_licence_file(directory: Path) -> list[str]:
+    """LICENSE must be copied from upstream, under that exact name, and not be empty."""
+    name = directory.name
+    licence_file = directory / "LICENSE"
+    if licence_file.is_file():
+        if not licence_file.read_text(encoding="utf-8", errors="replace").strip():
+            return [f"{name}: LICENSE is empty"]
+        return []
+
+    # Upstreams vary; accept the common spellings before complaining.
+    alternatives = [
+        p for p in directory.iterdir()
+        if p.is_file() and p.name.upper().startswith(("LICENSE", "LICENCE", "COPYING"))
+    ]
+    if alternatives:
+        return [
+            f"{name}: licence is at '{alternatives[0].name}' — copy it to "
+            "'LICENSE' as well, so the location is uniform across dependencies"
+        ]
+    return [f"{name}: no LICENSE file copied from upstream"]
+
+
+def check_notice(name: str, notice_text: str) -> list[str]:
+    """NOTICE must list the dependency on one of its inventory lines."""
+    # The whole name, on an inventory line -- not a substring of a longer
+    # name, and not a word in the surrounding prose. "lwip" is not mentioned
+    # by "lwip-contrib"; a dependency named "model" is not mentioned by
+    # NOTICE's own sentence about "machine-learning model weights". Inventory
+    # entries are indented, the prose is not, so the name has to appear on an
+    # indented line. Punctuation and paths around it are still fine:
+    # "mbedtls,", "(mbedtls)", "third_party/mbedtls/" and a sentence ending
+    # "mbedtls." all count; a dotted suffix such as "mbedtls.h" does not.
+    mention = rf"^[ \t]+.*(?<![\w.-]){re.escape(name)}(?![\w-])(?!\.[\w-])"
+    if re.search(mention, notice_text, re.MULTILINE):
+        return []
+    return [
+        f"{name}: not mentioned in NOTICE. ADR-017 item 3 — the inventory is updated "
+        "in the same commit as the import, not afterwards."
+    ]
+
+
+def check_patches(directory: Path) -> list[str]:
+    """A PATCHES/ directory, when present, holds only .patch files."""
+    patches = directory / "PATCHES"
+    if not patches.is_dir():
+        return []
+    stray = [p.name for p in sorted(patches.iterdir()) if p.suffix != ".patch"]
+    if not stray:
+        return []
+    return [f"{directory.name}: PATCHES/ contains non-patch files: {', '.join(stray)}"]
 
 
 def check_dependency(directory: Path, notice_text: str) -> list[str]:
@@ -171,7 +244,7 @@ def check_dependency(directory: Path, notice_text: str) -> list[str]:
         problems.append(f"{name}: imported '{imported}' is not an ISO date (YYYY-MM-DD)")
 
     linked = fields.get("linked", "").lower()
-    if linked and linked not in {"yes", "no"}:
+    if linked and linked not in YES_NO:
         problems.append(f"{name}: linked must be 'yes' or 'no', got '{fields['linked']}'")
 
     kind = fields.get("kind", "").lower()
@@ -185,59 +258,11 @@ def check_dependency(directory: Path, notice_text: str) -> list[str]:
     if kind == "weights":
         problems.extend(check_weights(name, fields, licence))
     elif licence and linked == "yes":
-        if licence in COPYLEFT:
-            problems.append(
-                f"{name}: {licence} is copyleft and this code is linked into a shipped "
-                "artifact. EoS ships MIT; a copyleft dependency changes what downstream "
-                "users may do. Invoke it as a separate process (linked: no), or find an "
-                "alternative."
-            )
-        elif licence not in PERMISSIVE:
-            problems.append(
-                f"{name}: {licence} is not on the allow-list for linked code "
-                f"({', '.join(sorted(PERMISSIVE))}). If it belongs there, amend ADR-017 "
-                "and this script together."
-            )
+        problems.extend(check_linked_licence(name, licence))
 
-    licence_file = directory / "LICENSE"
-    if not licence_file.is_file():
-        # Upstreams vary; accept the common spellings before complaining.
-        alternatives = [
-            p for p in directory.iterdir()
-            if p.is_file() and p.name.upper().startswith(("LICENSE", "LICENCE", "COPYING"))
-        ]
-        if alternatives:
-            problems.append(
-                f"{name}: licence is at '{alternatives[0].name}' — copy it to "
-                "'LICENSE' as well, so the location is uniform across dependencies"
-            )
-        else:
-            problems.append(f"{name}: no LICENSE file copied from upstream")
-    elif not licence_file.read_text(encoding="utf-8", errors="replace").strip():
-        problems.append(f"{name}: LICENSE is empty")
-
-    # The whole name, on an inventory line -- not a substring of a longer
-    # name, and not a word in the surrounding prose. "lwip" is not mentioned
-    # by "lwip-contrib"; a dependency named "model" is not mentioned by
-    # NOTICE's own sentence about "machine-learning model weights". Inventory
-    # entries are indented, the prose is not, so the name has to appear on an
-    # indented line. Punctuation and paths around it are still fine:
-    # "mbedtls,", "(mbedtls)", "third_party/mbedtls/" and a sentence ending
-    # "mbedtls." all count; a dotted suffix such as "mbedtls.h" does not.
-    mention = rf"^[ \t]+.*(?<![\w.-]){re.escape(name)}(?![\w-])(?!\.[\w-])"
-    if not re.search(mention, notice_text, re.MULTILINE):
-        problems.append(
-            f"{name}: not mentioned in NOTICE. ADR-017 item 3 — the inventory is updated "
-            "in the same commit as the import, not afterwards."
-        )
-
-    patches = directory / "PATCHES"
-    if patches.is_dir():
-        stray = [p.name for p in sorted(patches.iterdir()) if p.suffix != ".patch"]
-        if stray:
-            problems.append(
-                f"{name}: PATCHES/ contains non-patch files: {', '.join(stray)}"
-            )
+    problems.extend(check_licence_file(directory))
+    problems.extend(check_notice(name, notice_text))
+    problems.extend(check_patches(directory))
 
     return problems
 
