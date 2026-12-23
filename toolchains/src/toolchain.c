@@ -73,30 +73,36 @@ EosResult eos_toolchain_load(EosToolchain *tc, const char *yaml_path) {
     return EOS_OK;
 }
 
+/* The host toolchain this build of eos assumes, one row per platform. */
+#ifdef _WIN32
+#define HOST_TRIPLE "x86_64-pc-windows-msvc"
+#define HOST_CC     "cl.exe"
+#define HOST_CXX    "cl.exe"
+#define HOST_AR     "lib.exe"
+#define HOST_LD     "link.exe"
+#elif defined(__APPLE__)
+#define HOST_TRIPLE "x86_64-apple-darwin"
+#define HOST_CC     "cc"
+#define HOST_CXX    "c++"
+#define HOST_AR     "ar"
+#define HOST_LD     "ld"
+#else
+#define HOST_TRIPLE "x86_64-linux-gnu"
+#define HOST_CC     "gcc"
+#define HOST_CXX    "g++"
+#define HOST_AR     "ar"
+#define HOST_LD     "ld"
+#endif
+
 EosResult eos_toolchain_detect_host(EosToolchain *tc) {
     memset(tc, 0, sizeof(*tc));
     strncpy(tc->name, "host", EOS_MAX_NAME - 1);
     tc->arch = EOS_ARCH_HOST;
-
-#ifdef _WIN32
-    strncpy(tc->target_triple, "x86_64-pc-windows-msvc", EOS_MAX_NAME - 1);
-    strncpy(tc->cc, "cl.exe", EOS_MAX_PATH - 1);
-    strncpy(tc->cxx, "cl.exe", EOS_MAX_PATH - 1);
-    strncpy(tc->ar, "lib.exe", EOS_MAX_PATH - 1);
-    strncpy(tc->ld, "link.exe", EOS_MAX_PATH - 1);
-#elif defined(__APPLE__)
-    strncpy(tc->target_triple, "x86_64-apple-darwin", EOS_MAX_NAME - 1);
-    strncpy(tc->cc, "cc", EOS_MAX_PATH - 1);
-    strncpy(tc->cxx, "c++", EOS_MAX_PATH - 1);
-    strncpy(tc->ar, "ar", EOS_MAX_PATH - 1);
-    strncpy(tc->ld, "ld", EOS_MAX_PATH - 1);
-#else
-    strncpy(tc->target_triple, "x86_64-linux-gnu", EOS_MAX_NAME - 1);
-    strncpy(tc->cc, "gcc", EOS_MAX_PATH - 1);
-    strncpy(tc->cxx, "g++", EOS_MAX_PATH - 1);
-    strncpy(tc->ar, "ar", EOS_MAX_PATH - 1);
-    strncpy(tc->ld, "ld", EOS_MAX_PATH - 1);
-#endif
+    strncpy(tc->target_triple, HOST_TRIPLE, EOS_MAX_NAME - 1);
+    strncpy(tc->cc, HOST_CC, EOS_MAX_PATH - 1);
+    strncpy(tc->cxx, HOST_CXX, EOS_MAX_PATH - 1);
+    strncpy(tc->ar, HOST_AR, EOS_MAX_PATH - 1);
+    strncpy(tc->ld, HOST_LD, EOS_MAX_PATH - 1);
 
     EOS_INFO("Detected host toolchain: %s", tc->target_triple);
     return EOS_OK;
