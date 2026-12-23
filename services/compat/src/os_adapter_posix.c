@@ -654,6 +654,12 @@ static int posix_queue_send(uint8_t handle, const void *item, uint32_t timeout_m
     if (!queue_valid(handle) || !item) return -1;
     posix_queue_t *q = &g_queues[handle];
 
+    /* Fixed before the first wait. A waiter can be woken and find that another
+     * task got there first; a deadline worked out again on each pass moved
+     * away every time that happened, so the call could wait without end. */
+    struct timespec deadline;
+    ms_to_abstime(timeout_ms, &deadline);
+
     pthread_mutex_lock(&q->lock);
 
     while (q->count == q->capacity) {
@@ -665,8 +671,6 @@ static int posix_queue_send(uint8_t handle, const void *item, uint32_t timeout_m
             pthread_cond_wait(&q->not_full, &q->lock);
             continue;
         }
-        struct timespec deadline;
-        ms_to_abstime(timeout_ms, &deadline);
         if (pthread_cond_timedwait(&q->not_full, &q->lock, &deadline) == ETIMEDOUT) {
             pthread_mutex_unlock(&q->lock);
             return -1;
@@ -687,6 +691,12 @@ static int posix_queue_receive(uint8_t handle, void *item, uint32_t timeout_ms)
     if (!queue_valid(handle) || !item) return -1;
     posix_queue_t *q = &g_queues[handle];
 
+    /* Fixed before the first wait. A waiter can be woken and find that another
+     * task got there first; a deadline worked out again on each pass moved
+     * away every time that happened, so the call could wait without end. */
+    struct timespec deadline;
+    ms_to_abstime(timeout_ms, &deadline);
+
     pthread_mutex_lock(&q->lock);
 
     while (q->count == 0u) {
@@ -698,8 +708,6 @@ static int posix_queue_receive(uint8_t handle, void *item, uint32_t timeout_ms)
             pthread_cond_wait(&q->not_empty, &q->lock);
             continue;
         }
-        struct timespec deadline;
-        ms_to_abstime(timeout_ms, &deadline);
         if (pthread_cond_timedwait(&q->not_empty, &q->lock, &deadline) == ETIMEDOUT) {
             pthread_mutex_unlock(&q->lock);
             return -1;
