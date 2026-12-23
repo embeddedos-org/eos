@@ -69,10 +69,12 @@ static void sensor_task(void *arg)
         /* Send over BLE */
         int ret = eos_ble_send((const uint8_t *)&pkt, sizeof(pkt));
         if (ret == 0) {
-            printf("[ble-sensor] TX seq=%lu temp=%d.%02d°C crc=0x%08lx\n",
+            /* The sign goes first on its own: -50 / 100 is 0, which has none. */
+            int t = pkt.temperature_x100;
+            int abs_t = t < 0 ? -t : t;
+            printf("[ble-sensor] TX seq=%lu temp=%s%d.%02d°C crc=0x%08lx\n",
                    (unsigned long)pkt.sequence,
-                   pkt.temperature_x100 / 100,
-                   pkt.temperature_x100 % 100,
+                   t < 0 ? "-" : "", abs_t / 100, abs_t % 100,
                    (unsigned long)pkt.crc);
         }
 
