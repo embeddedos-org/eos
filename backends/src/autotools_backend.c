@@ -4,6 +4,7 @@
 
 #include "eos/backend.h"
 #include "eos/shell_cmd.h"
+#include "backend_make.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -12,14 +13,7 @@ static EosResult autotools_configure(EosBackend *self, const char *src_dir,
                                      const EosPackage *pkg) {
     (void)self; (void)build_dir;
     EosShellCmd cmd;
-    eos_shell_cmd_init(&cmd);
-    eos_shell_cmd_text(&cmd, "cd ");
-    eos_shell_cmd_arg(&cmd, src_dir);
-    eos_shell_cmd_text(&cmd, " && ./configure");
-    if (toolchain_file && toolchain_file[0]) {
-        eos_shell_cmd_text(&cmd, " --host=");
-        eos_shell_cmd_arg(&cmd, toolchain_file);
-    }
+    backend_configure_script_start(&cmd, src_dir, toolchain_file);
     /* --<key>=<value>: the key is an option name, one word; the value quoted. */
     int option_count = eos_pkg_option_count(pkg);
     for (int i = 0; i < option_count; i++) {
@@ -34,35 +28,18 @@ static EosResult autotools_configure(EosBackend *self, const char *src_dir,
 
 static EosResult autotools_build(EosBackend *self, const char *build_dir, int jobs) {
     (void)self;
-    EosShellCmd cmd;
-    eos_shell_cmd_init(&cmd);
-    eos_shell_cmd_text(&cmd, "make -C ");
-    eos_shell_cmd_arg(&cmd, build_dir);
-    eos_shell_cmd_text(&cmd, " -j");
-    eos_shell_cmd_int(&cmd, jobs > 0 ? jobs : 4);
-    return eos_shell_cmd_run(&cmd, "Autotools build");
+    return backend_make_build(build_dir, jobs, "Autotools build");
 }
 
 static EosResult autotools_clean(EosBackend *self, const char *build_dir) {
     (void)self;
-    EosShellCmd cmd;
-    eos_shell_cmd_init(&cmd);
-    eos_shell_cmd_text(&cmd, "make -C ");
-    eos_shell_cmd_arg(&cmd, build_dir);
-    eos_shell_cmd_text(&cmd, " distclean");
-    return eos_shell_cmd_run(&cmd, "Autotools clean");
+    return backend_make_target(build_dir, "distclean", "Autotools clean");
 }
 
 static EosResult autotools_install(EosBackend *self, const char *build_dir,
                                    const char *install_dir) {
     (void)self;
-    EosShellCmd cmd;
-    eos_shell_cmd_init(&cmd);
-    eos_shell_cmd_text(&cmd, "make -C ");
-    eos_shell_cmd_arg(&cmd, build_dir);
-    eos_shell_cmd_text(&cmd, " install DESTDIR=");
-    eos_shell_cmd_arg(&cmd, install_dir);
-    return eos_shell_cmd_run(&cmd, "Autotools install");
+    return backend_make_install(build_dir, "DESTDIR", install_dir, "Autotools install");
 }
 
 void eos_backend_autotools_init(EosBackend *b) {
