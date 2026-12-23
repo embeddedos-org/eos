@@ -299,11 +299,14 @@ void eos_ima_dump(const EosIma *ima) {
 
 /* ==== dm-verity ==== */
 
+/* veritysetup's default for both the data and the hash block size. */
+#define DMVERITY_DEFAULT_BLOCK_SIZE 4096
+
 void eos_dmverity_init(EosDmVerity *dv) {
     memset(dv, 0, sizeof(*dv));
     strncpy(dv->hash_algo, "sha256", sizeof(dv->hash_algo) - 1);
-    dv->data_block_size = 4096;
-    dv->hash_block_size = 4096;
+    dv->data_block_size = DMVERITY_DEFAULT_BLOCK_SIZE;
+    dv->hash_block_size = DMVERITY_DEFAULT_BLOCK_SIZE;
 }
 
 int eos_dmverity_create(EosDmVerity *dv, const char *image_path,
@@ -359,28 +362,35 @@ int eos_dmverity_create(EosDmVerity *dv, const char *image_path,
     return dv->root_hash[0] != '\0' ? 0 : -1;
 }
 
-int eos_dmverity_generate_table(const EosDmVerity *dv, char *table, size_t table_sz) {
-    snprintf(table, table_sz,
-             "0 %llu verity 1 %s %s %u %u %llu 0 %s %s %s",
-             (unsigned long long)(dv->data_blocks * dv->data_block_size / 512),
+/* Device-mapper tables count in 512-byte sectors. */
+#define DM_SECTOR_SIZE 512
+
+/* Write the dm-verity table line between prefix and suffix. The table and
+ * the dm-mod.create= kernel parameter carry the same line, so it is spelled
+ * once here; one snprintf keeps truncation as it was for each caller. */
+static void dmverity_format_table(const EosDmVerity *dv, char *out, size_t out_sz,
+                                  const char *prefix, const char *suffix) {
+    snprintf(out, out_sz,
+             "%s0 %llu verity 1 %s %s %u %u %llu 0 %s %s %s%s",
+             prefix,
+             (unsigned long long)(dv->data_blocks * dv->data_block_size / DM_SECTOR_SIZE),
              dv->data_device, dv->hash_device,
              dv->data_block_size, dv->hash_block_size,
              (unsigned long long)dv->data_blocks,
              dv->hash_algo, dv->root_hash,
-             dv->salt[0] ? dv->salt : "-");
+             dv->salt[0] ? dv->salt : "-",
+             suffix);
+}
+
+int eos_dmverity_generate_table(const EosDmVerity *dv, char *table, size_t table_sz) {
+    dmverity_format_table(dv, table, table_sz, "", "");
     return 0;
 }
 
 int eos_dmverity_generate_kernel_params(const EosDmVerity *dv,
                                         char *params, size_t params_sz) {
-    snprintf(params, params_sz,
-             "dm-mod.create=\"verity,,,ro,0 %llu verity 1 %s %s %u %u %llu 0 %s %s %s\"",
-             (unsigned long long)(dv->data_blocks * dv->data_block_size / 512),
-             dv->data_device, dv->hash_device,
-             dv->data_block_size, dv->hash_block_size,
-             (unsigned long long)dv->data_blocks,
-             dv->hash_algo, dv->root_hash,
-             dv->salt[0] ? dv->salt : "-");
+    dmverity_format_table(dv, params, params_sz,
+                          "dm-mod.create=\"verity,,,ro,", "\"");
     return 0;
 }
 
