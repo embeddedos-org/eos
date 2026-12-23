@@ -25,7 +25,7 @@
 
 typedef struct {
     bool                  in_use;
-    bool                  created;
+    bool                  created;     /* eos_handle names a live timer */
     eos_swtimer_handle_t  eos_handle;
     WDOG_FUNC             callback;
     int                   parameter;
@@ -112,17 +112,19 @@ STATUS wdStart(WDOG_ID wdId, int delay_ticks,
 
     vxw_wdog_entry_t *e = &s_wdog_table[slot];
 
-    /* Stop any previously running timer before reconfiguring */
-    eos_swtimer_stop(e->eos_handle);
+    /*
+     * EoS software timer doesn't expose a "set period" API after creation.
+     * Recreate the timer with the new period. Stop and delete the old one
+     * first. There is none if an earlier wdStart() could not create it.
+     */
+    if (e->created) {
+        eos_swtimer_stop(e->eos_handle);
+        eos_swtimer_delete(e->eos_handle);
+        e->created = false;
+    }
 
     e->callback  = callback;
     e->parameter = parameter;
-
-    /*
-     * EoS software timer doesn't expose a "set period" API after creation.
-     * Recreate the timer with the new period. Delete the old one first.
-     */
-    eos_swtimer_delete(e->eos_handle);
 
     uint32_t period_ms = (uint32_t)delay_ticks * EOS_VXWORKS_TICK_PERIOD_MS;
     if (period_ms == 0) period_ms = 1;
@@ -131,11 +133,13 @@ STATUS wdStart(WDOG_ID wdId, int delay_ticks,
     int rc = eos_swtimer_create(&th, "vxWdog", period_ms, false,
                                  vxw_wdog_trampoline, e);
     if (rc != EOS_KERN_OK) {
-        e->in_use = false;
+        /* The watchdog still belongs to the caller, who may start it again
+         * when a timer is free, or delete it. Only the timer is gone. */
         return ERROR;
     }
 
     e->eos_handle = th;
+    e->created    = true;
 
     rc = eos_swtimer_start(e->eos_handle);
     return (rc == EOS_KERN_OK) ? OK : ERROR;
@@ -145,6 +149,8 @@ STATUS wdCancel(WDOG_ID wdId)
 {
     int slot = vxw_wdog_id_to_slot(wdId);
     if (slot < 0) return ERROR;
+
+    if (!s_wdog_table[slot].created) return OK;   /* no timer: not running */
 
     int rc = eos_swtimer_stop(s_wdog_table[slot].eos_handle);
     return (rc == EOS_KERN_OK) ? OK : ERROR;
@@ -157,9 +163,11 @@ STATUS wdDelete(WDOG_ID wdId)
 
     vxw_wdog_entry_t *e = &s_wdog_table[slot];
 
-    eos_swtimer_stop(e->eos_handle);
-    int rc = eos_swtimer_delete(e->eos_handle);
-    if (rc != EOS_KERN_OK) return ERROR;
+    if (e->created) {
+        eos_swtimer_stop(e->eos_handle);
+        int rc = eos_swtimer_delete(e->eos_handle);
+        if (rc != EOS_KERN_OK) return ERROR;
+    }
 
     e->in_use  = false;
     e->created = false;

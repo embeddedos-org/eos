@@ -624,6 +624,18 @@ target_include_directories(test_vxworks_task PRIVATE
     ${EoS_SOURCE_DIR}/include)
 add_test(NAME test_vxworks_task COMMAND test_vxworks_task)
 
+# --- test_vxworks_wd: VxWorks watchdog timers over the EoS kernel ---
+# #includes services/vxworks/src/vxworks_wd.c with the kernel timer calls
+# stubbed, as test_vxworks_task does. Pins that a watchdog survives a
+# wdStart() that found no free kernel timer.
+add_executable(test_vxworks_wd test_vxworks_wd.c)
+target_include_directories(test_vxworks_wd PRIVATE
+    ${EoS_SOURCE_DIR}/services/vxworks/include
+    ${EoS_SOURCE_DIR}/kernel/include
+    ${EoS_SOURCE_DIR}/hal/include
+    ${EoS_SOURCE_DIR}/include)
+add_test(NAME test_vxworks_wd COMMAND test_vxworks_wd)
+
 # --- test_posix_threads: pthread attributes, create/join error paths (#270) ---
 # #includes services/posix/src/posix_threads.c with its POSIX names renamed
 # (it defines pthread_create/join/exit/self and the pthread_attr_* set, which
