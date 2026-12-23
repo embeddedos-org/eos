@@ -32,6 +32,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 /* net.h wraps its declarations in #if EOS_ENABLE_NET, but CMake adds this
@@ -141,27 +142,56 @@ int eos_net_send(eos_socket_t sock, const void *data, size_t len)
     return n < 0 ? -1 : (int)n;
 }
 
-int eos_net_recv(eos_socket_t sock, void *buf, size_t len, uint32_t timeout_ms)
+static uint64_t now_ms(void)
 {
-    if (sock < 0 || (!buf && len > 0)) return -1;
+    struct timespec ts;
+    (void)clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
 
-    struct timeval tv;
-    tv.tv_sec = (time_t)(timeout_ms / 1000u);
-    tv.tv_usec = (suseconds_t)((timeout_ms % 1000u) * 1000u);
+/* The wait shared by eos_net_recv() and eos_net_recvfrom(). Returns the byte
+ * count, 0 on timeout, -1 on error. from/from_len may be NULL.
+ *
+ * A signal handler running in this thread ends recv(2) early with EINTR, and
+ * on Linux SA_RESTART does not restart a call that has a receive timeout. That
+ * is neither data, nor a timeout, nor a broken socket, so wait again for
+ * whatever is left of timeout_ms. */
+static int recv_wait(int sock, void *buf, size_t len, uint32_t timeout_ms,
+                     struct sockaddr *from, socklen_t *from_len)
+{
     /* A zero timeout means "block forever" to SO_RCVTIMEO, which is the
      * opposite of what a caller passing 0 expects. Skipping the setsockopt
      * was not enough: the socket then blocked on the default, or on the
      * timeout an earlier call left behind. 0 is a poll, so use MSG_DONTWAIT. */
-    int flags = 0;
-    if (timeout_ms > 0) {
-        (void)setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    } else {
-        flags = MSG_DONTWAIT;
-    }
+    int flags = (timeout_ms == 0) ? MSG_DONTWAIT : 0;
+    uint64_t start = now_ms();
+    uint32_t left = timeout_ms;
 
-    ssize_t n = recv(sock, buf, len, flags);
-    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return 0;  /* timed out */
-    return n < 0 ? -1 : (int)n;
+    for (;;) {
+        if (timeout_ms > 0) {
+            struct timeval tv;
+            tv.tv_sec = (time_t)(left / 1000u);
+            tv.tv_usec = (suseconds_t)((left % 1000u) * 1000u);
+            (void)setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        }
+
+        ssize_t n = recvfrom(sock, buf, len, flags, from, from_len);
+        if (n >= 0) return (int)n;
+        if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;  /* timed out */
+        if (errno != EINTR) return -1;
+
+        if (timeout_ms > 0) {
+            uint64_t spent = now_ms() - start;
+            if (spent >= timeout_ms) return 0;
+            left = timeout_ms - (uint32_t)spent;
+        }
+    }
+}
+
+int eos_net_recv(eos_socket_t sock, void *buf, size_t len, uint32_t timeout_ms)
+{
+    if (sock < 0 || (!buf && len > 0)) return -1;
+    return recv_wait(sock, buf, len, timeout_ms, NULL, NULL);
 }
 
 int eos_net_sendto(eos_socket_t sock, const void *data, size_t len,
@@ -179,24 +209,14 @@ int eos_net_recvfrom(eos_socket_t sock, void *buf, size_t len,
 {
     if (sock < 0 || (!buf && len > 0)) return -1;
 
-    /* 0 is a poll; see eos_net_recv(). */
-    int flags = 0;
-    if (timeout_ms > 0) {
-        struct timeval tv;
-        tv.tv_sec = (time_t)(timeout_ms / 1000u);
-        tv.tv_usec = (suseconds_t)((timeout_ms % 1000u) * 1000u);
-        (void)setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    } else {
-        flags = MSG_DONTWAIT;
-    }
-
     struct sockaddr_in sa;
     socklen_t sl = sizeof(sa);
-    ssize_t n = recvfrom(sock, buf, len, flags, (struct sockaddr *)&sa, &sl);
-    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return 0;
-    if (n < 0) return -1;
-    if (addr) from_sockaddr(&sa, addr);
-    return (int)n;
+    memset(&sa, 0, sizeof(sa));
+    int n = recv_wait(sock, buf, len, timeout_ms, (struct sockaddr *)&sa, &sl);
+    /* Set only if a sender was stored: not on a timeout, and not for TCP on
+     * Linux. A zero-length datagram does have one. */
+    if (n >= 0 && addr && sa.sin_family == AF_INET) from_sockaddr(&sa, addr);
+    return n;
 }
 
 int eos_net_close(eos_socket_t sock)
