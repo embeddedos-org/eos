@@ -274,6 +274,12 @@ add_executable(test_rtos_acl test_rtos_acl.c)
 target_link_libraries(test_rtos_acl PRIVATE eos_rtos_security)
 add_test(NAME test_rtos_acl COMMAND test_rtos_acl)
 
+# --- test_stm32f4_i2c_error: STM32F4 I2C releases the bus on error ---
+# #includes hal/src/hal_stm32f4/hal_stm32f4_i2c.c with the I2C1 registers in
+# ordinary memory. No hardware or simulator is involved.
+add_executable(test_stm32f4_i2c_error test_stm32f4_i2c_error.c)
+add_test(NAME test_stm32f4_i2c_error COMMAND test_stm32f4_i2c_error)
+
 # --- test_e2e: kernel boot-to-task end-to-end path ---
 add_executable(test_e2e test_e2e.c)
 target_link_libraries(test_e2e PRIVATE eos_kernel)
