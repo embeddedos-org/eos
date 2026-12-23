@@ -131,8 +131,8 @@
         <p>Multi-level sleep states, dynamic voltage/frequency scaling, peripheral clock gating, and wake-on-event support.</p>
       </div>
       <div class="feature-card" style="border-top: 3px solid #e3b341;">
-        <h3>Networking Stack</h3>
-        <p>Full TCP/IP stack with HTTP client/server, MQTT, CoAP, WebSocket, mDNS, TLS 1.3, and Wi-Fi/BLE/LoRa drivers.</p>
+        <h3>Networking</h3>
+        <p>Socket API over the POSIX sockets of Linux and macOS, DNS lookup, and an MQTT 3.1.1 client that connects and disconnects. MQTT messaging, HTTP, mDNS and a bare-metal IP stack are planned.</p>
       </div>
       <div class="feature-card" style="border-top: 3px solid #f85149;">
         <h3>Sensor Framework</h3>
@@ -184,7 +184,7 @@ cmake --build build --target flash</code></pre>
         </tr>
         <tr>
           <td><code>eos/net</code></td>
-          <td>Networking — TCP/IP, HTTP, MQTT, CoAP</td>
+          <td>Networking — sockets, DNS, MQTT connect</td>
           <td><code>eos/net.h</code></td>
         </tr>
         <tr>
