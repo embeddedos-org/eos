@@ -279,6 +279,11 @@ add_executable(test_e2e test_e2e.c)
 target_link_libraries(test_e2e PRIVATE eos_kernel)
 add_test(NAME test_e2e COMMAND test_e2e)
 
+# --- test_swtimer_api: software timer handle checks and lifecycle ---
+add_executable(test_swtimer_api test_swtimer_api.c)
+target_link_libraries(test_swtimer_api PRIVATE eos_kernel)
+add_test(NAME test_swtimer_api COMMAND test_swtimer_api)
+
 # --- test_hal_stm32f4: STM32F4 peripheral register behaviour ---
 # Builds on the host against the simulated register block; it needed only the
 # board header directory on the include path, which is why it never ran.

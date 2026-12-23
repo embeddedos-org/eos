@@ -673,6 +673,20 @@ const char *eos_task_get_name(eos_task_handle_t h)
  * Software Timer Implementation
  * ============================================================ */
 
+/* The timer @p h names, or NULL if @p h is out of range or not created. */
+static swtimer_t *swtimer_get(eos_swtimer_handle_t h)
+{
+    if (h >= EOS_MAX_TIMERS || !g_timers[h].in_use) return NULL;
+    return &g_timers[h];
+}
+
+/* Set the next deadline one period from now. Call inside the critical
+ * section: see eos_swtimer_start(). */
+static void swtimer_set_deadline(swtimer_t *t)
+{
+    t->next_tick = eos_tick_get64() + t->period_ticks;
+}
+
 int eos_swtimer_create(eos_swtimer_handle_t *out, const char *name,
                         uint32_t period_ms, bool auto_reload,
                         eos_swtimer_callback_t callback, void *ctx)
@@ -680,25 +694,27 @@ int eos_swtimer_create(eos_swtimer_handle_t *out, const char *name,
     if (!out || !callback || period_ms == 0) return EOS_KERN_INVALID;
 
     for (int i = 0; i < EOS_MAX_TIMERS; i++) {
-        if (!g_timers[i].in_use) {
-            g_timers[i].in_use = 1;
-            g_timers[i].active = 0;
-            g_timers[i].auto_reload = auto_reload ? 1 : 0;
-            g_timers[i].name = name;
-            g_timers[i].period_ticks = period_ms;  /* 1 tick = 1 ms */
-            g_timers[i].next_tick = 0;
-            g_timers[i].callback = callback;
-            g_timers[i].ctx = ctx;
-            *out = (uint8_t)i;
-            return EOS_KERN_OK;
-        }
+        if (g_timers[i].in_use) continue;
+        g_timers[i] = (swtimer_t){
+            .in_use       = 1,
+            .active       = 0,
+            .auto_reload  = auto_reload ? 1 : 0,
+            .name         = name,
+            .period_ticks = period_ms,  /* 1 tick = 1 ms */
+            .next_tick    = 0,
+            .callback     = callback,
+            .ctx          = ctx,
+        };
+        *out = (uint8_t)i;
+        return EOS_KERN_OK;
     }
     return EOS_KERN_NO_MEMORY;
 }
 
 int eos_swtimer_start(eos_swtimer_handle_t h)
 {
-    if (h >= EOS_MAX_TIMERS || !g_timers[h].in_use) return EOS_KERN_INVALID;
+    swtimer_t *t = swtimer_get(h);
+    if (!t) return EOS_KERN_INVALID;
     /* Hold the critical section across the deadline calculation AND the
      * store: a 64-bit store is two 32-bit stores, and SysTick reads next_tick
      * every 1 ms — a SysTick landing mid-store at a 2^32 boundary could see
@@ -706,36 +722,39 @@ int eos_swtimer_start(eos_swtimer_handle_t h)
      * while the reset is still completing. The nested eos_tick_get64() call
      * is safe: save/restore semantics on both ports. */
     uint32_t crit = eos_port_enter_critical();
-    g_timers[h].next_tick = eos_tick_get64() + g_timers[h].period_ticks;
-    g_timers[h].active = 1;
+    swtimer_set_deadline(t);
+    t->active = 1;
     eos_port_exit_critical(crit);
     return EOS_KERN_OK;
 }
 
 int eos_swtimer_stop(eos_swtimer_handle_t h)
 {
-    if (h >= EOS_MAX_TIMERS || !g_timers[h].in_use) return EOS_KERN_INVALID;
-    g_timers[h].active = 0;
+    swtimer_t *t = swtimer_get(h);
+    if (!t) return EOS_KERN_INVALID;
+    t->active = 0;
     return EOS_KERN_OK;
 }
 
 int eos_swtimer_reset(eos_swtimer_handle_t h)
 {
-    if (h >= EOS_MAX_TIMERS || !g_timers[h].in_use) return EOS_KERN_INVALID;
+    swtimer_t *t = swtimer_get(h);
+    if (!t) return EOS_KERN_INVALID;
     /* Same torn-store hazard as eos_swtimer_start(): hold the critical
      * section across the calculation and the store (nested eos_tick_get64()
      * is safe on both ports). */
     uint32_t crit = eos_port_enter_critical();
-    g_timers[h].next_tick = eos_tick_get64() + g_timers[h].period_ticks;
+    swtimer_set_deadline(t);
     eos_port_exit_critical(crit);
     return EOS_KERN_OK;
 }
 
 int eos_swtimer_delete(eos_swtimer_handle_t h)
 {
-    if (h >= EOS_MAX_TIMERS || !g_timers[h].in_use) return EOS_KERN_INVALID;
-    g_timers[h].in_use = 0;
-    g_timers[h].active = 0;
+    swtimer_t *t = swtimer_get(h);
+    if (!t) return EOS_KERN_INVALID;
+    t->in_use = 0;
+    t->active = 0;
     return EOS_KERN_OK;
 }
 
@@ -747,18 +766,17 @@ void eos_swtimer_tick(uint64_t current_tick)
     for (int i = 0; i < EOS_MAX_TIMERS; i++) {
         swtimer_t *t = &g_timers[i];
         if (!t->in_use || !t->active) continue;
-        if (tick_expired(current_tick, t->next_tick)) {
-            /* Re-arm or retire before the callback, so whatever the callback
-             * does to its own timer (start, stop, reset, delete) is what
-             * stands. A one-shot that restarted itself used to be switched
-             * off again here on return. */
-            if (t->auto_reload) {
-                t->next_tick = current_tick + t->period_ticks;
-            } else {
-                t->active = 0;
-            }
-            t->callback((eos_swtimer_handle_t)i, t->ctx);
+        if (!tick_expired(current_tick, t->next_tick)) continue;
+        /* Re-arm or retire before the callback, so whatever the callback
+         * does to its own timer (start, stop, reset, delete) is what
+         * stands. A one-shot that restarted itself used to be switched
+         * off again here on return. */
+        if (t->auto_reload) {
+            t->next_tick = current_tick + t->period_ticks;
+        } else {
+            t->active = 0;
         }
+        t->callback((eos_swtimer_handle_t)i, t->ctx);
     }
 }
 
