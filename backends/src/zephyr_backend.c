@@ -4,23 +4,9 @@
 
 #include "eos/backend.h"
 #include "eos/shell_cmd.h"
+#include "backend_cmake.h"
 #include <stdio.h>
 #include <string.h>
-
-/* -D<key>=<value> for every option; the key unquoted as one word, the value
- * quoted. A value with spaces used to split into two arguments. */
-static void append_defines(EosShellCmd *cmd, const EosPackage *pkg,
-                           const char *skip_key) {
-    int option_count = eos_pkg_option_count(pkg);
-    for (int i = 0; i < option_count; i++) {
-        const EosKeyValue *opt = eos_pkg_option_at(pkg, i);
-        if (skip_key && strcmp(opt->key, skip_key) == 0) continue;
-        eos_shell_cmd_text(cmd, " -D");
-        eos_shell_cmd_word(cmd, opt->key);
-        eos_shell_cmd_text(cmd, "=");
-        eos_shell_cmd_arg(cmd, opt->value);
-    }
-}
 
 static EosResult zephyr_configure(EosBackend *self, const char *src_dir,
                                   const char *build_dir, const char *toolchain_file,
@@ -39,17 +25,11 @@ static EosResult zephyr_configure(EosBackend *self, const char *src_dir,
         eos_shell_cmd_text(&cmd, " ");
         eos_shell_cmd_arg(&cmd, src_dir);
     } else {
-        eos_shell_cmd_text(&cmd, "cmake -S ");
-        eos_shell_cmd_arg(&cmd, src_dir);
-        eos_shell_cmd_text(&cmd, " -B ");
-        eos_shell_cmd_arg(&cmd, build_dir);
-        eos_shell_cmd_text(&cmd, " -G Ninja -DBOARD=native_posix");
+        backend_append_cmake_generate(&cmd, src_dir, build_dir);
+        eos_shell_cmd_text(&cmd, " -DBOARD=native_posix");
     }
-    if (toolchain_file && toolchain_file[0]) {
-        eos_shell_cmd_text(&cmd, " -DCMAKE_TOOLCHAIN_FILE=");
-        eos_shell_cmd_arg(&cmd, toolchain_file);
-    }
-    append_defines(&cmd, pkg, "board");
+    backend_append_toolchain_file(&cmd, toolchain_file);
+    backend_append_defines(&cmd, pkg, "board");
     return eos_shell_cmd_run(&cmd, "Zephyr configure");
 }
 
@@ -66,12 +46,7 @@ static EosResult zephyr_build(EosBackend *self, const char *build_dir, int jobs)
     if (res != EOS_ERR_BUILD) return res;   /* ran and succeeded, or was refused */
 
     /* west is not there or failed: the build directory is a CMake tree too. */
-    eos_shell_cmd_init(&cmd);
-    eos_shell_cmd_text(&cmd, "cmake --build ");
-    eos_shell_cmd_arg(&cmd, build_dir);
-    eos_shell_cmd_text(&cmd, " -j ");
-    eos_shell_cmd_int(&cmd, jobs > 0 ? jobs : 4);
-    return eos_shell_cmd_run(&cmd, "Zephyr build (cmake)");
+    return backend_cmake_build(build_dir, jobs, "Zephyr build (cmake)");
 }
 
 static EosResult zephyr_install(EosBackend *self, const char *build_dir,
@@ -113,12 +88,7 @@ static EosResult zephyr_install(EosBackend *self, const char *build_dir,
 
 static EosResult zephyr_clean(EosBackend *self, const char *build_dir) {
     (void)self;
-    EosShellCmd cmd;
-    eos_shell_cmd_init(&cmd);
-    eos_shell_cmd_text(&cmd, "cmake --build ");
-    eos_shell_cmd_arg(&cmd, build_dir);
-    eos_shell_cmd_text(&cmd, " --target clean");
-    return eos_shell_cmd_run(&cmd, "Zephyr clean");
+    return backend_cmake_clean(build_dir, "Zephyr clean");
 }
 
 void eos_backend_zephyr_init(EosBackend *b) {
