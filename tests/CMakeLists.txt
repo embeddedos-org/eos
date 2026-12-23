@@ -557,6 +557,11 @@ if(UNIX)
     add_test(NAME test_linux_security_paths COMMAND test_linux_security_paths)
 endif()
 
+# --- test_linux_dmverity_table: dm-verity table and kernel parameter text ---
+add_executable(test_linux_dmverity_table test_linux_dmverity_table.c)
+target_link_libraries(test_linux_dmverity_table PRIVATE eos_linux_security)
+add_test(NAME test_linux_dmverity_table COMMAND test_linux_dmverity_table)
+
 # --- test_pkg_fetch: source fetch refuses an unverifiable download ---
 add_executable(test_pkg_fetch test_pkg_fetch.c)
 target_link_libraries(test_pkg_fetch PRIVATE eos_pkg eos_core)
