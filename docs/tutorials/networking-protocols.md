@@ -91,7 +91,7 @@ int mqtt_publish_sensor(float temp, float humidity) {
     char payload[128];
     int len = snprintf(payload, sizeof(payload),
                        "{\"temp\":%.1f,\"humidity\":%.1f,\"ts\":%lu}",
-                       temp, humidity, eos_uptime_ms());
+                       temp, humidity, eos_get_tick_ms());
 
     int rc = eos_mqtt_publish(mqtt, "home/sensor/01/data",
                                payload, len, /*qos=*/1);
@@ -210,14 +210,14 @@ void mqtt_task(void *arg) {
         if (rc != 0) {
             eos_log(EOS_LOG_WARN, "MQTT", "Loop error: %d — reconnecting", rc);
             eos_mqtt_disconnect(mqtt);
-            eos_sleep_ms(5000);
+            eos_delay_ms(5000);
             mqtt_connect();
             mqtt_subscribe_topics();
         }
 
         // Publish sensor data every 10 seconds
         static uint32_t last_pub = 0;
-        uint32_t now = eos_uptime_ms();
+        uint32_t now = eos_get_tick_ms();
         if (now - last_pub >= 10000) {
             float t, h;
             read_bme280(&t, &h);
@@ -426,7 +426,7 @@ int http_get_with_retry(const char *url, eos_http_response_t *resp,
         // Exponential backoff: 1s, 2s, 4s, ...
         uint32_t backoff = (1 << attempt) * 1000;
         if (backoff > 30000) backoff = 30000;
-        eos_sleep_ms(backoff);
+        eos_delay_ms(backoff);
     }
 
     eos_log(EOS_LOG_ERROR, "HTTP", "All %d attempts failed for %s",
@@ -588,13 +588,13 @@ void networking_main(void) {
     }
 
     // 2. Wait for IP address (WiFi/DHCP)
-    uint32_t wait_start = eos_uptime_ms();
+    uint32_t wait_start = eos_get_tick_ms();
     while (!eos_net_has_ip()) {
-        if (eos_uptime_ms() - wait_start > 30000) {
+        if (eos_get_tick_ms() - wait_start > 30000) {
             eos_log(EOS_LOG_FATAL, "NET", "No IP after 30 s — aborting");
             return;
         }
-        eos_sleep_ms(100);
+        eos_delay_ms(100);
     }
 
     // 3. Advertise via mDNS
@@ -605,7 +605,7 @@ void networking_main(void) {
     while (mqtt_retries < 5) {
         if (mqtt_connect() == 0) break;
         mqtt_retries++;
-        eos_sleep_ms(2000 * mqtt_retries);
+        eos_delay_ms(2000 * mqtt_retries);
     }
 
     if (mqtt == EOS_MQTT_INVALID) {
@@ -621,7 +621,7 @@ void networking_main(void) {
         if (rc != 0) {
             eos_log(EOS_LOG_WARN, "MQTT", "Loop error %d — reconnecting", rc);
             eos_mqtt_disconnect(mqtt);
-            eos_sleep_ms(5000);
+            eos_delay_ms(5000);
             mqtt_connect();
             mqtt_subscribe_topics();
         }
