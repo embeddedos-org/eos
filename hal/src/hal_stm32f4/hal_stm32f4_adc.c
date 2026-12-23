@@ -8,8 +8,10 @@
 
 #include <stdint.h>
 
+#ifndef ADC1_BASE   /* the host test puts register blocks in memory here */
 #define ADC1_BASE   0x40012000UL
 #define ADC_COMMON  0x40012300UL
+#endif
 
 typedef struct {
     volatile uint32_t SR;
@@ -74,13 +76,15 @@ uint32_t eos_stm32f4_adc_read(uint8_t channel)
 {
     if (channel > 18) return 0;
 
-    /* Set sample time to 84 cycles for this channel */
+    /* Sample time: 84 cycles (4 us at 21 MHz) for the pins. The temperature
+     * sensor (16) and the internal reference (17) need at least 10 us and the
+     * battery channel (18) 5 us, so those get 480 cycles (22.9 us). */
     if (channel < 10) {
         ADC1->SMPR2 &= ~(7U << (channel * 3));
         ADC1->SMPR2 |= (4U << (channel * 3));
     } else {
         ADC1->SMPR1 &= ~(7U << ((channel - 10) * 3));
-        ADC1->SMPR1 |= (4U << ((channel - 10) * 3));
+        ADC1->SMPR1 |= ((channel >= 16 ? 7U : 4U) << ((channel - 10) * 3));
     }
 
     /* Single conversion, 1 channel in sequence */
