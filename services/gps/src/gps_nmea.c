@@ -3,27 +3,39 @@
 // ISO/IEC 25000 | ISO/IEC/IEEE 15288:2023
 
 #include <eos/gps_nmea.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
 
 #if EOS_ENABLE_GPS
 
-/* Parse standard NMEA $GPRMC sentence */
-int eos_gps_parse_gprmc(const char *nmea, eos_gps_data_t *data) {
-    if (!nmea || !data) return -1;
-    if (strncmp(nmea, "$GPRMC", 6) != 0) return -1;
-    
-    char buf[128];
-    strncpy(buf, nmea, sizeof(buf)-1);
-    buf[sizeof(buf)-1] = '\0';
-    
-    char *tokens[15];
-    int tok_cnt = 0;
+#define NMEA_SENTENCE_MAX 128   /* longest sentence copied for parsing */
+#define RMC_MAX_FIELDS    15
+#define RMC_MIN_FIELDS    8     /* through the speed field */
+
+/* $GPRMC field positions (field 0 is the "$GPRMC" tag). */
+enum {
+    RMC_STATUS   = 2,
+    RMC_LAT      = 3,
+    RMC_LAT_HEMI = 4,
+    RMC_LON      = 5,
+    RMC_LON_HEMI = 6,
+    RMC_SPEED    = 7,
+};
+
+/* Raw DDMM.MMMM / DDDMM.MMMM upper bounds for eos_gps_coord_from_nmea(). */
+#define NMEA_LAT_RAW_MAX  9000.0
+#define NMEA_LON_RAW_MAX 18000.0
+
+/* Split buf in place on commas, preserving empty fields, and store up
+ * to max_fields field pointers. strtok() would collapse consecutive
+ * delimiters, which shifts field indices when any NMEA field is empty --
+ * a normal condition during a no-fix state. Returns the field count. */
+static int split_nmea_fields(char *buf, char **fields, int max_fields) {
+    int count = 0;
     char *p = buf;
-    while (p && tok_cnt < 15) {
-        tokens[tok_cnt++] = p;
+    while (p && count < max_fields) {
+        fields[count++] = p;
         char *comma = strchr(p, ',');
         if (comma) {
             *comma = '\0';
@@ -32,16 +44,29 @@ int eos_gps_parse_gprmc(const char *nmea, eos_gps_data_t *data) {
             break;
         }
     }
+    return count;
+}
+
+/* Parse standard NMEA $GPRMC sentence */
+int eos_gps_parse_gprmc(const char *nmea, eos_gps_data_t *data) {
+    if (!nmea || !data) return -1;
+    if (strncmp(nmea, "$GPRMC", 6) != 0) return -1;
     
-    if (tok_cnt < 8) return -2;
+    char buf[NMEA_SENTENCE_MAX];
+    strncpy(buf, nmea, sizeof(buf)-1);
+    buf[sizeof(buf)-1] = '\0';
+    
+    char *tokens[RMC_MAX_FIELDS];
+    if (split_nmea_fields(buf, tokens, RMC_MAX_FIELDS) < RMC_MIN_FIELDS)
+        return -2;
     
     /* Check status (A=Active, V=Void) */
-    if (strcmp(tokens[2], "A") != 0) {
+    if (strcmp(tokens[RMC_STATUS], "A") != 0) {
         data->fix_valid = false;
         return 0;
     }
 
-    if (tokens[3][0] == '\0' || tokens[5][0] == '\0') {
+    if (tokens[RMC_LAT][0] == '\0' || tokens[RMC_LON][0] == '\0') {
         data->fix_valid = false;
         return 0;
     }
@@ -54,15 +79,16 @@ int eos_gps_parse_gprmc(const char *nmea, eos_gps_data_t *data) {
      * as the GPGGA parser, so the two range checks cannot diverge. */
     double latitude = 0.0;
     double longitude = 0.0;
-    if (!eos_gps_coord_from_nmea(atof(tokens[3]), 9000.0, &latitude) ||
-        !eos_gps_coord_from_nmea(atof(tokens[5]), 18000.0, &longitude)) {
+    if (!eos_gps_coord_from_nmea(atof(tokens[RMC_LAT]), NMEA_LAT_RAW_MAX, &latitude) ||
+        !eos_gps_coord_from_nmea(atof(tokens[RMC_LON]), NMEA_LON_RAW_MAX, &longitude)) {
         data->fix_valid = false;
         return 0;
     }
-    data->latitude = (strcmp(tokens[4], "S") == 0) ? -latitude : latitude;
-    data->longitude = (strcmp(tokens[6], "W") == 0) ? -longitude : longitude;
+    data->latitude = (strcmp(tokens[RMC_LAT_HEMI], "S") == 0) ? -latitude : latitude;
+    data->longitude = (strcmp(tokens[RMC_LON_HEMI], "W") == 0) ? -longitude : longitude;
     
-    data->speed_knots = (tokens[7][0] != '\0') ? (float)atof(tokens[7]) : 0.0f;
+    data->speed_knots = (tokens[RMC_SPEED][0] != '\0')
+                            ? (float)atof(tokens[RMC_SPEED]) : 0.0f;
     data->fix_valid = true;
     return 0;
 }
