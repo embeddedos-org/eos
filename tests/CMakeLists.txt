@@ -314,6 +314,11 @@ add_executable(test_security test_security.c)
 target_link_libraries(test_security PRIVATE eos_security eos_crypto)
 add_test(NAME test_security COMMAND test_security)
 
+# --- test_security_firmware_hash: firmware SHA-256 recorded before signing ---
+add_executable(test_security_firmware_hash test_security_firmware_hash.c)
+target_link_libraries(test_security_firmware_hash PRIVATE eos_security eos_crypto)
+add_test(NAME test_security_firmware_hash COMMAND test_security_firmware_hash)
+
 # --- test_os_services: Watchdog, audit ---
 add_executable(test_os_services test_os_services.c)
 # For os_services_test_hook.h, the internal seam that substitutes the
