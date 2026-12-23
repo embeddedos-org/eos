@@ -86,7 +86,8 @@ eos_mqtt_status_t eos_mqtt_parse_header(const uint8_t *buf, size_t len,
 /* ---- Encoders ----
  * Each returns the total packet length written to buf, or -1 when
  * an argument is invalid or cap is too small. Nothing is written
- * past cap; on -1 the buffer contents are unspecified. */
+ * past cap; on -1 the buffer contents are unspecified. Client ids, user
+ * names and topics must be well-formed UTF-8 (MQTT-1.5.3-1). */
 
 /* CONNECT. username may be NULL (flag clear); password requires a
  * username (MQTT-3.1.2-22). A zero-length client_id is accepted
