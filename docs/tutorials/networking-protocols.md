@@ -1,8 +1,16 @@
 # Networking Protocols Tutorial
 
 Use MQTT, HTTP, and mDNS over WiFi or Ethernet with the EoS `net/` module.
-Includes broker connection, REST client, service discovery, TLS, and error
-handling patterns.
+Includes broker connection, REST client, service discovery, and error handling
+patterns.
+
+> **Most of this is not implemented yet.** On Linux and macOS, sockets, DNS and
+> MQTT connect/disconnect work. MQTT publish, subscribe and loop, HTTP and mDNS
+> are declared in `net.h` but return `-1` on every target, and on targets
+> without a socket backend connect, send and receive do too. The examples show how the
+> declared API is meant to be used; the "Expected output" blocks for the
+> missing parts are what they should print, not what they print today. See the
+> networking row in [STATUS.md](../process/STATUS.md).
 
 > **Prerequisites:** Enable networking in your product profile
 > (`EOS_ENABLE_NET 1`) and establish a WiFi or Ethernet link first. See
@@ -13,8 +21,7 @@ handling patterns.
 ## MQTT
 
 EoS provides a lightweight MQTT 3.1.1 client via the `eos_mqtt_*` API defined
-in `net/include/eos/net.h`. Supports QoS 0, 1, and 2, last will, and
-TLS-secured connections.
+in `net/include/eos/net.h`. Last will and TLS are not supported.
 
 ### Broker Connection
 
@@ -124,76 +131,12 @@ eos_mqtt_publish(mqtt, "sensor/temperature", payload, len, 1);
 eos_mqtt_publish(mqtt, "command/firmware_update", cmd, cmd_len, 2);
 ```
 
-### Last Will and Testament (LWT)
+### Last Will and TLS
 
-The broker publishes the LWT message if the client disconnects unexpectedly:
-
-```c
-eos_mqtt_config_t cfg = {
-    .broker_host   = "192.168.1.10",
-    .broker_port   = 1883,
-    .client_id     = "eos-sensor-01",
-    .keepalive_sec = 60,
-};
-
-// Set LWT before connecting
-eos_mqtt_set_will(mqtt, "home/sensor/01/status", "offline", 7, /*qos=*/1,
-                  /*retain=*/true);
-```
-
-When the device goes offline unexpectedly, the broker publishes:
-
-```
-Topic:   home/sensor/01/status
-Payload: offline
-QoS:     1
-Retain:  true
-```
-
-### TLS-Secured MQTT (MQTTS)
-
-```c
-eos_mqtt_config_t cfg = {
-    .broker_host   = "mqtt.example.com",
-    .broker_port   = 8883,          // standard MQTTS port
-    .client_id     = "eos-sensor-01",
-    .username      = "device01",
-    .password      = "s3cr3t",
-    .keepalive_sec = 60,
-};
-
-// Load CA certificate for server verification
-extern const uint8_t ca_cert_pem[];
-extern const size_t  ca_cert_pem_len;
-
-eos_mqtt_tls_config_t tls = {
-    .ca_cert      = ca_cert_pem,
-    .ca_cert_len  = ca_cert_pem_len,
-    .verify_server = true,
-};
-
-eos_mqtt_set_tls(&cfg, &tls);
-mqtt = eos_mqtt_connect(&cfg);
-```
-
-For mutual TLS (client certificate authentication):
-
-```c
-extern const uint8_t client_cert_pem[];
-extern const size_t  client_cert_pem_len;
-extern const uint8_t client_key_pem[];
-extern const size_t  client_key_pem_len;
-
-eos_mqtt_tls_config_t tls = {
-    .ca_cert         = ca_cert_pem,
-    .ca_cert_len     = ca_cert_pem_len,
-    .client_cert     = client_cert_pem,
-    .client_cert_len = client_cert_pem_len,
-    .client_key      = client_key_pem,
-    .client_key_len  = client_key_pem_len,
-    .verify_server   = true,
-};
-```
+Neither exists. `eos_mqtt_config_t` has no will or certificate fields, and the
+client always opens a plain TCP connection. Setting `broker_port` to 8883 does
+not turn on TLS: the user name and password are sent in clear text. Use the
+client only on a network you trust.
 
 ### MQTT Event Loop
 
@@ -562,19 +505,20 @@ Expected output:
 
 ## Error Handling Patterns
 
-### Common Error Codes
+### Return Values
 
-| Code | Constant | Meaning |
-|------|----------|---------|
-| 0 | `EOS_OK` | Success |
-| -1 | `EOS_ERR_NET_INIT` | Network stack not initialized |
-| -2 | `EOS_ERR_DNS` | DNS resolution failed |
-| -3 | `EOS_ERR_CONNECT` | TCP connection refused or timed out |
-| -4 | `EOS_ERR_SEND` | Send buffer full or connection reset |
-| -5 | `EOS_ERR_RECV` | Receive timed out |
-| -6 | `EOS_ERR_TLS` | TLS handshake failed |
-| -7 | `EOS_ERR_MQTT_PROTO` | MQTT protocol error (bad CONNACK) |
-| -8 | `EOS_ERR_MQTT_AUTH` | MQTT authentication rejected |
+The networking calls have no detailed error codes. Every failure is `-1`
+(`EOS_SOCKET_INVALID` and `EOS_MQTT_INVALID` are also `-1`), so a caller cannot
+tell a refused connection from a failed name lookup.
+
+| Return value | Meaning |
+|--------------|---------|
+| `-1` | Failed, or not implemented |
+| `0` | Success; from `eos_net_recv()` and `eos_net_recvfrom()`, a timeout or an orderly close |
+| `> 0` | Byte count from the send and receive calls |
+
+The socket, accept and `eos_mqtt_connect()` calls return a handle instead. `0`
+is a valid MQTT handle, so compare with `EOS_MQTT_INVALID`, not with zero.
 
 ### Defensive Networking Pattern
 
@@ -587,15 +531,8 @@ void networking_main(void) {
         return;
     }
 
-    // 2. Wait for IP address (WiFi/DHCP)
-    uint32_t wait_start = eos_uptime_ms();
-    while (!eos_net_has_ip()) {
-        if (eos_uptime_ms() - wait_start > 30000) {
-            eos_log(EOS_LOG_FATAL, "NET", "No IP after 30 s — aborting");
-            return;
-        }
-        eos_sleep_ms(100);
-    }
+    // 2. Bring the link up first; eos_net has no call that waits for one.
+    //    On WiFi, poll eos_wifi_is_connected() (see Wireless Stacks).
 
     // 3. Advertise via mDNS
     mdns_advertise_sensor();
@@ -635,13 +572,12 @@ void networking_main(void) {
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| `eos_net_init()` returns -1 | WiFi/Ethernet not configured | Call `eos_wifi_connect()` first |
-| DNS resolution fails | No DNS server | Set DNS via DHCP or `eos_wifi_set_dns()` |
-| MQTT CONNACK error 5 | Auth rejected | Check username/password in config |
+| Connect, send and receive always return -1 | No socket backend on this target | Only UNIX targets have one; see STATUS.md |
+| DNS resolution fails | No DNS server | Check the resolver settings of the host OS |
+| `eos_mqtt_connect()` fails | Broker unreachable, or it refused the login | Check host, port, username and password; the reason is not reported |
 | MQTT keepalive timeout | Loop not called often enough | Reduce loop timeout or increase keepalive |
 | HTTP 408 Request Timeout | Server too slow | Increase `eos_net_recv()` timeout |
 | mDNS no response | Multicast blocked | Ensure router allows 224.0.0.251:5353 |
-| TLS handshake fails | Certificate mismatch | Verify CA cert matches broker's cert |
 | `EOS_SOCKET_INVALID` | Max sockets reached | Close unused sockets, increase limit |
 
 ---
