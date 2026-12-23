@@ -568,6 +568,12 @@ add_executable(test_linux_security_fit test_linux_security_fit.c)
 target_link_libraries(test_linux_security_fit PRIVATE eos_linux_security)
 add_test(NAME test_linux_security_fit COMMAND test_linux_security_fit)
 
+# --- test_linux_security_rootfs_layout: /etc files the installers write ---
+# Portable: only the branches that run no shell are exercised.
+add_executable(test_linux_security_rootfs_layout test_linux_security_rootfs_layout.c)
+target_link_libraries(test_linux_security_rootfs_layout PRIVATE eos_linux_security)
+add_test(NAME test_linux_security_rootfs_layout COMMAND test_linux_security_rootfs_layout)
+
 # --- test_exec_argv: argv-form exec never invokes a shell (issue #172) ---
 add_executable(test_exec_argv test_exec_argv.c ../cmd/eos/exec_argv.c)
 target_include_directories(test_exec_argv PRIVATE ../cmd/eos)
