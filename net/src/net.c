@@ -4,7 +4,11 @@
 
 /**
  * @file net.c
- * @brief EoS Networking ΓÇö Stub implementation
+ * @brief EoS Networking — MQTT client, and stubs for what has no backend
+ *
+ * The MQTT connect/disconnect state machine is real. The socket functions here
+ * are the fallback for targets without net_posix.c; HTTP, mDNS and the other
+ * MQTT calls are stubs that return -1.
  */
 
 #include <eos/net.h>
