@@ -18,6 +18,10 @@
 
 #include "eos/os_adapter.h"
 
+#ifdef __APPLE__
+#include <pthread.h>
+#endif
+
 #include <stdio.h>
 #include <string.h>
 
@@ -122,6 +126,38 @@ static int test_tasks_actually_run(void)
     printf("  [PASS] tasks run and clean up\n");
     return 0;
 }
+
+#ifdef __APPLE__
+static volatile size_t g_stack_seen = 0;
+static void stack_task(void *arg)
+{
+    (void)arg;
+    g_stack_seen = pthread_get_stacksize_np(pthread_self());
+}
+
+/* Darwin refuses a stack size that is not a multiple of the page size. The
+ * refusal was ignored and the task ran on the 512 KB default, about half of
+ * what the last case asks for. Reading a thread's own stack size back is not
+ * portable, so this runs on Darwin only. */
+static int test_task_stack_size(void)
+{
+    printf("-- posix task stack size --\n");
+    const eos_os_adapter_t *a = &eos_posix_adapter;
+    static const uint32_t asked[] = { 65536u, 100000u, 1048576u, 1048577u };
+
+    for (size_t i = 0; i < sizeof(asked) / sizeof(asked[0]); i++) {
+        g_stack_seen = 0;
+        const int h = a->task_create("stack", stack_task, NULL, 5, asked[i]);
+        CHECK(h >= 0, "task created");
+        CHECK(a->task_delete((uint8_t)h) == 0, "task deleted");
+        CHECK(g_stack_seen >= asked[i], "stack is at least the size asked for");
+        CHECK(g_stack_seen < (size_t)asked[i] + 65536u, "and not a different size");
+    }
+
+    printf("  [PASS] stack size honoured\n");
+    return 0;
+}
+#endif
 
 static int test_mutex(void)
 {
@@ -305,6 +341,9 @@ int main(void)
 #ifdef EOS_HAVE_POSIX_ADAPTER
     if (test_vtable_is_complete()) return 1;
     if (test_tasks_actually_run()) return 1;
+#ifdef __APPLE__
+    if (test_task_stack_size()) return 1;
+#endif
     if (test_mutex()) return 1;
     if (test_semaphore_ceiling()) return 1;
     if (test_queue()) return 1;
