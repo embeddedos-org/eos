@@ -569,7 +569,7 @@ actually `#include`.
 |---|---|---|---|
 | Application | — (consumer's own) | — | Links any subset of the libraries below; `examples/` holds 13 example directories (§9) |
 | Runtime services | one target per service under `services/` (`services/CMakeLists.txt` + per-service files) | `<svc>/include/eos/*.h` per service | See §3.1 |
-| Networking | `eos_net` (`net/src/net.c`, `net/src/mqtt_codec.c`, + `net/src/net_posix.c` on non-cross UNIX) | `net/include/eos/net.h` | Socket-shaped facade; POSIX mapping on host; freestanding fallback returns `-1` (§7) |
+| Networking | `eos_net` (`net/src/net.c`, `net/src/mqtt_codec.c`, + `net/src/net_posix.c` on UNIX targets, native or cross) | `net/include/eos/net.h` | Socket-shaped facade; POSIX mapping on host; freestanding fallback returns `-1` (§7) |
 | Power | `eos_power` (`power/src/power.c`) | `power/include/eos/power.h` | Power-management abstraction; links `eos_hal` |
 | Drivers | `eos_drivers` (`drivers/src/driver_framework.c` only, in the root build) + `eos_devicetree` (`drivers/devicetree/`) | `drivers/include/eos/driver.h`, `drivers/include/eos/drivers.h` | Driver registration framework (§9, gap G-4) + bounds-checked flattened-devicetree parser with a fuzz target (`tests/fuzz/fuzz_devicetree.c`) |
 | Kernel | `eos_kernel` (`kernel/src/task.c`, `sync.c`, `ipc.c`, `multicore.c`, `mem/heap.c`) | `kernel/include/eos/kernel.h` (+ `arch.h`, `mem.h`, `multicore.h`, `boot_params.h`) | Tasks, mutex/semaphore sync, IPC, multicore, heap. Links `eos_hal` **PUBLIC** (see gap G-5) |
@@ -771,7 +771,7 @@ include`).
 | Kernel (`kernel.h`) | Experimental | Implemented; `test_kernel` passes per `docs/process/STATUS.md`. Limits in-header (`EOS_MAX_TASKS` 16, …); `EOS_WAIT_FOREVER 0xFFFFFFFFU`, `EOS_NO_WAIT 0U` |
 | HAL core (`hal.h`) | Experimental | Dispatch + host/RTOS/Win32 backends implemented (§4) |
 | HAL extended (`hal_extended.h`) | **Planned** | Stub TU only in the root build; functions `return -1` (§4) |
-| Sockets (`net.h`, socket section) | Experimental on host / **Planned** on bare metal | Real POSIX mapping in `net_posix.c` (host, non-cross UNIX); freestanding fallback validates args and returns `-1` for connect/send/recv/resolve |
+| Sockets (`net.h`, socket section) | Experimental on host / **Planned** on bare metal | Real POSIX mapping in `net_posix.c` (UNIX targets, native or cross); freestanding fallback validates args and returns `-1` for connect/send/recv/resolve |
 | MQTT (`net.h`, MQTT section) | Experimental (partial) | Codec (`net/src/mqtt_codec.c`) + connect/disconnect implemented in `net.c` over the `eos_net` socket API; **publish / subscribe / unsubscribe / loop still `return -1`** (in-code `TODO(#199 slice 3)`) |
 | HTTP (`net.h`) | **Planned** | `eos_http_get/post` `return -1` in *all* builds |
 | mDNS (`net.h`) | **Planned** | All entry points `return -1` / no-op in all builds |
