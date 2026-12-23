@@ -772,7 +772,7 @@ include`).
 | HAL core (`hal.h`) | Experimental | Dispatch + host/RTOS/Win32 backends implemented (§4) |
 | HAL extended (`hal_extended.h`) | **Planned** | Stub TU only in the root build; functions `return -1` (§4) |
 | Sockets (`net.h`, socket section) | Experimental on host / **Planned** on bare metal | Real POSIX mapping in `net_posix.c` (host, non-cross UNIX); freestanding fallback validates args and returns `-1` for connect/send/recv/resolve |
-| MQTT (`net.h`, MQTT section) | Experimental (partial) | Codec (`net/src/mqtt_codec.c`) + connect/disconnect implemented in `net.c` over the `eos_net` socket API; **publish / subscribe / unsubscribe / loop still `return -1`** (in-code `TODO(#199 slice 3)`) |
+| MQTT (`net.h`, MQTT section) | Experimental (partial) | Codec (`net/src/mqtt_codec.c`) + connect/disconnect implemented in `net.c` over the `eos_net` socket API; **publish / subscribe / unsubscribe / loop still `return -1`** (in-code `TODO(#259, slice 3)`) |
 | HTTP (`net.h`) | **Planned** | `eos_http_get/post` `return -1` in *all* builds |
 | mDNS (`net.h`) | **Planned** | All entry points `return -1` / no-op in all builds |
 | Crypto (`services/crypto/include/eos/crypto.h`) | Mixed | AES, SHA-256, SHA-512, CRC, Ed25519 implemented (NIST vectors pass per `docs/process/STATUS.md`); **RSA/ECC sign/verify are stubs that refuse to run** unless built with `EOS_ALLOW_STUB_CRYPTO` — fail-closed by design (`services/crypto/src/rsa_ecc_sha512.c`) |
@@ -1021,7 +1021,7 @@ means "the repo records this intent", never "this works".
   ADR: lwIP integration mode (bare-metal `NO_SYS` vs RTOS
   mode) and zero-copy buffer ownership.
 - **[PLANNED — source: `docs/eos-mqtt-client-design.md`
-  (design doc, tracker #199) + in-code markers in
+  (design doc, tracker #259) + in-code markers in
   `net/src/net.c`]** Complete the MQTT client on the codec
   already landed: publish / subscribe / unsubscribe / loop
   ("slice 3") written against the `eos_net` socket API so the
@@ -1109,7 +1109,7 @@ concurrent sweep — see the coherency review for the record).
 | Maturity states, evidence, stub admissions | `docs/process/STATUS.md` (measured 2026-08-29 per its header — its HAL-backend row is stale vs current `hal.h`/`hal_common.c`, §4 follows the code) |
 | Kernel surface, wait constants | `kernel/include/eos/kernel.h`; `docs/safety/robot-control-contract.md` §1–§2 (for tick/priority facts read there from `kernel/src/task.c`) |
 | HAL dispatch, backends, stubs | `hal/include/eos/hal.h`, `hal_extended.h`; `hal/src/hal_common.c`, `hal_linux.c`, `hal_extended_stubs.c`; tree listing for `hal_extended.c` non-inclusion + root `CMakeLists.txt` target sources |
-| Net / MQTT / HTTP / mDNS truth table | `net/include/eos/net.h`; `net/src/net.c` (incl. `TODO(#199 slice 3)`); `net/src/net_posix.c`; `docs/eos-mqtt-client-design.md`; `docs/adr/ADR-014-tcpip-via-lwip.md` |
+| Net / MQTT / HTTP / mDNS truth table | `net/include/eos/net.h`; `net/src/net.c` (incl. `TODO(#259, slice 3)`); `net/src/net_posix.c`; `docs/eos-mqtt-client-design.md`; `docs/adr/ADR-014-tcpip-via-lwip.md` |
 | Config collision, product reachability | `include/eos/eos_config.h` (42 profile branches) vs `products/` tree count (48) vs root `CMakeLists.txt` cache string (41 names) |
 | Guard collisions, duplicate headers | `core/include/eos/config.h`; `include/eos/package.h` vs `pkg/include/eos/package.h` (`diff` — diverged); `drivers/include/eos/gps_nmea.h` vs `services/gps/include/eos/gps_nmea.h` (shared `eos_gps_data_t` in `include/eos/gps_data.h` since #429) |
 | Guard uniqueness; which duplicate header is in use (re-read 2026-11-15, #260) | `tests/check_include_guards.cmake` over the tree with #260 applied (124 tracked headers, 120 guards, each used once; at `dc4a40ed` it reported the three collisions); compiler dependency lists of the 130 translation units of the default host build with tests at `dc4a40ed` (0 included both config headers — `tests/test_config_headers.c`, added by #260, is now the one that does; 0 reach `pkg/include/eos/package.h` or `drivers/include/eos/gps_nmea.h`); `pkg/CMakeLists.txt`; root `CMakeLists.txt` `eos_drivers` |
