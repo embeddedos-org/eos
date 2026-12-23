@@ -5,56 +5,25 @@
 #include "eos/backend.h"
 #include "eos/shell_cmd.h"
 #include "eos/log.h"
+#include "backend_cmake.h"
 #include <stdio.h>
 #include <string.h>
 #ifdef _WIN32
 #include <windows.h>
 #endif
 
-/* -D<key>=<value> for every option; the key unquoted as one word, the value
- * quoted. A value with spaces used to split into two arguments. */
-static void append_defines(EosShellCmd *cmd, const EosPackage *pkg,
-                           const char *skip_key) {
-    int option_count = eos_pkg_option_count(pkg);
-    for (int i = 0; i < option_count; i++) {
-        const EosKeyValue *opt = eos_pkg_option_at(pkg, i);
-        if (skip_key && strcmp(opt->key, skip_key) == 0) continue;
-        eos_shell_cmd_text(cmd, " -D");
-        eos_shell_cmd_word(cmd, opt->key);
-        eos_shell_cmd_text(cmd, "=");
-        eos_shell_cmd_arg(cmd, opt->value);
-    }
-}
-
 static EosResult freertos_configure(EosBackend *self, const char *src_dir,
                                     const char *build_dir, const char *toolchain_file,
                                     const EosPackage *pkg) {
     (void)self;
-    EosShellCmd cmd;
-    eos_shell_cmd_init(&cmd);
-    eos_shell_cmd_text(&cmd, "cmake -S ");
-    eos_shell_cmd_arg(&cmd, src_dir);
-    eos_shell_cmd_text(&cmd, " -B ");
-    eos_shell_cmd_arg(&cmd, build_dir);
-    eos_shell_cmd_text(&cmd, " -G Ninja");
-    if (toolchain_file && toolchain_file[0]) {
-        eos_shell_cmd_text(&cmd, " -DCMAKE_TOOLCHAIN_FILE=");
-        eos_shell_cmd_arg(&cmd, toolchain_file);
-    }
     /* Pass FREERTOS_KERNEL_PATH and the rest as -D options. */
-    append_defines(&cmd, pkg, NULL);
-    return eos_shell_cmd_run(&cmd, "FreeRTOS configure");
+    return backend_cmake_configure(src_dir, build_dir, toolchain_file, pkg,
+                                   "FreeRTOS configure");
 }
 
 static EosResult freertos_build(EosBackend *self, const char *build_dir, int jobs) {
     (void)self;
-    EosShellCmd cmd;
-    eos_shell_cmd_init(&cmd);
-    eos_shell_cmd_text(&cmd, "cmake --build ");
-    eos_shell_cmd_arg(&cmd, build_dir);
-    eos_shell_cmd_text(&cmd, " -j ");
-    eos_shell_cmd_int(&cmd, jobs > 0 ? jobs : 4);
-    return eos_shell_cmd_run(&cmd, "FreeRTOS build");
+    return backend_cmake_build(build_dir, jobs, "FreeRTOS build");
 }
 
 #ifdef _WIN32
@@ -130,12 +99,7 @@ static EosResult freertos_install(EosBackend *self, const char *build_dir,
 
 static EosResult freertos_clean(EosBackend *self, const char *build_dir) {
     (void)self;
-    EosShellCmd cmd;
-    eos_shell_cmd_init(&cmd);
-    eos_shell_cmd_text(&cmd, "cmake --build ");
-    eos_shell_cmd_arg(&cmd, build_dir);
-    eos_shell_cmd_text(&cmd, " --target clean");
-    return eos_shell_cmd_run(&cmd, "FreeRTOS clean");
+    return backend_cmake_clean(build_dir, "FreeRTOS clean");
 }
 
 void eos_backend_freertos_init(EosBackend *b) {

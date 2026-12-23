@@ -4,23 +4,9 @@
 
 #include "eos/backend.h"
 #include "eos/shell_cmd.h"
+#include "backend_cmake.h"
 #include <stdio.h>
 #include <string.h>
-
-/* -D<key>=<value> for every option; the key unquoted as one word, the value
- * quoted. A value with spaces used to split into two arguments. */
-static void append_defines(EosShellCmd *cmd, const EosPackage *pkg,
-                           const char *skip_key) {
-    int option_count = eos_pkg_option_count(pkg);
-    for (int i = 0; i < option_count; i++) {
-        const EosKeyValue *opt = eos_pkg_option_at(pkg, i);
-        if (skip_key && strcmp(opt->key, skip_key) == 0) continue;
-        eos_shell_cmd_text(cmd, " -D");
-        eos_shell_cmd_word(cmd, opt->key);
-        eos_shell_cmd_text(cmd, "=");
-        eos_shell_cmd_arg(cmd, opt->value);
-    }
-}
 
 static EosResult meson_configure(EosBackend *self, const char *src_dir,
                                  const char *build_dir, const char *toolchain_file,
@@ -36,7 +22,7 @@ static EosResult meson_configure(EosBackend *self, const char *src_dir,
         eos_shell_cmd_text(&cmd, " --cross-file ");
         eos_shell_cmd_arg(&cmd, toolchain_file);
     }
-    append_defines(&cmd, pkg, NULL);
+    backend_append_defines(&cmd, pkg, NULL);
     return eos_shell_cmd_run(&cmd, "Meson configure");
 }
 
