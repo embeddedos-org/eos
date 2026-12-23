@@ -229,7 +229,10 @@ eai_infer(model, prompt, &result);
 // Act on the result through EoS HAL
 if (result.classification == EAI_CLASS_ANOMALY) {
     eos_gpio_write(ALARM_PIN, true);
-    eos_mqtt_publish("alerts/temperature", result.text);
+    /* mqtt: a handle from eos_mqtt_connect(). Publishing is not implemented
+     * yet and returns -1; see Chapter 11. */
+    eos_mqtt_publish(mqtt, "alerts/temperature",
+                     result.text, strlen(result.text), 0);
 }
 ```
 
