@@ -125,7 +125,8 @@ Legacy/Niche:
 | Architecture | eos Toolchain | eos Boards | eboot Boards | Platform Enum |
 |-------------|--------------|-----------|-------------|---------------|
 | **ARM Cortex-M** | `arm-none-eabi` | nRF52840, STM32F4, STM32H7, SAMD51 | nrf52, stm32f4, stm32h7, samd51 | `ARM_CM0`..`ARM_CM33` |
-| **ARM Cortex-A** | `aarch64-linux-gnu` | RPi4, i.MX8M, AM64x, STM32MP1, QEMU | rpi4, imx8m, am64x, stm32mp1, qemu_arm64 (eos: `qemu-arm64.yaml` — names differ) | `ARM_CA53`, `ARM_CA72` |
+| **ARM Cortex-A** (64-bit) | `aarch64-linux-gnu` | RPi4, i.MX8M, AM64x, QEMU | rpi4, imx8m, am64x, qemu_arm64 (eos: `qemu-arm64.yaml` — names differ) | `ARM_CA53`, `ARM_CA72` |
+| **ARM Cortex-A** (32-bit) | `arm-linux-gnueabihf` | STM32MP1 (Cortex-A7) | stm32mp1 | — |
 | **RISC-V 64** | `riscv64-linux-gnu` | generic-riscv64, SiFive U | riscv64_virt, sifive_u | `RISCV64` |
 | **Xtensa** | (vendor SDK) | ESP32 | esp32 | `XTENSA` |
 | **x86 / x86_64** | `x86_64-linux-gnu` | generic-x86, generic-x86_64 | x86, x86_64_efi | `X86`, `X86_64` |

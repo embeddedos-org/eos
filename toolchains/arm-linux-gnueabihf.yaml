@@ -1,0 +1,10 @@
+# ARM (32-bit, hard-float) Linux Cross-Compilation Toolchain
+name: arm-linux-gnueabihf
+target: arm-linux-gnueabihf
+cc: arm-linux-gnueabihf-gcc
+cxx: arm-linux-gnueabihf-g++
+ar: arm-linux-gnueabihf-ar
+ld: arm-linux-gnueabihf-ld
+sysroot: /usr/arm-linux-gnueabihf
+cflags: -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard -O2
+ldflags: -Wl,--as-needed
