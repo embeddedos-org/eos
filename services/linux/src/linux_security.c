@@ -65,6 +65,21 @@ static int is_word_safe(const char *word) {
     return eos_shell_word_is_safe(word);
 }
 
+/* Build <rootfs_dir>/etc/<sub>, or <rootfs_dir>/etc/<sub>/<leaf> when leaf
+ * is not NULL, with the host's separator. One snprintf, so a path that does
+ * not fit is cut exactly as the hand-written format strings cut it. */
+static void rootfs_etc_path(char *buf, size_t buf_sz, const char *rootfs_dir,
+                            const char *sub, const char *leaf) {
+    snprintf(buf, buf_sz, "%s" PATH_SEP "etc" PATH_SEP "%s%s%s",
+             rootfs_dir, sub, leaf ? PATH_SEP : "", leaf ? leaf : "");
+}
+
+/* The SELINUXTYPE written to the rootfs: the policy name, or the stock
+ * "targeted" policy when none was set. */
+static const char *selinux_policy_type(const EosSelinux *se) {
+    return se->policy_name[0] ? se->policy_name : "targeted";
+}
+
 int eos_selinux_install_to_rootfs(const EosSelinux *se, const char *rootfs_dir) {
     /* rootfs_dir reaches the cp below through `path`; it was unchecked. */
     if (!is_path_safe(se->policy_dir) || !is_path_safe(se->policy_name) ||
@@ -74,24 +89,22 @@ int eos_selinux_install_to_rootfs(const EosSelinux *se, const char *rootfs_dir) 
     char path[1024];
 
     /* Create /etc/selinux directory */
-    snprintf(path, sizeof(path), "%s%setc%sselinux", rootfs_dir, PATH_SEP, PATH_SEP);
+    rootfs_etc_path(path, sizeof(path), rootfs_dir, "selinux", NULL);
     MKDIR(path);
 
     /* Write /etc/selinux/config */
-    snprintf(path, sizeof(path), "%s%setc%sselinux%sconfig",
-             rootfs_dir, PATH_SEP, PATH_SEP, PATH_SEP);
+    rootfs_etc_path(path, sizeof(path), rootfs_dir, "selinux", "config");
     FILE *fp = fopen(path, "w");
     if (!fp) return -1;
     const char *mode_str[] = {"disabled", "permissive", "enforcing"};
     fprintf(fp, "SELINUX=%s\n", mode_str[se->mode]);
-    fprintf(fp, "SELINUXTYPE=%s\n", se->policy_name[0] ? se->policy_name : "targeted");
+    fprintf(fp, "SELINUXTYPE=%s\n", selinux_policy_type(se));
     fclose(fp);
 
     /* Copy policy files if available */
     if (se->policy_loaded && se->policy_dir[0]) {
-        snprintf(path, sizeof(path), "%s%setc%sselinux%s%s",
-                 rootfs_dir, PATH_SEP, PATH_SEP, PATH_SEP,
-                 se->policy_name[0] ? se->policy_name : "targeted");
+        rootfs_etc_path(path, sizeof(path), rootfs_dir, "selinux",
+                        selinux_policy_type(se));
         MKDIR(path);
 #ifndef _WIN32
         char cmd[2048];
@@ -191,12 +204,11 @@ int eos_ima_install_to_rootfs(const EosIma *ima, const char *rootfs_dir) {
     if (ima->mode == EOS_IMA_OFF) return 0;
 
     char path[1024];
-    snprintf(path, sizeof(path), "%s%setc%sima", rootfs_dir, PATH_SEP, PATH_SEP);
+    rootfs_etc_path(path, sizeof(path), rootfs_dir, "ima", NULL);
     MKDIR(path);
 
     /* Write IMA policy */
-    snprintf(path, sizeof(path), "%s%setc%sima%spolicy",
-             rootfs_dir, PATH_SEP, PATH_SEP, PATH_SEP);
+    rootfs_etc_path(path, sizeof(path), rootfs_dir, "ima", "policy");
     FILE *fp = fopen(path, "w");
     if (!fp) return -1;
 
@@ -228,7 +240,7 @@ int eos_ima_install_to_rootfs(const EosIma *ima, const char *rootfs_dir) {
     if (ima->key_file[0]) {
 #ifndef _WIN32
         char cmd[2048];
-        snprintf(path, sizeof(path), "%s%setc%skeys", rootfs_dir, PATH_SEP, PATH_SEP);
+        rootfs_etc_path(path, sizeof(path), rootfs_dir, "keys", NULL);
         MKDIR(path);
         /* Same `|| true` + discarded result as the SELinux copy above. An
          * appraise policy with no key installed is a rootfs that will refuse
@@ -449,15 +461,14 @@ int eos_kaudit_add_syscall(EosKaudit *ka, const char *syscall,
 
 int eos_kaudit_install_to_rootfs(const EosKaudit *ka, const char *rootfs_dir) {
     char path[1024];
-    snprintf(path, sizeof(path), "%s%setc%saudit", rootfs_dir, PATH_SEP, PATH_SEP);
+    rootfs_etc_path(path, sizeof(path), rootfs_dir, "audit", NULL);
     MKDIR(path);
 
-    snprintf(path, sizeof(path), "%s%setc%saudit%srules.d",
-             rootfs_dir, PATH_SEP, PATH_SEP, PATH_SEP);
+    rootfs_etc_path(path, sizeof(path), rootfs_dir, "audit", "rules.d");
     MKDIR(path);
 
-    snprintf(path, sizeof(path), "%s%setc%saudit%srules.d%seos.rules",
-             rootfs_dir, PATH_SEP, PATH_SEP, PATH_SEP, PATH_SEP);
+    rootfs_etc_path(path, sizeof(path), rootfs_dir,
+                    "audit" PATH_SEP "rules.d", "eos.rules");
     return eos_kaudit_generate_rules_file(ka, path);
 }
 
