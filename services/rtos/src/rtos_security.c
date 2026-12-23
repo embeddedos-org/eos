@@ -6,6 +6,22 @@
 #include <stdio.h>
 #include <string.h>
 
+/* Display names, indexed by the matching enum (EosMpuPermission's low three
+ * bits, EosRtosResourceType, EosRtosLogLevel). Shared by the dump, header
+ * and export writers so each list is spelled once. */
+static const char *const mpu_perm_names[] = {
+    "NONE", "RO", "WO", "RW", "XO", "RX", "WX", "RWX"
+};
+
+static const char *const rtos_res_type_names[] = {
+    "PERIPHERAL", "MEMORY", "IRQ", "GPIO", "DMA", "TIMER", "QUEUE",
+    "SEMAPHORE", "MUTEX"
+};
+
+static const char *const rtos_log_level_names[] = {
+    "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FAULT"
+};
+
 /* ==== MPU-based Task Isolation ==== */
 
 void eos_mpu_init(EosMpuConfig *mpu, int hw_regions) {
@@ -128,8 +144,6 @@ int eos_mpu_generate_config(const EosMpuConfig *mpu, const char *output_path) {
     fprintf(fp, "#include <stdint.h>\n\n");
     fprintf(fp, "#define EOS_MPU_HW_REGIONS %d\n\n", mpu->mpu_regions_hw);
 
-    const char *perm_str[] = {"NONE","RO","WO","RW","XO","RX","WX","RWX"};
-
     for (int t = 0; t < mpu->task_count; t++) {
         const EosMpuTask *task = &mpu->tasks[t];
         fprintf(fp, "/* Task: %s (id=%d, %s) */\n",
@@ -141,7 +155,8 @@ int eos_mpu_generate_config(const EosMpuConfig *mpu, const char *output_path) {
             const EosMpuRegion *reg = &task->regions[r];
             int perm_idx = (int)reg->permissions & 0x7;
             fprintf(fp, "  /* [%d] %s: 0x%08x size=0x%x perm=%s */\n",
-                    r, reg->label, reg->base_addr, reg->size, perm_str[perm_idx]);
+                    r, reg->label, reg->base_addr, reg->size,
+                    mpu_perm_names[perm_idx]);
         }
         fprintf(fp, "\n");
     }
@@ -214,10 +229,6 @@ int eos_rtos_acl_generate_header(const EosRtosAcl *acl, const char *output_path)
     FILE *fp = fopen(output_path, "w");
     if (!fp) return -1;
 
-    const char *res_types[] = {
-        "PERIPHERAL","MEMORY","IRQ","GPIO","DMA","TIMER","QUEUE","SEMAPHORE","MUTEX"
-    };
-
     fprintf(fp, "/* EoS auto-generated RTOS access-control policy */\n");
     fprintf(fp, "#ifndef EOS_RTOS_ACL_POLICY_H\n#define EOS_RTOS_ACL_POLICY_H\n\n");
     fprintf(fp, "#define EOS_RTOS_ACL_DEFAULT_%s\n\n",
@@ -228,7 +239,7 @@ int eos_rtos_acl_generate_header(const EosRtosAcl *acl, const char *output_path)
         const EosRtosAclRule *r = &acl->rules[i];
         fprintf(fp, "/* Rule %d: %s task=%s res=%s:%s perm=0x%x */\n",
                 i, r->allowed ? "ALLOW" : "DENY",
-                r->task, res_types[r->resource_type],
+                r->task, rtos_res_type_names[r->resource_type],
                 r->resource_id, r->permissions);
     }
 
@@ -238,16 +249,13 @@ int eos_rtos_acl_generate_header(const EosRtosAcl *acl, const char *output_path)
 }
 
 void eos_rtos_acl_dump(const EosRtosAcl *acl) {
-    const char *res_types[] = {
-        "PERIPHERAL","MEMORY","IRQ","GPIO","DMA","TIMER","QUEUE","SEMAPHORE","MUTEX"
-    };
     printf("RTOS Access Control (%d rules, default=%s):\n",
            acl->count, acl->default_deny ? "DENY" : "ALLOW");
     for (int i = 0; i < acl->count; i++) {
         const EosRtosAclRule *r = &acl->rules[i];
         printf("  [%s] task=%-16s %s:%-12s perm=0x%x\n",
                r->allowed ? "ALLOW" : "DENY ",
-               r->task, res_types[r->resource_type],
+               r->task, rtos_res_type_names[r->resource_type],
                r->resource_id, r->permissions);
     }
 }
@@ -292,25 +300,24 @@ int eos_rtos_log_fault(EosRtosLog *log, uint32_t tick, uint8_t task_id,
 }
 
 void eos_rtos_log_dump(const EosRtosLog *log, int last_n) {
-    const char *lvl_str[] = {"TRACE","DEBUG","INFO","WARN","ERROR","FAULT"};
     int start = (last_n > 0 && last_n < log->count) ? log->count - last_n : 0;
-    printf("RTOS Log (%d entries, min=%s):\n", log->count, lvl_str[log->min_level]);
+    printf("RTOS Log (%d entries, min=%s):\n",
+           log->count, rtos_log_level_names[log->min_level]);
     for (int i = start; i < log->count; i++) {
         const EosRtosLogEntry *e = &log->entries[i % log->capacity];
-        printf("  [%u] T%d %-5s 0x%04x %s\n",
-               e->tick, e->task_id, lvl_str[e->level], e->code, e->message);
+        printf("  [%u] T%d %-5s 0x%04x %s\n", e->tick, e->task_id,
+               rtos_log_level_names[e->level], e->code, e->message);
     }
 }
 
 int eos_rtos_log_export(const EosRtosLog *log, const char *output_path) {
     FILE *fp = fopen(output_path, "w");
     if (!fp) return -1;
-    const char *lvl_str[] = {"TRACE","DEBUG","INFO","WARN","ERROR","FAULT"};
     fprintf(fp, "# EoS RTOS audit log\n");
     for (int i = 0; i < log->count; i++) {
         const EosRtosLogEntry *e = &log->entries[i % log->capacity];
-        fprintf(fp, "%u,%d,%s,0x%04x,%s\n",
-                e->tick, e->task_id, lvl_str[e->level], e->code, e->message);
+        fprintf(fp, "%u,%d,%s,0x%04x,%s\n", e->tick, e->task_id,
+                rtos_log_level_names[e->level], e->code, e->message);
     }
     fclose(fp);
     return 0;
