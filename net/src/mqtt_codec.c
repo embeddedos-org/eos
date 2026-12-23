@@ -93,12 +93,47 @@ eos_mqtt_status_t eos_mqtt_parse_header(const uint8_t *buf, size_t len,
  * Encode helpers
  * ================================================================ */
 
-/* Length-prefixed UTF-8 string field size, or 0 when unusable. */
-static size_t string_field_size(const char *s)
+/* Well-formed UTF-8 (RFC 3629): no stray or missing continuation bytes, no
+ * overlong form, no surrogate (U+D800..U+DFFF), nothing above U+10FFFF. */
+static bool utf8_valid(const char *s)
+{
+    const uint8_t *p = (const uint8_t *)s;
+    while (*p != 0) {
+        uint8_t b = *p++;
+        uint8_t lo = 0x80u, hi = 0xBFu; /* range of the second byte */
+        int more;
+        if (b < 0x80u) continue;
+        if (b >= 0xC2u && b <= 0xDFu)      more = 1;
+        else if (b >= 0xE0u && b <= 0xEFu) more = 2;
+        else if (b >= 0xF0u && b <= 0xF4u) more = 3;
+        else return false;
+        if (b == 0xE0u) lo = 0xA0u;
+        if (b == 0xEDu) hi = 0x9Fu;
+        if (b == 0xF0u) lo = 0x90u;
+        if (b == 0xF4u) hi = 0x8Fu;
+        /* The terminator is outside every range, so this stops at the end. */
+        for (; more > 0; more--, p++) {
+            if (*p < lo || *p > hi) return false;
+            lo = 0x80u;
+            hi = 0xBFu;
+        }
+    }
+    return true;
+}
+
+/* Length-prefixed field size, or 0 when too long. */
+static size_t binary_field_size(const char *s)
 {
     size_t n = strlen(s);
     if (n > 0xFFFFu) return 0;
     return 2 + n;
+}
+
+/* The same for a UTF-8 string field, which must also be well formed
+ * (MQTT-1.5.3-1). The CONNECT password is binary data, not a string. */
+static size_t string_field_size(const char *s)
+{
+    return utf8_valid(s) ? binary_field_size(s) : 0;
 }
 
 static uint8_t *write_string(uint8_t *p, const char *s)
@@ -153,7 +188,7 @@ int eos_mqtt_encode_connect(uint8_t *buf, size_t cap,
 
     size_t client_field = string_field_size(client_id);
     size_t user_field = (username != NULL) ? string_field_size(username) : 0;
-    size_t pass_field = (password != NULL) ? string_field_size(password) : 0;
+    size_t pass_field = (password != NULL) ? binary_field_size(password) : 0;
     if (client_field == 0) return -1;
     if (username != NULL && user_field == 0) return -1;
     if (password != NULL && pass_field == 0) return -1;
