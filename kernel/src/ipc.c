@@ -14,10 +14,13 @@
 
 #define Q_MAX_WAITERS 8
 
+/* Bytes of item storage in each queue: item_size * capacity must fit. */
+#define Q_STORAGE_BYTES (16 * 64)
+
 typedef struct {
     uint8_t  in_use;
     uint8_t  *buf;
-    uint8_t  _storage[16 * 64];
+    uint8_t  _storage[Q_STORAGE_BYTES];
     size_t   item_size;
     uint32_t capacity, head, tail, count;
     /* Send waiters (blocked because queue is full) */
@@ -30,6 +33,33 @@ typedef struct {
 
 static queue_t g_q[EOS_MAX_QUEUES];
 
+static inline int q_valid(eos_queue_handle_t h)
+{
+    return h < EOS_MAX_QUEUES && g_q[h].in_use;
+}
+
+/* Copy @p item in at the head. The caller has checked there is room. */
+static void q_put(queue_t *q, const void *item)
+{
+    memcpy(q->buf + q->head * q->item_size, item, q->item_size);
+    q->head = (q->head + 1) % q->capacity;
+    q->count++;
+}
+
+/* Copy the item at the tail out, leaving it queued. */
+static void q_peek_tail(const queue_t *q, void *item)
+{
+    memcpy(item, q->buf + q->tail * q->item_size, q->item_size);
+}
+
+/* Copy the item at the tail out and drop it. The queue is not empty. */
+static void q_get(queue_t *q, void *item)
+{
+    q_peek_tail(q, item);
+    q->tail = (q->tail + 1) % q->capacity;
+    q->count--;
+}
+
 static int q_remove_waiter(uint8_t *waiters, uint8_t *count, uint8_t task)
 {
     for (int i = 0; i < *count; i++) {
@@ -40,6 +70,15 @@ static int q_remove_waiter(uint8_t *waiters, uint8_t *count, uint8_t task)
         return 1;
     }
     return 0;
+}
+
+/* Dequeue and ready the longest-waiting task on a wait list, if any. */
+static void q_wake_first(uint8_t *waiters, uint8_t *count)
+{
+    if (*count == 0) return;
+    uint8_t waker = waiters[0];
+    q_remove_waiter(waiters, count, waker);
+    eos_task_unblock(waker);
 }
 
 /* A blocked sender/receiver that wakes to find nothing for it either timed
@@ -65,7 +104,7 @@ int eos_queue_create(eos_queue_handle_t *out, size_t item_size, uint32_t capacit
     if (!out || item_size == 0 || capacity == 0) return EOS_KERN_INVALID;
     /* Compare via division so item_size * capacity cannot wrap size_t
      * (e.g. item_size=0x10000000, capacity=16 on 32-bit targets). */
-    if (capacity > sizeof(g_q[0]._storage) / item_size) return EOS_KERN_NO_MEMORY;
+    if (capacity > Q_STORAGE_BYTES / item_size) return EOS_KERN_NO_MEMORY;
 
     uint32_t crit = eos_port_enter_critical();
     for (int i = 0; i < EOS_MAX_QUEUES; i++) {
@@ -86,25 +125,15 @@ int eos_queue_create(eos_queue_handle_t *out, size_t item_size, uint32_t capacit
 
 int eos_queue_send(eos_queue_handle_t h, const void *item, uint32_t timeout_ms)
 {
-    if (h >= EOS_MAX_QUEUES || !g_q[h].in_use || !item) return EOS_KERN_INVALID;
+    if (!q_valid(h) || !item) return EOS_KERN_INVALID;
+    queue_t *q = &g_q[h];
 
     uint32_t crit = eos_port_enter_critical();
 
-    /* Try to enqueue */
-    if (g_q[h].count < g_q[h].capacity) {
-        memcpy(g_q[h].buf + g_q[h].head * g_q[h].item_size, item, g_q[h].item_size);
-        g_q[h].head = (g_q[h].head + 1) % g_q[h].capacity;
-        g_q[h].count++;
-
-        /* Wake a receiver if any are waiting */
-        if (g_q[h].recv_waiter_count > 0) {
-            uint8_t waker = g_q[h].recv_waiters[0];
-            for (int j = 0; j < g_q[h].recv_waiter_count - 1; j++)
-                g_q[h].recv_waiters[j] = g_q[h].recv_waiters[j + 1];
-            g_q[h].recv_waiter_count--;
-            eos_task_unblock(waker);
-        }
-
+    /* Try to enqueue, then wake a receiver if any are waiting */
+    if (q->count < q->capacity) {
+        q_put(q, item);
+        q_wake_first(q->recv_waiters, &q->recv_waiter_count);
         eos_port_exit_critical(crit);
         return EOS_KERN_OK;
     }
@@ -115,7 +144,7 @@ int eos_queue_send(eos_queue_handle_t h, const void *item, uint32_t timeout_ms)
         return EOS_KERN_FULL;
     }
 
-    if (g_q[h].send_waiter_count >= Q_MAX_WAITERS) {
+    if (q->send_waiter_count >= Q_MAX_WAITERS) {
         eos_port_exit_critical(crit);
         return EOS_KERN_NO_MEMORY;
     }
@@ -127,23 +156,21 @@ int eos_queue_send(eos_queue_handle_t h, const void *item, uint32_t timeout_ms)
     /* A receiver dequeues and readies one sender but does not reserve the
      * free slot for it; see q_wait_again(). */
     for (;;) {
-        g_q[h].send_waiters[g_q[h].send_waiter_count++] = caller;
+        q->send_waiters[q->send_waiter_count++] = caller;
         eos_task_block_with_timeout(caller, remaining);
         eos_port_exit_critical(crit);
         eos_port_yield();
 
         crit = eos_port_enter_critical();
-        int still_queued = q_remove_waiter(g_q[h].send_waiters,
-                                           &g_q[h].send_waiter_count, caller);
-        if (g_q[h].count < g_q[h].capacity) {
-            memcpy(g_q[h].buf + g_q[h].head * g_q[h].item_size, item, g_q[h].item_size);
-            g_q[h].head = (g_q[h].head + 1) % g_q[h].capacity;
-            g_q[h].count++;
+        int still_queued = q_remove_waiter(q->send_waiters,
+                                           &q->send_waiter_count, caller);
+        if (q->count < q->capacity) {
+            q_put(q, item);
             eos_port_exit_critical(crit);
             return EOS_KERN_OK;
         }
         if (!q_wait_again(still_queued, timeout_ms, deadline, &remaining,
-                          g_q[h].send_waiter_count))
+                          q->send_waiter_count))
             break;
     }
     eos_port_exit_critical(crit);
@@ -152,24 +179,15 @@ int eos_queue_send(eos_queue_handle_t h, const void *item, uint32_t timeout_ms)
 
 int eos_queue_receive(eos_queue_handle_t h, void *item, uint32_t timeout_ms)
 {
-    if (h >= EOS_MAX_QUEUES || !g_q[h].in_use || !item) return EOS_KERN_INVALID;
+    if (!q_valid(h) || !item) return EOS_KERN_INVALID;
+    queue_t *q = &g_q[h];
 
     uint32_t crit = eos_port_enter_critical();
 
-    if (g_q[h].count > 0) {
-        memcpy(item, g_q[h].buf + g_q[h].tail * g_q[h].item_size, g_q[h].item_size);
-        g_q[h].tail = (g_q[h].tail + 1) % g_q[h].capacity;
-        g_q[h].count--;
-
-        /* Wake a sender if any are waiting */
-        if (g_q[h].send_waiter_count > 0) {
-            uint8_t waker = g_q[h].send_waiters[0];
-            for (int j = 0; j < g_q[h].send_waiter_count - 1; j++)
-                g_q[h].send_waiters[j] = g_q[h].send_waiters[j + 1];
-            g_q[h].send_waiter_count--;
-            eos_task_unblock(waker);
-        }
-
+    /* Try to dequeue, then wake a sender if any are waiting */
+    if (q->count > 0) {
+        q_get(q, item);
+        q_wake_first(q->send_waiters, &q->send_waiter_count);
         eos_port_exit_critical(crit);
         return EOS_KERN_OK;
     }
@@ -180,7 +198,7 @@ int eos_queue_receive(eos_queue_handle_t h, void *item, uint32_t timeout_ms)
         return EOS_KERN_EMPTY;
     }
 
-    if (g_q[h].recv_waiter_count >= Q_MAX_WAITERS) {
+    if (q->recv_waiter_count >= Q_MAX_WAITERS) {
         eos_port_exit_critical(crit);
         return EOS_KERN_NO_MEMORY;
     }
@@ -192,23 +210,21 @@ int eos_queue_receive(eos_queue_handle_t h, void *item, uint32_t timeout_ms)
     /* A sender dequeues and readies one receiver but does not reserve the
      * item for it; see q_wait_again(). */
     for (;;) {
-        g_q[h].recv_waiters[g_q[h].recv_waiter_count++] = caller;
+        q->recv_waiters[q->recv_waiter_count++] = caller;
         eos_task_block_with_timeout(caller, remaining);
         eos_port_exit_critical(crit);
         eos_port_yield();
 
         crit = eos_port_enter_critical();
-        int still_queued = q_remove_waiter(g_q[h].recv_waiters,
-                                           &g_q[h].recv_waiter_count, caller);
-        if (g_q[h].count > 0) {
-            memcpy(item, g_q[h].buf + g_q[h].tail * g_q[h].item_size, g_q[h].item_size);
-            g_q[h].tail = (g_q[h].tail + 1) % g_q[h].capacity;
-            g_q[h].count--;
+        int still_queued = q_remove_waiter(q->recv_waiters,
+                                           &q->recv_waiter_count, caller);
+        if (q->count > 0) {
+            q_get(q, item);
             eos_port_exit_critical(crit);
             return EOS_KERN_OK;
         }
         if (!q_wait_again(still_queued, timeout_ms, deadline, &remaining,
-                          g_q[h].recv_waiter_count))
+                          q->recv_waiter_count))
             break;
     }
     eos_port_exit_critical(crit);
@@ -217,13 +233,13 @@ int eos_queue_receive(eos_queue_handle_t h, void *item, uint32_t timeout_ms)
 
 int eos_queue_peek(eos_queue_handle_t h, void *item)
 {
-    if (h >= EOS_MAX_QUEUES || !g_q[h].in_use || !item) return EOS_KERN_INVALID;
+    if (!q_valid(h) || !item) return EOS_KERN_INVALID;
     uint32_t crit = eos_port_enter_critical();
     if (g_q[h].count == 0) {
         eos_port_exit_critical(crit);
         return EOS_KERN_EMPTY;
     }
-    memcpy(item, g_q[h].buf + g_q[h].tail * g_q[h].item_size, g_q[h].item_size);
+    q_peek_tail(&g_q[h], item);
     eos_port_exit_critical(crit);
     return EOS_KERN_OK;
 }
@@ -239,7 +255,7 @@ void eos_ipc_forget_task(eos_task_handle_t h)
 
 int eos_queue_delete(eos_queue_handle_t h)
 {
-    if (h >= EOS_MAX_QUEUES || !g_q[h].in_use) return EOS_KERN_INVALID;
+    if (!q_valid(h)) return EOS_KERN_INVALID;
     uint32_t crit = eos_port_enter_critical();
     /* Wake all waiters */
     for (int i = 0; i < g_q[h].send_waiter_count; i++)
@@ -253,18 +269,18 @@ int eos_queue_delete(eos_queue_handle_t h)
 
 uint32_t eos_queue_count(eos_queue_handle_t h)
 {
-    if (h >= EOS_MAX_QUEUES || !g_q[h].in_use) return 0;
+    if (!q_valid(h)) return 0;
     return g_q[h].count;
 }
 
 bool eos_queue_is_full(eos_queue_handle_t h)
 {
-    if (h >= EOS_MAX_QUEUES || !g_q[h].in_use) return false;
+    if (!q_valid(h)) return false;
     return g_q[h].count >= g_q[h].capacity;
 }
 
 bool eos_queue_is_empty(eos_queue_handle_t h)
 {
-    if (h >= EOS_MAX_QUEUES || !g_q[h].in_use) return true;
+    if (!q_valid(h)) return true;
     return g_q[h].count == 0;
 }
