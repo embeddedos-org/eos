@@ -300,7 +300,9 @@ add_test(NAME test_shell_cmd COMMAND test_shell_cmd)
 # arrives transitively.
 add_executable(test_firmware test_firmware.c)
 target_link_libraries(test_firmware PRIVATE eos_systems eos_core)
-add_test(NAME test_firmware COMMAND test_firmware)
+# Two of its cases load the eos.yaml of an example by relative path.
+add_test(NAME test_firmware COMMAND test_firmware
+    WORKING_DIRECTORY ${EoS_SOURCE_DIR})
 
 # --- test_backend_install: install backends must not report EOS_OK when the
 # copy moved nothing (issue #166). Negative tests fail against the old

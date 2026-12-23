@@ -156,10 +156,7 @@ static void test_firmware_graph_node(void) {
 static void test_config_load_rtos(void) {
     static EosConfig cfg;   /* ~4 MB: MSVC's 1 MB default stack cannot hold it */
     EosResult res = eos_config_load(&cfg, "examples/motor-controller/eos.yaml");
-    if (res != EOS_OK) {
-        printf("(skip - example file not found) ");
-        return;
-    }
+    assert(res == EOS_OK);   /* ctest runs this suite from the repository root */
 
     assert(cfg.system.kind == EOS_SYSTEM_RTOS);
     assert(cfg.system.rtos_count == 1);
@@ -170,10 +167,7 @@ static void test_config_load_rtos(void) {
 static void test_config_load_hybrid(void) {
     static EosConfig cfg;   /* ~4 MB: MSVC's 1 MB default stack cannot hold it */
     EosResult res = eos_config_load(&cfg, "examples/industrial-gateway/eos.yaml");
-    if (res != EOS_OK) {
-        printf("(skip - example file not found) ");
-        return;
-    }
+    assert(res == EOS_OK);   /* ctest runs this suite from the repository root */
 
     assert(cfg.system.kind == EOS_SYSTEM_HYBRID);
     assert(cfg.system.rtos_count >= 1);
