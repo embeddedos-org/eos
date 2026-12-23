@@ -41,12 +41,19 @@ Demonstrates the EoS RTOS kernel with 3 cooperating tasks, a mutex-protected sha
 ## How to build
 
 ```bash
-cmake -B build -DEOS_PRODUCT=iot
+cmake -B build -DEOS_PRODUCT=iot \
+  -DCMAKE_TOOLCHAIN_FILE=../../toolchains/arm-cortex-m4.cmake
 cmake --build build
-./build/multitask-rtos
 ```
 
+The example needs a target with a kernel port: Cortex-M or ESP32. It does not
+build for your own computer, because the kernel cannot switch tasks there and
+the linker stops at `eos_port_enter_critical` and similar names.
+`sim/qemu_cortex_m3/` shows how to run kernel code without hardware.
+
 ## Expected output
+
+On the console of the target, similar to:
 
 ```
 [main] Creating tasks...
