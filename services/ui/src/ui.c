@@ -119,6 +119,9 @@ void eos_ui_deinit(void)
     free(s_ui.fb2);
 
     lv_deinit();
+#if EOS_ENABLE_TOUCH
+    eos_ui_gesture_reset();
+#endif
     memset(&s_ui, 0, sizeof(s_ui));
 }
 
