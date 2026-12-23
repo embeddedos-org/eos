@@ -67,7 +67,7 @@ void tcp_client_example(void)
 {
     /* Resolve hostname */
     uint32_t ip;
-    eos_net_resolve("api.example.com", &ip);
+    if (eos_net_resolve("api.example.com", &ip) != 0) return;
 
     /* Create TCP socket */
     eos_socket_t sock = eos_net_socket(EOS_NET_TCP);
@@ -75,7 +75,10 @@ void tcp_client_example(void)
 
     /* Connect */
     eos_net_addr_t addr = { .ip = ip, .port = 8080 };
-    eos_net_connect(sock, &addr);
+    if (eos_net_connect(sock, &addr) != 0) {
+        eos_net_close(sock);
+        return;
+    }
 
     /* Send request */
     const char *msg = "GET /status HTTP/1.0\r\n\r\n";
@@ -83,7 +86,7 @@ void tcp_client_example(void)
 
     /* Receive response */
     char buf[512];
-    int n = eos_net_recv(sock, buf, sizeof(buf), 5000);
+    int n = eos_net_recv(sock, buf, sizeof(buf) - 1, 5000);  /* room for the 0 */
     if (n > 0) {
         buf[n] = 0;
         printf("Response: %s\n", buf);
@@ -126,8 +129,13 @@ void udp_example(void)
     eos_socket_t sock = eos_net_socket(EOS_NET_UDP);
     eos_net_bind(sock, 5000);   /* Bind for receiving */
 
-    /* Send a datagram */
-    eos_net_addr_t dest = { .ip = 0xC0A80001, .port = 5001 };
+    /* Send a datagram. .ip is in network byte order; eos_net_resolve()
+     * also accepts a dotted address and returns it that way. */
+    eos_net_addr_t dest = { .port = 5001 };
+    if (eos_net_resolve("192.168.0.1", &dest.ip) != 0) {
+        eos_net_close(sock);
+        return;
+    }
     eos_net_sendto(sock, "ping", 4, &dest);
 
     /* Receive a datagram */
@@ -310,10 +318,9 @@ eos_net_addr_t addr;
 int rc = eos_mdns_resolve("_http._tcp", &addr, 5000);
 
 if (rc == 0) {
+    const uint8_t *ip = (const uint8_t *)&addr.ip;   /* network byte order */
     printf("Found service at %u.%u.%u.%u:%u\n",
-           (addr.ip >> 24) & 0xFF, (addr.ip >> 16) & 0xFF,
-           (addr.ip >> 8)  & 0xFF,  addr.ip & 0xFF,
-           addr.port);
+           ip[0], ip[1], ip[2], ip[3], addr.port);
 }
 
 eos_mdns_deinit();
