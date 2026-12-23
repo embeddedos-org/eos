@@ -19,9 +19,16 @@ static uint32_t g_outputs = EOS_LOG_OUTPUT_STDERR;
 static FILE *g_log_file = NULL;
 static void (*g_uart_write)(const char *buf, int len) = NULL;
 
+/* Longest formatted message, and longest output line, in bytes with NUL */
+#define EOS_LOG_LINE_LEN 256
+
 /* Module-level filter: up to 16 modules */
 #define EOS_LOG_MAX_MODULES 16
-static struct { char name[32]; EosLogLevel level; } g_module_levels[EOS_LOG_MAX_MODULES];
+#define EOS_LOG_MODULE_NAME_LEN 32
+static struct {
+    char name[EOS_LOG_MODULE_NAME_LEN];
+    EosLogLevel level;
+} g_module_levels[EOS_LOG_MAX_MODULES];
 static int g_module_count = 0;
 
 /* Ring buffer for crash analysis */
@@ -37,20 +44,24 @@ EosLogLevel eos_log_get_level(void) {
     return g_log_level;
 }
 
+/* Index of the module's own level in g_module_levels, or -1 if it has none. */
+static int find_module(const char *module) {
+    for (int i = 0; i < g_module_count; i++) {
+        if (strcmp(g_module_levels[i].name, module) == 0) return i;
+    }
+    return -1;
+}
+
 void eos_log_set_module_level(const char *module, EosLogLevel level) {
     if (!module) return;
-    for (int i = 0; i < g_module_count; i++) {
-        if (strcmp(g_module_levels[i].name, module) == 0) {
-            g_module_levels[i].level = level;
-            return;
-        }
+    int i = find_module(module);
+    if (i < 0) {
+        if (g_module_count >= EOS_LOG_MAX_MODULES) return;
+        i = g_module_count++;
+        strncpy(g_module_levels[i].name, module, EOS_LOG_MODULE_NAME_LEN - 1);
+        g_module_levels[i].name[EOS_LOG_MODULE_NAME_LEN - 1] = '\0';
     }
-    if (g_module_count < EOS_LOG_MAX_MODULES) {
-        strncpy(g_module_levels[g_module_count].name, module, 31);
-        g_module_levels[g_module_count].name[31] = '\0';
-        g_module_levels[g_module_count].level = level;
-        g_module_count++;
-    }
+    g_module_levels[i].level = level;
 }
 
 void eos_log_set_output(uint32_t outputs) {
@@ -165,7 +176,7 @@ void eos_log_ring_clear(void) {
 }
 
 static void emit(EosLogLevel level, const char *module, const char *formatted) {
-    char line[256];
+    char line[EOS_LOG_LINE_LEN];
     time_t now = time(NULL);
     struct tm *tm_info = localtime(&now);
     char timebuf[20];
@@ -223,37 +234,33 @@ static void emit(EosLogLevel level, const char *module, const char *formatted) {
     }
 }
 
+static void emit_v(EosLogLevel level, const char *module,
+                   const char *fmt, va_list args) {
+    char buf[EOS_LOG_LINE_LEN];
+    vsnprintf(buf, sizeof(buf), fmt, args);
+    emit(level, module, buf);
+}
+
+/* A module's own level if it has one, otherwise the global level. */
+static EosLogLevel threshold_for(const char *module) {
+    int i = module ? find_module(module) : -1;
+    return (i >= 0) ? g_module_levels[i].level : g_log_level;
+}
+
 void eos_log(EosLogLevel level, const char *fmt, ...) {
     if (level < g_log_level) return;
 
-    char buf[256];
     va_list args;
     va_start(args, fmt);
-    vsnprintf(buf, sizeof(buf), fmt, args);
+    emit_v(level, NULL, fmt, args);
     va_end(args);
-
-    emit(level, NULL, buf);
 }
 
 void eos_log_module(EosLogLevel level, const char *module, const char *fmt, ...) {
-    /* Check module-specific level first */
-    if (module) {
-        for (int i = 0; i < g_module_count; i++) {
-            if (strcmp(g_module_levels[i].name, module) == 0) {
-                if (level < g_module_levels[i].level) return;
-                goto emit_log;
-            }
-        }
-    }
-    /* Fall back to global level */
-    if (level < g_log_level) return;
+    if (level < threshold_for(module)) return;
 
-emit_log:;
-    char buf[256];
     va_list args;
     va_start(args, fmt);
-    vsnprintf(buf, sizeof(buf), fmt, args);
+    emit_v(level, module, fmt, args);
     va_end(args);
-
-    emit(level, module, buf);
 }
