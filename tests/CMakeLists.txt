@@ -78,6 +78,11 @@ add_executable(test_config test_config.c)
 target_link_libraries(test_config PRIVATE eos_core)
 add_test(NAME test_config COMMAND test_config)
 
+# --- test_lockfile: save/load round trip and hand-edited lockfiles ---
+add_executable(test_lockfile test_lockfile.c)
+target_link_libraries(test_lockfile PRIVATE eos_core)
+add_test(NAME test_lockfile COMMAND test_lockfile)
+
 # --- test_config_size: EosConfig size-budget guard (#148) ---
 add_executable(test_config_size test_config_size.c)
 target_link_libraries(test_config_size PRIVATE eos_core)
