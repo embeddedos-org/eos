@@ -220,6 +220,11 @@
 #define EOS_ENABLE_GDB_STUB     0
 #endif
 
+/* Reserved: several product profiles set EOS_ENABLE_SAFETY and
+ * EOS_ENABLE_WATCHDOG, but no source or build file reads them. There is no
+ * safety service, and setting them changes nothing in the build. The watchdog
+ * HAL is switched by EOS_ENABLE_WDT. */
+
 /* The GDB stub requires each session to authenticate (see
  * debug/include/eos/gdb_stub.h) unless this is 0. Keep it 1: with no
  * auth backend registered a session can never authenticate, which is
