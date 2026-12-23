@@ -24,8 +24,17 @@ Regenerate with:
 
 import hashlib
 import sys
+from collections import namedtuple
 
 L = 2**252 + 27742317777372353535851937790883648493
+
+# Ed25519 encodings are 32 bytes; a signature is R (32 bytes) then S (32 bytes).
+ENCODED_LEN = 32
+
+# The compressed encoding of the identity point: y = 1, sign bit clear.
+IDENTITY = bytes([1] + [0] * (ENCODED_LEN - 1))
+
+Vector = namedtuple("Vector", "name public_key signature message expect_accept why")
 
 # The eight points of order dividing 8, plus the two non-canonical y >= p
 # encodings that decode to low-order points. A key of order n makes
@@ -43,6 +52,8 @@ LOW_ORDER = [
     ("noncanonical_ed_ff", "EDFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"),
 ]
 FORGERY_MESSAGES = [b"firmware image v%d" % i for i in range(8)]
+# (R = identity, S = 0): the forgery a low-order key lets through.
+FORGERY_SIGNATURE = IDENTITY + bytes(ENCODED_LEN)
 
 # RFC 8032 section 7.1. Without these a verifier that rejects everything
 # satisfies every case above.
@@ -58,48 +69,54 @@ RFC = [
      "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a"),
 ]
 
+
+def flip_bit(sig, index, mask):
+    """A copy of sig with the bits in mask flipped in byte index."""
+    t = bytearray(sig)
+    t[index] ^= mask
+    return bytes(t)
+
+
+def add_l_to_s(sig):
+    """sig with S replaced by S + L (mod 2^256): the same point, non-canonical scalar."""
+    r, s = sig[:ENCODED_LEN], int.from_bytes(sig[ENCODED_LEN:], "little")
+    return r + ((s + L) % (2**256)).to_bytes(ENCODED_LEN, "little")
+
+
 def vectors():
     out = []
-    ident = bytes([1] + [0] * 31)
     for name, pk_hex in LOW_ORDER:
         pk = bytes.fromhex(pk_hex)
         for i, msg in enumerate(FORGERY_MESSAGES):
-            out.append((f"loworder_{name}_msg{i}", pk, ident + bytes(32), msg, 0,
-                        "low-order key: (R=identity, S=0) must never verify"))
+            out.append(Vector(f"loworder_{name}_msg{i}", pk, FORGERY_SIGNATURE, msg, 0,
+                              "low-order key: (R=identity, S=0) must never verify"))
     for name, pk_hex, msg_hex, sig_hex in RFC:
         pk, msg, sig = bytes.fromhex(pk_hex), bytes.fromhex(msg_hex), bytes.fromhex(sig_hex)
-        out.append((name, pk, sig, msg, 1, "RFC 8032 section 7.1: a genuine signature must verify"))
-        t = bytearray(sig); t[0] ^= 0x01
-        out.append((name + "_tampered_R", pk, bytes(t), msg, 0, "one bit flipped in R"))
-        t = bytearray(sig); t[63] ^= 0x10
-        out.append((name + "_tampered_S", pk, bytes(t), msg, 0, "one bit flipped in S"))
+        out.append(Vector(name, pk, sig, msg, 1,
+                          "RFC 8032 section 7.1: a genuine signature must verify"))
+        out.append(Vector(name + "_tampered_R", pk, flip_bit(sig, 0, 0x01), msg, 0,
+                          "one bit flipped in R"))
+        out.append(Vector(name + "_tampered_S", pk, flip_bit(sig, 63, 0x10), msg, 0,
+                          "one bit flipped in S"))
         # S + L is a non-canonical scalar: RFC 8032 5.1.7 requires rejecting it.
-        s = int.from_bytes(sig[32:], "little")
-        nc = (sig[:32] + ((s + L) % (2**256)).to_bytes(32, "little"))
-        out.append((name + "_noncanonical_S", pk, nc, msg, 0,
-                    "S + L is non-canonical; RFC 8032 5.1.7 requires rejection"))
+        out.append(Vector(name + "_noncanonical_S", pk, add_l_to_s(sig), msg, 0,
+                          "S + L is non-canonical; RFC 8032 5.1.7 requires rejection"))
     return out
+
 
 def carr(b):
     return ",".join("0x%02x" % x for x in b)
 
-def main():
-    # The vectors are generated into the build tree rather than committed:
-    # this file is the only copy either repo carries, and the header it emits
-    # is 54 KB of generated data that used to be checked in to both.
-    out = sys.stdout
-    argv = sys.argv[1:]
-    if len(argv) == 2 and argv[0] in ("-o", "--output"):
-        out = open(argv[1], "w", newline="\n")
-    elif argv:
-        sys.stderr.write("usage: gen_ed25519_contract_vectors.py [-o OUTPUT]\n")
-        return 2
 
-    vs = vectors()
+def contract_digest(vs):
+    """SHA-256 over every vector's key, signature, message and expected verdict."""
     digest_src = b"".join(pk + sig + msg + bytes([exp]) for _, pk, sig, msg, exp, _ in vs)
-    digest = hashlib.sha256(digest_src).hexdigest()
-    max_msg = max(len(m) for _, _, _, m, _, _ in vs)
+    return hashlib.sha256(digest_src).hexdigest()
 
+
+def write_header(out, vs, digest):
+    """Emit the C header holding vs, tagged with their digest."""
+    max_msg = max(len(v.message) for v in vs)
     w = out.write
     w("/* SPDX-License-Identifier: MIT\n")
     w(" * Copyright (c) 2026 EoS Project\n */\n\n")
@@ -140,11 +157,30 @@ def main():
         w('      %d, %d, "%s" },\n' % (len(msg), exp, why))
     w("};\n\n")
     w("#endif /* EOS_ED25519_CONTRACT_VECTORS_H */\n")
+
+
+def main():
+    # The vectors are generated into the build tree rather than committed:
+    # this file is the only copy either repo carries, and the header it emits
+    # is 54 KB of generated data that used to be checked in to both.
+    out = sys.stdout
+    argv = sys.argv[1:]
+    if len(argv) == 2 and argv[0] in ("-o", "--output"):
+        out = open(argv[1], "w", newline="\n")
+    elif argv:
+        sys.stderr.write("usage: gen_ed25519_contract_vectors.py [-o OUTPUT]\n")
+        return 2
+
+    vs = vectors()
+    digest = contract_digest(vs)
+    write_header(out, vs, digest)
     sys.stderr.write("vectors: %d  accept: %d  reject: %d\ndigest: %s\n" % (
-        len(vs), sum(v[4] for v in vs), sum(1 for v in vs if not v[4]), digest))
+        len(vs), sum(v.expect_accept for v in vs),
+        sum(1 for v in vs if not v.expect_accept), digest))
     if out is not sys.stdout:
         out.close()
     return 0
+
 
 if __name__ == "__main__":
     sys.exit(main() or 0)
