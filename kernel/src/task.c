@@ -53,6 +53,15 @@ static inline bool tick_expired(uint64_t current, uint64_t deadline)
 /* Default idle task stack size */
 #define IDLE_STACK_SIZE     256
 
+/* Stack size eos_task_create() uses when it is passed 0 */
+#define DEFAULT_STACK_SIZE  1024
+
+/* Least urgent priority (lower value = more urgent); the idle tasks run at it */
+#define PRIO_LOWEST         255
+
+/* What eos_task_get_current() returns when no task is current */
+#define NO_TASK_HANDLE      0xFF
+
 /* ============================================================
  * Internal State
  * ============================================================ */
@@ -76,6 +85,9 @@ static int g_cur[1] = { -1 };
 
 /* Slots 0 .. EOS_SMP_CORES-1 are the idle tasks, one per CPU. */
 #define FIRST_USER_SLOT EOS_SMP_CORES
+
+/* A core_mask that lets a task run on every CPU. */
+#define ALL_CORES_MASK ((1U << EOS_SMP_CORES) - 1U)
 
 /* Index of the CPU executing task @p i, or -1. */
 static int task_cpu(int i)
@@ -103,7 +115,7 @@ uint32_t **g_next_sp = NULL;
 
 /* Static heap for task stacks (used when eos_malloc is not available) */
 #ifndef EOS_TASK_STACK_POOL_SIZE
-#define EOS_TASK_STACK_POOL_SIZE  (EOS_MAX_TASKS * 1024)
+#define EOS_TASK_STACK_POOL_SIZE  (EOS_MAX_TASKS * DEFAULT_STACK_SIZE)
 #endif
 static uint32_t g_stack_pool[EOS_TASK_STACK_POOL_SIZE / sizeof(uint32_t)];
 
@@ -187,7 +199,7 @@ static uint32_t *alloc_task_stack(uint32_t size_bytes)
 static int find_next_task(void)
 {
     int best = -1;
-    uint8_t best_prio = 255;
+    uint8_t best_prio = PRIO_LOWEST;
     int cpu = THIS_CPU();
     int start = (g_cur[cpu] + 1) % EOS_MAX_TASKS;
 
@@ -360,8 +372,8 @@ int eos_kernel_init(void)
         idle->name = "idle";
         idle->entry = idle_task_func;
         idle->arg = NULL;
-        idle->priority = 255;  /* Lowest priority */
-        idle->base_priority = 255;
+        idle->priority = PRIO_LOWEST;
+        idle->base_priority = PRIO_LOWEST;
         idle->stack_size = IDLE_STACK_SIZE;
         idle->stack_base = g_idle_stack[c];
         idle->stack_base[0] = EOS_STACK_CANARY;
@@ -431,7 +443,7 @@ uint32_t eos_kernel_cpu_id(void)
 int eos_task_set_core_mask(eos_task_handle_t h, uint32_t mask)
 {
     if (h < FIRST_USER_SLOT || h >= EOS_MAX_TASKS) return EOS_KERN_INVALID;
-    mask &= (1U << EOS_SMP_CORES) - 1U;
+    mask &= ALL_CORES_MASK;
     if (mask == 0U) return EOS_KERN_INVALID;
     uint32_t crit = eos_port_enter_critical();
     if (g_tasks[h].entry == NULL || g_tasks[h].state == EOS_TASK_DELETED) {
@@ -477,7 +489,7 @@ int eos_task_create(const char *name, eos_task_func_t entry, void *arg,
                      uint8_t priority, uint32_t stack_size)
 {
     if (!entry) return EOS_KERN_INVALID;
-    if (stack_size == 0) stack_size = 1024;
+    if (stack_size == 0) stack_size = DEFAULT_STACK_SIZE;
     if (stack_size < EOS_MIN_STACK_SIZE) return EOS_KERN_INVALID;
 
     uint32_t crit = eos_port_enter_critical();
@@ -521,7 +533,7 @@ int eos_task_create(const char *name, eos_task_func_t entry, void *arg,
     g_tasks[slot].stack_base = stack_base;
     g_tasks[slot].stack_ptr = eos_port_init_stack(stack_top, entry, arg);
 #if EOS_SMP_CORES > 1
-    g_tasks[slot].core_mask = (1U << EOS_SMP_CORES) - 1U;
+    g_tasks[slot].core_mask = ALL_CORES_MASK;
 #endif
 
     /* Publish the entry and READY state only after the TCB is complete. */
@@ -642,7 +654,7 @@ eos_task_handle_t eos_task_get_current(void)
     uint32_t crit = eos_port_enter_critical();
     int cur = g_current;
     eos_port_exit_critical(crit);
-    return (cur >= 0) ? (eos_task_handle_t)cur : 0xFF;
+    return (cur >= 0) ? (eos_task_handle_t)cur : NO_TASK_HANDLE;
 }
 
 void eos_task_set_current_internal(eos_task_handle_t h)
@@ -798,7 +810,7 @@ uint64_t eos_tick_get64(void)
 
 uint8_t eos_task_get_priority_internal(eos_task_handle_t h)
 {
-    if (h >= EOS_MAX_TASKS) return 255;
+    if (h >= EOS_MAX_TASKS) return PRIO_LOWEST;
     return g_tasks[h].priority;
 }
 
