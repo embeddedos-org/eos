@@ -13,7 +13,6 @@ layers:
   - layers/bsp/stm32mp1
   - layers/distro/minimal
   - layers/rtos/freertos
-  - layers/product/gateway
 
 toolchain:
   linux:
