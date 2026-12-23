@@ -51,7 +51,7 @@
 | 41 | `eos_crypto_sha256()`             | `eos/crypto.h`    | Compute SHA-256 hash                     |
 | 42 | `eos_crypto_aes_encrypt()`        | `eos/crypto.h`    | AES-256 encryption                       |
 | 43 | `eos_crypto_aes_decrypt()`        | `eos/crypto.h`    | AES-256 decryption                       |
-| 44 | `eos_net_socket_create()`         | `eos/net.h`       | Create a network socket                  |
+| 44 | `eos_net_socket()`                | `eos/net.h`       | Create a network socket                  |
 | 45 | `eos_net_connect()`               | `eos/net.h`       | Connect socket to remote                 |
 | 46 | `eos_net_send()`                  | `eos/net.h`       | Send data over socket                    |
 | 47 | `eos_net_recv()`                  | `eos/net.h`       | Receive data from socket                 |
