@@ -79,10 +79,10 @@ screen /dev/cu.usbmodem* 115200
 
 Expected output:
 ```
-[EoS] HAL initialized
-[EoS] LED ON  (pin 13)
-[EoS] LED OFF (pin 13)
-[EoS] LED ON  (pin 13)
+[blink] Starting LED blink on pin 13
+[blink] LED ON
+[blink] LED OFF
+[blink] LED ON
 ...
 ```
 
@@ -143,10 +143,10 @@ cmake --build build
 
 Output:
 ```
-[EoS] HAL initialized (Linux backend)
-[EoS] GPIO 13: HIGH
-[EoS] GPIO 13: LOW
-[EoS] GPIO 13: HIGH
+[blink] Starting LED blink on pin 13
+[blink] LED ON
+[blink] LED OFF
+[blink] LED ON
 ...
 ```
 
