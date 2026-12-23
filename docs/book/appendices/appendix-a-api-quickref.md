@@ -63,15 +63,38 @@
 
 ## Return Codes
 
-| Code               | Value | Meaning                |
-|---------------------|-------|------------------------|
-| `EOS_OK`            | 0     | Success                |
-| `EOS_ERR_INVALID`   | -1    | Invalid parameter      |
-| `EOS_ERR_TIMEOUT`   | -2    | Operation timed out    |
-| `EOS_ERR_NOMEM`     | -3    | Out of memory          |
-| `EOS_ERR_BUSY`      | -4    | Resource busy          |
-| `EOS_ERR_IO`        | -5    | I/O error              |
-| `EOS_KERN_OK`       | 0     | Kernel operation OK    |
-| `EOS_KERN_INVALID`  | -1    | Invalid kernel param   |
-| `EOS_KERN_TIMEOUT`  | -2    | Kernel timeout         |
-| `EOS_KERN_EMPTY`    | -3    | Queue/resource empty   |
+EoS has two sets of codes. Do not mix them: they have different signs.
+
+**Kernel calls** (`eos/kernel.h`) return 0 or a negative number:
+
+| Code                 | Value | Meaning                |
+|----------------------|-------|------------------------|
+| `EOS_KERN_OK`        | 0     | Success                |
+| `EOS_KERN_ERR`       | -1    | General error          |
+| `EOS_KERN_TIMEOUT`   | -2    | Timed out              |
+| `EOS_KERN_FULL`      | -3    | Queue or table full    |
+| `EOS_KERN_EMPTY`     | -4    | Queue empty            |
+| `EOS_KERN_INVALID`   | -5    | Invalid parameter      |
+| `EOS_KERN_NO_MEMORY` | -6    | Out of memory          |
+
+**The build tool** (`eos/error.h`) uses the enum `EosResult`, 0 or a positive
+number:
+
+| Code                | Value | Meaning                   |
+|---------------------|-------|---------------------------|
+| `EOS_OK`            | 0     | Success                   |
+| `EOS_ERR_NOMEM`     | 1     | Out of memory             |
+| `EOS_ERR_IO`        | 2     | I/O error                 |
+| `EOS_ERR_PARSE`     | 3     | Parse error               |
+| `EOS_ERR_NOT_FOUND` | 4     | Not found                 |
+| `EOS_ERR_INVALID`   | 5     | Invalid argument          |
+| `EOS_ERR_CYCLE`     | 6     | Dependency cycle detected |
+| `EOS_ERR_BUILD`     | 7     | Build failed              |
+| `EOS_ERR_FETCH`     | 8     | Fetch failed              |
+| `EOS_ERR_CHECKSUM`  | 9     | Checksum mismatch         |
+| `EOS_ERR_TOOLCHAIN` | 10    | Toolchain error           |
+| `EOS_ERR_SYSTEM`    | 11    | System error              |
+| `EOS_ERR_COMMAND`   | 12    | Command failed            |
+| `EOS_ERR_OVERFLOW`  | 13    | Overflow                  |
+
+Most HAL, driver and network calls return 0 for success and -1 for an error.
