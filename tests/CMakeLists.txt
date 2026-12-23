@@ -54,6 +54,13 @@ target_include_directories(test_toolchain_path_overflow PRIVATE
 target_link_libraries(test_toolchain_path_overflow PRIVATE eos_toolchains)
 add_test(NAME test_toolchain_path_overflow COMMAND test_toolchain_path_overflow)
 
+# --- test_toolchain_load: toolchain YAML keys, line handling, derived arch ---
+add_executable(test_toolchain_load test_toolchain_load.c)
+target_include_directories(test_toolchain_load PRIVATE
+    ${EoS_SOURCE_DIR}/core/include)
+target_link_libraries(test_toolchain_load PRIVATE eos_toolchains)
+add_test(NAME test_toolchain_load COMMAND test_toolchain_load)
+
 # --- test_esp32_adc_cal: ESP32 ADC eFuse calibration against ESP-IDF's values ---
 add_executable(test_esp32_adc_cal test_esp32_adc_cal.c)
 target_include_directories(test_esp32_adc_cal PRIVATE
