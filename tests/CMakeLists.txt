@@ -524,19 +524,16 @@ add_executable(test_driver_recovery test_driver_recovery.c)
 target_link_libraries(test_driver_recovery PRIVATE eos_drivers)
 add_test(NAME test_driver_recovery COMMAND test_driver_recovery)
 
-# test_net_integration.c is deliberately NOT registered. It hangs.
-#
-# test_accept_no_client() asserts that eos_net_accept() returns
-# EOS_SOCKET_INVALID with no client pending -- its own comment says
-# "No connection pending in stub". That was true of the net.c stub, which
-# returned INVALID unconditionally. Since the POSIX implementation landed,
-# accept() on a blocking listening socket waits for a connection that
-# never arrives, so the suite never returns.
-#
-# eos_net_accept() takes no timeout and there is no non-blocking option in
-# the API, so the test cannot simply be retimed: either it grows a client
-# to accept, or the API grows a way to poll. That is a design decision,
-# not a registration, so it is left out here rather than bundled in.
+# --- test_net_integration: the freestanding net.c fallback, on the host ---
+# The suite asserts what net.c does with no IP stack. Linked against eos_net it
+# would get net_posix.c instead, and accept() would block forever, so it builds
+# net.c itself without EOS_NET_POSIX, as a bare-metal target does.
+add_executable(test_net_integration test_net_integration.c
+    ${EoS_SOURCE_DIR}/net/src/net.c
+    ${EoS_SOURCE_DIR}/net/src/mqtt_codec.c)
+target_include_directories(test_net_integration PRIVATE
+    ${EoS_SOURCE_DIR}/net/include ${EoS_SOURCE_DIR}/include)
+add_test(NAME test_net_integration COMMAND test_net_integration)
 
 add_executable(test_stress test_stress.c)
 target_link_libraries(test_stress PRIVATE eos_kernel)
