@@ -6,10 +6,15 @@
 
 ## 11.1 Overview
 
-The EoS networking layer (eos/net.h) provides a transport-agnostic API
-covering sockets, HTTP, MQTT, and mDNS service discovery. It works over
-WiFi, Ethernet, BLE, or cellular transports through a unified interface
-gated by the EOS_ENABLE_NET configuration flag.
+The EoS networking layer (eos/net.h) declares a transport-agnostic API
+covering sockets, HTTP, MQTT, and mDNS service discovery, gated by the
+EOS_ENABLE_NET configuration flag.
+
+> **Status.** Only part of this API is implemented. On UNIX targets, sockets,
+> DNS and MQTT connect/disconnect work. HTTP, mDNS and MQTT publish,
+> subscribe, unsubscribe and loop return `-1` everywhere, and there is no IP
+> stack for bare-metal targets yet. The examples below show the intended use.
+> `docs/process/STATUS.md` has the current state.
 
 ```
 +--------------------------------------------------------+
@@ -162,8 +167,8 @@ void udp_example(void)
 
 ## 11.3 HTTP Client
 
-The built-in HTTP client handles GET and POST requests with automatic
-memory management for response bodies.
+The HTTP client is declared but not implemented: `eos_http_get()` and
+`eos_http_post()` return `-1`.
 
 ### 11.3.1 Response Structure
 
@@ -212,7 +217,8 @@ eos_http_response_free(&resp);
 ## 11.4 MQTT Client
 
 MQTT is the primary protocol for IoT telemetry and command channels.
-EoS provides a full MQTT 3.1.1 client with QoS 0/1/2 support.
+The client speaks MQTT 3.1.1. Connect and disconnect are implemented; the
+design covers QoS 0 and 1, and QoS 2 is out of scope.
 
 ### 11.4.1 Configuration
 
@@ -273,7 +279,7 @@ void mqtt_example(void)
 |-----|-------------------|------------------------------|---------------------|
 | 0   | At most once      | Fire-and-forget              | Telemetry streams   |
 | 1   | At least once     | Acknowledged delivery        | Sensor readings     |
-| 2   | Exactly once      | Four-step handshake          | Commands, billing   |
+| 2   | Exactly once      | Four-step handshake          | Not supported by EoS |
 
 ### 11.4.4 MQTT API Reference
 
@@ -289,7 +295,8 @@ void mqtt_example(void)
 ## 11.5 mDNS Service Discovery
 
 Multicast DNS enables zero-configuration service discovery on local
-networks without a central DNS server.
+networks without a central DNS server. These calls are declared but not
+implemented; `eos_mdns_init()` returns `-1`.
 
 ### 11.5.1 Register a Service
 
@@ -319,35 +326,13 @@ if (rc == 0) {
 eos_mdns_deinit();
 ```
 
-## 11.6 TLS Integration
+## 11.6 TLS
 
-EoS networking supports TLS through compile-time integration with
-mbedTLS or wolfSSL. When EOS_ENABLE_TLS is defined, the HTTP and
-MQTT clients automatically negotiate TLS connections for https URLs
-and MQTT port 8883.
-
-```
-+----------------------------------+
-|         Application              |
-+----------+-----------------------+
-|  HTTP    |  MQTT                 |
-|  (TLS)   |  (TLS)               |
-+----------+-----------------------+
-|      mbedTLS / wolfSSL           |
-+----------------------------------+
-|      EoS Socket Layer            |
-+----------------------------------+
-```
-
-### 11.6.1 Enabling TLS
-
-In eos_config.h:
-
-```c
-#define EOS_ENABLE_NET      1
-#define EOS_ENABLE_TLS      1
-#define EOS_TLS_BACKEND     EOS_TLS_MBEDTLS  /* or EOS_TLS_WOLFSSL */
-```
+There is no TLS support in the networking layer. No build flag turns it on,
+and choosing port 8883 or an https URL does not either: the MQTT client opens
+a plain TCP connection, so its user name and password travel in clear text.
+Keep it on a trusted network, or put a TLS proxy between the device and the
+broker.
 
 ## 11.7 Network Architecture Patterns
 
@@ -361,7 +346,7 @@ void sensor_gateway(void)
     /* Connect to cloud MQTT broker */
     eos_mqtt_config_t cfg = {
         .broker_host = "cloud.example.com",
-        .broker_port = 8883,   /* TLS */
+        .broker_port = 1883,   /* plain TCP; see 11.6 */
         .client_id   = "gateway-01",
     };
     eos_mqtt_handle_t mqtt = eos_mqtt_connect(&cfg);
@@ -386,16 +371,17 @@ void sensor_gateway(void)
 
 ## 11.8 Error Handling
 
-All networking functions return negative error codes on failure:
+Every networking function reports failure as `-1`, whatever the cause.
+`EOS_SOCKET_INVALID` and `EOS_MQTT_INVALID` have the same value.
 
-| Return Value | Meaning                    |
-|--------------|----------------------------|
-| 0            | Success                    |
-| -1           | General error              |
-| -2           | Timeout                    |
-| -3           | Connection refused         |
-| -4           | DNS resolution failed      |
-| -5           | TLS handshake failed       |
+| Return Value | Meaning                                                      |
+|--------------|--------------------------------------------------------------|
+| -1           | Failed, or not implemented                                   |
+| 0            | Success; from recv and recvfrom, a timeout or orderly close  |
+| > 0          | Byte count from the send and receive calls                   |
+
+Calls that open something return a handle instead. 0 is a valid MQTT handle,
+so compare with `EOS_MQTT_INVALID`, not with zero.
 
 ## 11.9 Complete API Reference
 
