@@ -219,6 +219,69 @@ static int test_queue(void)
     return 0;
 }
 
+static uint8_t           g_busy_q;
+static volatile bool     g_busy_stop;
+static volatile bool     g_busy_receiver;
+static volatile uint32_t g_busy_longest;
+
+/* Waits on the queue with a 50 ms timeout, over and over, and records the
+ * longest call. Another task keeps waking it with items it takes back. */
+static void busy_queue_task(void *arg)
+{
+    (void)arg;
+    const eos_os_adapter_t *a = &eos_posix_adapter;
+    uint32_t item = 7;
+    while (!g_busy_stop) {
+        const uint32_t t0 = a->get_tick_ms();
+        const int rc = g_busy_receiver ? a->queue_receive(g_busy_q, &item, 50)
+                                       : a->queue_send(g_busy_q, &item, 50);
+        const uint32_t dt = a->get_tick_ms() - t0;
+        if (dt > g_busy_longest) g_busy_longest = dt;
+        (void)rc;
+    }
+}
+
+static int test_queue_timeout_under_traffic(void)
+{
+    printf("-- posix queue timeout while others use the queue --\n");
+    const eos_os_adapter_t *a = &eos_posix_adapter;
+
+    for (int receiver = 0; receiver < 2; receiver++) {
+        uint32_t item = 1;
+        CHECK(a->queue_create(&g_busy_q, sizeof(item), 1) == 0, "created");
+        if (!receiver) {
+            CHECK(a->queue_send(g_busy_q, &item, EOS_OSA_NO_WAIT) == 0, "filled");
+        }
+        g_busy_receiver = receiver != 0;
+        g_busy_stop = false;
+        g_busy_longest = 0;
+        const int h = a->task_create("busy", busy_queue_task, NULL, 5, 65536);
+        CHECK(h >= 0, "waiting task created");
+
+        const uint32_t t0 = a->get_tick_ms();
+        while (a->get_tick_ms() - t0 < 1000u) {
+            if (receiver) {
+                (void)a->queue_send(g_busy_q, &item, EOS_OSA_NO_WAIT);
+                (void)a->queue_receive(g_busy_q, &item, EOS_OSA_NO_WAIT);
+            } else {
+                (void)a->queue_receive(g_busy_q, &item, EOS_OSA_NO_WAIT);
+                (void)a->queue_send(g_busy_q, &item, EOS_OSA_NO_WAIT);
+            }
+            /* Pause, so the waiting task is back in its wait before the next
+             * wake-up, and wake it well inside the 50 ms. */
+            a->delay_ms(2);
+        }
+        g_busy_stop = true;
+        CHECK(a->task_delete((uint8_t)h) == 0, "waiting task ended");
+        CHECK(a->queue_delete(g_busy_q) == 0, "deleted");
+        CHECK(g_busy_longest < 500u,
+              receiver ? "a 50 ms receive ends in time" : "a 50 ms send ends in time");
+    }
+
+    printf("  [PASS] queue timeout holds under traffic\n");
+    return 0;
+}
+
 static volatile int g_timer_fires = 0;
 static void timer_cb(uint8_t handle, void *ctx)
 {
@@ -308,6 +371,7 @@ int main(void)
     if (test_mutex()) return 1;
     if (test_semaphore_ceiling()) return 1;
     if (test_queue()) return 1;
+    if (test_queue_timeout_under_traffic()) return 1;
     if (test_timers()) return 1;
     if (test_tick_is_monotonic()) return 1;
 #else
