@@ -761,6 +761,7 @@ typedef struct {
     bool                in_use;
     bool                running;
     bool                stop;
+    bool                restart;    /* timer_start() called: time a new period */
     char                name[POSIX_NAME_MAX];
     uint32_t            period_ms;
     bool                auto_reload;
@@ -778,9 +779,26 @@ static pthread_mutex_t g_timers_lock = PTHREAD_MUTEX_INITIALIZER;
 /* One thread per timer. A single timer wheel would be less thread-hungry, but
  * POSIX_MAX_TIMERS is 8 and a wheel adds a scheduling policy this adapter has
  * no business inventing — the host kernel already has one. */
+static bool time_before(const struct timespec *a, const struct timespec *b)
+{
+    if (a->tv_sec != b->tv_sec) return a->tv_sec < b->tv_sec;
+    return a->tv_nsec < b->tv_nsec;
+}
+
+static void add_ms(struct timespec *t, uint32_t ms)
+{
+    t->tv_sec += (time_t)(ms / 1000u);
+    t->tv_nsec += (long)((ms % 1000u) * 1000000L);
+    if (t->tv_nsec >= 1000000000L) {
+        t->tv_sec += 1;
+        t->tv_nsec -= 1000000000L;
+    }
+}
+
 static void *timer_thread(void *raw)
 {
     posix_timer_t *t = (posix_timer_t *)raw;
+    struct timespec deadline = { 0 };
 
     for (;;) {
         pthread_mutex_lock(&t->lock);
@@ -792,21 +810,36 @@ static void *timer_thread(void *raw)
             return NULL;
         }
 
-        struct timespec deadline;
-        ms_to_abstime(t->period_ms, &deadline);
+        if (t->restart) {
+            t->restart = false;
+            ms_to_abstime(t->period_ms, &deadline);
+        }
         const int rc = pthread_cond_timedwait(&t->cond, &t->lock, &deadline);
 
         if (t->stop) {
             pthread_mutex_unlock(&t->lock);
             return NULL;
         }
-        const bool expired = (rc == ETIMEDOUT) && t->running;
+        const bool expired = (rc == ETIMEDOUT) && t->running && !t->restart;
         const bool reload = t->auto_reload;
         eos_osa_timer_cb_t cb = t->callback;
         void *ctx = t->ctx;
         const uint8_t handle = t->handle;
         if (expired && !reload) {
             t->running = false;
+        }
+        if (expired && reload) {
+            /* The next expiry is one period after this one was due, not one
+             * period after the callback returns: measured from there, every
+             * period was longer by the time the callback took. If whole periods
+             * have been missed, start again from now instead of firing a burst
+             * to catch up. */
+            struct timespec now;
+            add_ms(&deadline, t->period_ms);
+            clock_gettime(CLOCK_REALTIME, &now);
+            if (time_before(&deadline, &now)) {
+                ms_to_abstime(t->period_ms, &deadline);
+            }
         }
         pthread_mutex_unlock(&t->lock);
 
@@ -865,6 +898,7 @@ static int posix_timer_start(uint8_t handle)
     posix_timer_t *t = &g_timers[handle];
     pthread_mutex_lock(&t->lock);
     t->running = true;
+    t->restart = true;
     pthread_cond_signal(&t->cond);
     pthread_mutex_unlock(&t->lock);
     return 0;
