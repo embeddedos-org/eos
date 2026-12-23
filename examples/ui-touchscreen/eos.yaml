@@ -9,7 +9,7 @@ workspace:
 
 layers:
   - layers/core
-  - layers/bsp/stm32
+  - layers/bsp/stm32h7
 
 toolchain:
   target: arm-none-eabi
