@@ -18,10 +18,14 @@ Reads bytes from UART and echoes them back. The simplest way to verify that seri
 ## How to build
 
 ```bash
-cmake -B build -DEOS_PRODUCT=iot
+cmake -B build -DEOS_PRODUCT=iot \
+  -DCMAKE_TOOLCHAIN_FILE=../../toolchains/arm-cortex-m4.cmake
 cmake --build build
-./build/uart-echo
 ```
+
+The example needs a board. It also builds without the toolchain file, for your
+own computer, but the host HAL has no UART: the program prints that it is
+waiting for input and never receives any.
 
 ## Expected output
 
@@ -40,4 +44,3 @@ Every character you type is immediately echoed back.
 |-------|---------|---------|-------|
 | nRF52840-DK | P0.06 | P0.08 | USB-UART via J-Link |
 | STM32 Nucleo | PA2 | PA3 | UART2, connect USB-UART adapter |
-| Host build | stdout | stdin | Simulated via printf |
