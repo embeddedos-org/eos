@@ -259,6 +259,46 @@ static int test_timers(void)
     return 0;
 }
 
+static void slow_timer_cb(uint8_t handle, void *ctx)
+{
+    (void)handle; (void)ctx;
+    g_timer_fires++;
+    eos_posix_adapter.delay_ms(30);
+}
+
+/* The next period was measured from the end of the callback, so a 50 ms timer
+ * with a 30 ms callback fired every 80 ms. */
+static int test_timer_period_excludes_callback(void)
+{
+    printf("-- posix timer period --\n");
+    const eos_os_adapter_t *a = &eos_posix_adapter;
+
+    uint8_t t = 0;
+    g_timer_fires = 0;
+    CHECK(a->timer_create(&t, "slow", 50, true, slow_timer_cb, NULL) == 0, "created");
+    CHECK(a->timer_start(t) == 0, "started");
+    a->delay_ms(1025);
+    CHECK(a->timer_stop(t) == 0, "stopped");
+    const int fires = g_timer_fires;
+    CHECK(a->timer_delete(t) == 0, "deleted");
+    /* 20 periods. At one per 80 ms there would be 12. */
+    CHECK(fires >= 16, "the callback does not lengthen the period");
+    CHECK(fires <= 21, "and the timer does not fire too often");
+
+    /* Starting a running timer still begins a new period. */
+    g_timer_fires = 0;
+    CHECK(a->timer_create(&t, "again", 200, true, timer_cb, NULL) == 0, "created");
+    CHECK(a->timer_start(t) == 0, "started");
+    a->delay_ms(120);
+    CHECK(a->timer_start(t) == 0, "started again");
+    a->delay_ms(120);
+    CHECK(g_timer_fires == 0, "restarted timer waits a whole period");
+    CHECK(a->timer_delete(t) == 0, "deleted");
+
+    printf("  [PASS] timer period\n");
+    return 0;
+}
+
 static int test_tick_is_monotonic(void)
 {
     printf("-- posix tick --\n");
@@ -309,6 +349,7 @@ int main(void)
     if (test_semaphore_ceiling()) return 1;
     if (test_queue()) return 1;
     if (test_timers()) return 1;
+    if (test_timer_period_excludes_callback()) return 1;
     if (test_tick_is_monotonic()) return 1;
 #else
     printf("  [SKIP] POSIX adapter not built on this platform\n");
