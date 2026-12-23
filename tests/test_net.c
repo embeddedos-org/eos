@@ -55,7 +55,7 @@ static void test_net_socket_invalid_protocol(void) {
 static void test_net_bind(void) {
     eos_net_init();
     eos_socket_t s = eos_net_socket(EOS_NET_TCP);
-    CHECK(eos_net_bind(s, 8080) == 0);
+    CHECK(eos_net_bind(s, 0) == 0);     /* 0: any free port */
     eos_net_close(s);
     eos_net_deinit();
     PASS("net bind");
@@ -63,7 +63,7 @@ static void test_net_bind(void) {
 static void test_net_listen(void) {
     eos_net_init();
     eos_socket_t s = eos_net_socket(EOS_NET_TCP);
-    eos_net_bind(s, 9090);
+    CHECK(eos_net_bind(s, 0) == 0);
     CHECK(eos_net_listen(s, 5) == 0);
     eos_net_close(s);
     eos_net_deinit();
@@ -169,6 +169,7 @@ static void test_mdns_init(void) {
  */
 #ifdef EOS_NET_POSIX
 #include <arpa/inet.h>
+#include <errno.h>
 #include <ifaddrs.h>
 #include <netinet/in.h>
 #include <pthread.h>
@@ -181,7 +182,6 @@ static void test_mdns_init(void) {
  * mistaken for a failed check. tests/CMakeLists.txt matches the message. */
 #define EOS_TEST_NET_DESTINATION_REJECTED 2
 
-static uint16_t g_test_port = 45771;
 static uint32_t g_test_destination_ip;
 
 /* ip in network byte order. True if one of this host's interfaces has it. */
@@ -228,15 +228,41 @@ static void configure_test_destination(void) {
     g_test_destination_ip = parsed.s_addr;
 }
 
-static void *echo_server(void *arg) {
-    int *ready = (int *)arg;
+/* Open a listener on a port the kernel picks and return that port, or 0. A
+ * fixed port can be in use already: the ones these tests used to take are
+ * inside Linux's ephemeral range, so any outgoing connection could hold one.
+ * A failure names the call and errno (#321). */
+static uint16_t listen_on_free_port(eos_socket_t *out) {
+    const char *step = "socket";
+    struct sockaddr_in sin;
+    socklen_t len = sizeof(sin);
     eos_socket_t s = eos_net_socket(EOS_NET_TCP);
-    if (s == EOS_SOCKET_INVALID || eos_net_bind(s, g_test_port) != 0) {
-        *ready = -1;
-        return NULL;
+
+    if (s != EOS_SOCKET_INVALID) {
+        step = "bind";
+        if (eos_net_bind(s, 0) == 0) {
+            step = "listen";
+            if (eos_net_listen(s, 1) == 0) {
+                step = "getsockname";
+                if (getsockname(s, (struct sockaddr *)&sin, &len) == 0) {
+                    *out = s;
+                    return ntohs(sin.sin_port);
+                }
+            }
+        }
     }
-    eos_net_listen(s, 1);
-    *ready = 1;
+    fprintf(stderr, "[INFO] test listener: %s failed: %s\n", step, strerror(errno));
+    if (s != EOS_SOCKET_INVALID) eos_net_close(s);
+    return 0;
+}
+
+typedef struct {
+    eos_socket_t listener;
+    uint16_t     port;
+} echo_server_t;
+
+static void *echo_server(void *arg) {
+    eos_socket_t s = ((echo_server_t *)arg)->listener;
     eos_net_addr_t peer;
     eos_socket_t c = eos_net_accept(s, &peer);
     if (c != EOS_SOCKET_INVALID) {
@@ -252,22 +278,17 @@ static void *echo_server(void *arg) {
 
 static void test_net_tcp_round_trip(void) {
     eos_net_init();
-    int ready = 0;
+    echo_server_t srv;
     pthread_t t;
-    pthread_create(&t, NULL, echo_server, &ready);
-    /* Wait for the listener rather than sleeping a fixed interval, so this
-     * does not go flaky on a loaded machine. */
-    for (int i = 0; i < 400 && ready == 0; i++) {
-        struct timespec ts;
-        ts.tv_sec = 0;
-        ts.tv_nsec = 5 * 1000 * 1000;
-        nanosleep(&ts, NULL);
-    }
-    CHECK(ready == 1);
+    /* The socket listens before the thread starts, so there is no readiness
+     * to wait for: a connection made now queues until accept(). */
+    srv.port = listen_on_free_port(&srv.listener);
+    CHECK(srv.port != 0);
+    CHECK(pthread_create(&t, NULL, echo_server, &srv) == 0);
     eos_socket_t c = eos_net_socket(EOS_NET_TCP);
     eos_net_addr_t addr;
     addr.ip = g_test_destination_ip;
-    addr.port = g_test_port;
+    addr.port = srv.port;
     CHECK(eos_net_connect(c, &addr) == 0);
     CHECK(eos_net_send(c, "ping", 4) == 4);
     char buf[32];
@@ -351,17 +372,14 @@ static void test_net_recv_zero_timeout_polls(void) {
  * returns 0 for both a timeout and a close, and the tests need to tell those
  * apart to prove the client closed its socket.
  */
-#include <errno.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 
-static uint16_t g_broker_port = 45780;
-
 typedef struct {
+    eos_socket_t   listener;
     uint16_t       port;
     const uint8_t *connack;         /* NULL: hang up after CONNECT */
     size_t         connack_len;
-    volatile int   ready;
     uint8_t        connect_pkt[256];
     size_t         connect_len;
     uint8_t        after[16];       /* bytes received after the CONNACK */
@@ -381,13 +399,7 @@ static int broker_recv_exact(int fd, uint8_t *buf, size_t len) {
 
 static void *fake_broker(void *arg) {
     fake_broker_t *b = (fake_broker_t *)arg;
-    eos_socket_t s = eos_net_socket(EOS_NET_TCP);
-    if (s == EOS_SOCKET_INVALID || eos_net_bind(s, b->port) != 0 ||
-        eos_net_listen(s, 1) != 0) {
-        b->ready = -1;
-        return NULL;
-    }
-    b->ready = 1;
+    eos_socket_t s = b->listener;
     eos_socket_t c = eos_net_accept(s, NULL);
     eos_net_close(s);
     if (c == EOS_SOCKET_INVALID) return NULL;
@@ -422,17 +434,11 @@ static void *fake_broker(void *arg) {
 static void broker_start(fake_broker_t *b, pthread_t *t,
                          const uint8_t *connack, size_t connack_len) {
     memset(b, 0, sizeof(*b));
-    b->port = g_broker_port++;
+    b->port = listen_on_free_port(&b->listener);
+    CHECK(b->port != 0);
     b->connack = connack;
     b->connack_len = connack_len;
-    pthread_create(t, NULL, fake_broker, b);
-    for (int i = 0; i < 400 && b->ready == 0; i++) {
-        struct timespec ts;
-        ts.tv_sec = 0;
-        ts.tv_nsec = 5 * 1000 * 1000;
-        nanosleep(&ts, NULL);
-    }
-    CHECK(b->ready == 1);
+    CHECK(pthread_create(t, NULL, fake_broker, b) == 0);
 }
 
 static void mqtt_test_config(eos_mqtt_config_t *cfg, uint16_t port) {
