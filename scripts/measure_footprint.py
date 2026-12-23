@@ -46,6 +46,31 @@ from typing import Dict, List, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+# The section columns `size` reports, in its own order.
+SECTIONS = ("text", "data", "bss")
+
+# The narrowest the component column gets: the width of its "component" header.
+MIN_NAME_WIDTH = len("component")
+
+# Width of the table after the component column: the five numeric columns and
+# the spaces between them, as laid out by the header row in render().
+NUMBERS_WIDTH = 49
+
+
+def flash_of(sizes: Dict[str, int]) -> int:
+    """Bytes charged to flash: code and read-only data, plus initialised data."""
+    return sizes.get("text", 0) + sizes.get("data", 0)
+
+
+def ram_of(sizes: Dict[str, int]) -> int:
+    """Bytes charged to RAM: initialised data (copied from flash) plus bss."""
+    return sizes.get("data", 0) + sizes.get("bss", 0)
+
+
+def unmeasured(error: str) -> Dict:
+    """A component whose sizes could not be read: zero in every section."""
+    return {**dict.fromkeys(SECTIONS, 0), "error": error}
+
 
 def find_size_tool(explicit: Optional[str]) -> str:
     """Locate a `size` binary. A cross build must be measured with its own."""
@@ -69,7 +94,7 @@ def measure_archive(size_tool: str, archive: Path) -> Dict[str, int]:
         capture_output=True, text=True,
     )
     if result.returncode != 0:
-        return {"text": 0, "data": 0, "bss": 0, "error": result.stderr.strip()[:120]}
+        return unmeasured(result.stderr.strip()[:120])
 
     lines = [ln for ln in result.stdout.splitlines() if ln.strip()]
     # `size -t` prints a totals row last, marked "(TOTALS)".
@@ -79,7 +104,7 @@ def measure_archive(size_tool: str, archive: Path) -> Dict[str, int]:
     try:
         text, data, bss = int(parts[0]), int(parts[1]), int(parts[2])
     except (IndexError, ValueError):
-        return {"text": 0, "data": 0, "bss": 0, "error": f"unparsed: {row[:80]}"}
+        return unmeasured(f"unparsed: {row[:80]}")
     return {"text": text, "data": data, "bss": bss}
 
 
@@ -101,10 +126,10 @@ def collect(build_dir: Path, size_tool: str) -> dict:
 
     total = {
         key: sum(c.get(key, 0) for c in components.values())
-        for key in ("text", "data", "bss")
+        for key in SECTIONS
     }
-    total["flash"] = total["text"] + total["data"]
-    total["ram"] = total["data"] + total["bss"]
+    total["flash"] = flash_of(total)
+    total["ram"] = ram_of(total)
 
     return {
         "size_tool": size_tool,
@@ -116,27 +141,25 @@ def collect(build_dir: Path, size_tool: str) -> dict:
 
 def render(report: dict) -> None:
     components = report["components"]
-    width = max((len(n) for n in components), default=9)
-    width = max(width, 9)
+    width = max((len(n) for n in components), default=MIN_NAME_WIDTH)
+    width = max(width, MIN_NAME_WIDTH)
+    rule = "-" * (width + NUMBERS_WIDTH)
 
     print(f"{'component'.ljust(width)}  {'text':>9} {'data':>7} {'bss':>9} "
           f"{'flash':>9} {'ram':>9}")
-    print("-" * (width + 49))
+    print(rule)
 
-    for name in sorted(components, key=lambda n: -(components[n].get("text", 0)
-                                                   + components[n].get("data", 0))):
+    for name in sorted(components, key=lambda n: -flash_of(components[n])):
         c = components[name]
         if "error" in c:
             print(f"{name.ljust(width)}  {'-':>9} {'-':>7} {'-':>9} "
                   f"{'-':>9} {'-':>9}   [{c['error']}]")
             continue
-        flash = c["text"] + c["data"]
-        ram = c["data"] + c["bss"]
         print(f"{name.ljust(width)}  {c['text']:>9,} {c['data']:>7,} {c['bss']:>9,} "
-              f"{flash:>9,} {ram:>9,}")
+              f"{flash_of(c):>9,} {ram_of(c):>9,}")
 
     t = report["total"]
-    print("-" * (width + 49))
+    print(rule)
     print(f"{'TOTAL'.ljust(width)}  {t['text']:>9,} {t['data']:>7,} {t['bss']:>9,} "
           f"{t['flash']:>9,} {t['ram']:>9,}")
     print()
