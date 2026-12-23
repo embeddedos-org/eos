@@ -165,6 +165,16 @@ void eos_http_response_free(eos_http_response_t *resp)
 #define EOS_MQTT_CONNACK_TIMEOUT_MS 5000u
 #endif
 
+/* A CONNACK is always exactly 4 bytes (MQTT 3.1.1 section 3.2). */
+#define MQTT_CONNACK_LEN 4
+
+/* Largest CONNECT the config can produce:
+ * 1 + 2 + 10 + 3 * (2 + 63) = 208 bytes. */
+#define MQTT_CONNECT_BUF_LEN 256
+
+/* DISCONNECT is a fixed 2-byte packet (MQTT 3.1.1 section 3.14). */
+#define MQTT_DISCONNECT_LEN 2
+
 /* DISCONNECTED is 0 so the zero-initialised table starts with every slot
  * free and needs no init call. connect and disconnect are synchronous, so
  * CONNECTING and DISCONNECTING last only for the call; they keep the slot
@@ -188,6 +198,27 @@ static mqtt_client_t mqtt_clients[EOS_MQTT_MAX_CLIENTS];
 static bool mqtt_field_ok(const char *field, size_t size)
 {
     return memchr(field, '\0', size) != NULL;
+}
+
+static bool mqtt_config_ok(const eos_mqtt_config_t *cfg)
+{
+    if (!cfg || cfg->broker_port == 0) return false;
+    if (!mqtt_field_ok(cfg->broker_host, sizeof(cfg->broker_host)) ||
+        !mqtt_field_ok(cfg->client_id, sizeof(cfg->client_id)) ||
+        !mqtt_field_ok(cfg->username, sizeof(cfg->username)) ||
+        !mqtt_field_ok(cfg->password, sizeof(cfg->password))) {
+        return false;
+    }
+    return cfg->broker_host[0] != '\0';
+}
+
+/* Index of the first free slot, or -1 when every slot is in use. */
+static int mqtt_find_free_slot(void)
+{
+    for (int i = 0; i < EOS_MQTT_MAX_CLIENTS; i++) {
+        if (mqtt_clients[i].state == MQTT_DISCONNECTED) return i;
+    }
+    return -1;
 }
 
 static int mqtt_send_all(eos_socket_t sock, const uint8_t *buf, size_t len)
@@ -230,7 +261,7 @@ static int mqtt_handshake(mqtt_client_t *c, const eos_mqtt_config_t *cfg,
                           const uint8_t *connect_pkt, size_t connect_len)
 {
     eos_net_addr_t addr;
-    uint8_t ack_buf[4];
+    uint8_t ack_buf[MQTT_CONNACK_LEN];
     eos_mqtt_connack_t ack;
 
     if (eos_net_resolve(cfg->broker_host, &addr.ip) != 0) return -1;
@@ -258,39 +289,23 @@ static int mqtt_handshake(mqtt_client_t *c, const eos_mqtt_config_t *cfg,
 
 eos_mqtt_handle_t eos_mqtt_connect(const eos_mqtt_config_t *cfg)
 {
-    if (!cfg || cfg->broker_port == 0) return EOS_MQTT_INVALID;
-    if (!mqtt_field_ok(cfg->broker_host, sizeof(cfg->broker_host)) ||
-        !mqtt_field_ok(cfg->client_id, sizeof(cfg->client_id)) ||
-        !mqtt_field_ok(cfg->username, sizeof(cfg->username)) ||
-        !mqtt_field_ok(cfg->password, sizeof(cfg->password))) {
-        return EOS_MQTT_INVALID;
-    }
-    if (cfg->broker_host[0] == '\0') return EOS_MQTT_INVALID;
+    if (!mqtt_config_ok(cfg)) return EOS_MQTT_INVALID;
 
     /* Encode before claiming a slot or touching the network, so the codec
      * rejects a bad config (such as a password with no username,
      * MQTT-3.1.2-22) at no cost. The config struct has no other way to mark
      * a field unset, so an empty string means "not set". clean_session is
      * always on: the API cannot resume a session, so asking the broker to
-     * keep one would only leave state behind on the broker.
-     *
-     * Largest CONNECT the config can produce:
-     * 1 + 2 + 10 + 3 * (2 + 63) = 208 bytes. */
+     * keep one would only leave state behind on the broker. */
     const char *user = cfg->username[0] != '\0' ? cfg->username : NULL;
     const char *pass = cfg->password[0] != '\0' ? cfg->password : NULL;
-    uint8_t pkt[256];
+    uint8_t pkt[MQTT_CONNECT_BUF_LEN];
     int pkt_len = eos_mqtt_encode_connect(pkt, sizeof(pkt), cfg->client_id,
                                           user, pass, cfg->keepalive_sec,
                                           true);
     if (pkt_len < 0) return EOS_MQTT_INVALID;
 
-    int idx = -1;
-    for (int i = 0; i < EOS_MQTT_MAX_CLIENTS; i++) {
-        if (mqtt_clients[i].state == MQTT_DISCONNECTED) {
-            idx = i;
-            break;
-        }
-    }
+    int idx = mqtt_find_free_slot();
     if (idx < 0) return EOS_MQTT_INVALID;
 
     mqtt_client_t *c = &mqtt_clients[idx];
@@ -312,7 +327,7 @@ int eos_mqtt_disconnect(eos_mqtt_handle_t handle)
     if (c->state != MQTT_CONNECTED) return -1;
 
     c->state = MQTT_DISCONNECTING;
-    uint8_t pkt[2];
+    uint8_t pkt[MQTT_DISCONNECT_LEN];
     int pkt_len = eos_mqtt_encode_disconnect(pkt, sizeof(pkt));
     int rc = (pkt_len > 0 &&
               mqtt_send_all(c->sock, pkt, (size_t)pkt_len) == 0) ? 0 : -1;
