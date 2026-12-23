@@ -130,6 +130,35 @@ TEST(test_on_gesture_registers_callback)
     ASSERT(s_cb_count == 1);
 }
 
+/* eos_ui_deinit() calls this. The callbacks used to stay, so an application
+ * that registered its own after each eos_ui_init() was called twice, then
+ * three times, and was refused once the table was full. */
+TEST(test_reset_drops_callbacks_and_touch_state)
+{
+    reset();
+    for (int cycle = 0; cycle < 2 * MAX_GESTURE_CBS; cycle++) {
+        capture_count = 0;
+        ASSERT(eos_ui_on_gesture(EOS_GESTURE_TAP, capture_cb, NULL) == 0);
+        eos_touch_point_t p = pt(10, 10, true);
+        s_mock_tick += 1000;
+        eos_ui_gesture_feed(&p, 1);
+        p = pt(10, 10, false);
+        s_mock_tick += 10;
+        eos_ui_gesture_feed(&p, 1);
+        ASSERT(capture_count == 1);
+
+        /* Shut down with a finger on the glass. */
+        p = pt(200, 200, true);
+        s_mock_tick += 1000;
+        eos_ui_gesture_feed(&p, 1);
+        eos_ui_gesture_reset();
+        ASSERT(s_cb_count == 0);
+        ASSERT(s_gs.state == GS_IDLE);
+    }
+    /* Settings are not the application's callbacks: they stay. */
+    ASSERT(s_gesture_cfg.swipe_min_distance == 50);
+}
+
 TEST(test_on_gesture_null_cb_rejected)
 {
     reset();
@@ -1094,6 +1123,7 @@ int main(void)
     printf("=== EoS: UI Gesture State Machine Unit Tests ===\n\n");
 
     run_test_on_gesture_registers_callback();
+    run_test_reset_drops_callbacks_and_touch_state();
     run_test_on_gesture_null_cb_rejected();
     run_test_on_gesture_max_callbacks();
     run_test_configure_gestures_null_rejected();
@@ -1129,7 +1159,7 @@ int main(void)
     run_test_multiple_callbacks_selective_delivery();
     run_test_diagonal_dominant_axis();
 
-    tests_run = 35;
+    tests_run = 36;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }

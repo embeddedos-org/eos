@@ -117,6 +117,17 @@ static int32_t dist2(int16_t x1, int16_t y1, int16_t x2, int16_t y2)
     return dx * dx + dy * dy;
 }
 
+/* Called from eos_ui_deinit(). The callbacks belong to the application that is
+ * shutting the UI down: kept, they ran again after the next eos_ui_init() with
+ * a context that may be gone, and each cycle used up more of the table. A
+ * half-finished touch goes too. The thresholds are settings and stay. */
+void eos_ui_gesture_reset(void)
+{
+    memset(s_cbs, 0, sizeof(s_cbs));
+    s_cb_count = 0;
+    memset(&s_gs, 0, sizeof(s_gs));
+}
+
 /* Called from ui_touch_drv.c every time touch data arrives. */
 void eos_ui_gesture_feed(const eos_touch_point_t *pts, uint8_t count)
 {
