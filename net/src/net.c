@@ -60,15 +60,13 @@ int eos_net_connect(eos_socket_t sock, const eos_net_addr_t *addr)
 int eos_net_bind(eos_socket_t sock, uint16_t port)
 {
     (void)sock; (void)port;
-    if (!net_initialized) return -1;
-    return 0;
+    return -1;
 }
 
 int eos_net_listen(eos_socket_t sock, int backlog)
 {
     (void)sock; (void)backlog;
-    if (!net_initialized) return -1;
-    return 0;
+    return -1;
 }
 
 eos_socket_t eos_net_accept(eos_socket_t sock, eos_net_addr_t *client_addr)
