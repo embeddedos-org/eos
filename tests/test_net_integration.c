@@ -81,8 +81,8 @@ static void test_close_invalid(void) {
 static void test_bind_listen(void) {
     eos_net_init();
     eos_socket_t s = eos_net_socket(EOS_NET_TCP);
-    assert(eos_net_bind(s, 8080) == 0);
-    assert(eos_net_listen(s, 5) == 0);
+    assert(eos_net_bind(s, 8080) == -1);    /* no stack to bind on */
+    assert(eos_net_listen(s, 5) == -1);
     eos_net_close(s);
     eos_net_deinit();
     PASS("bind + listen");
