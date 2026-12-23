@@ -312,24 +312,17 @@ IMPRECISERR means the write was buffered. To make it precise for debugging:
 
 ## Stack Overflow Detection
 
-### 1. MPU Guard Pages
+### 1. Stack Canary
 
-EoS configures the MPU to place a non-accessible guard region at the bottom of
-each task stack:
+The kernel writes a known word, `0xDEADBEEF`, at the bottom of each task stack
+and checks it for the running task (`EOS_STACK_CANARY` in
+`kernel/src/task.c`). A changed word means the stack overflowed. This finds the
+overflow after it happened, so memory below the stack may already be damaged.
 
-```c
-#define EOS_MAIN_STACK_SIZE   4096
-#define EOS_TASK_STACK_SIZE   2048
-#define EOS_STACK_GUARD_SIZE  32    // 32-byte MPU guard region
-```
-
-When the guard triggers:
-
-```
-[FAULT] MemManage fault — stack overflow detected
-[FAULT] MMFAR = 0x2000FFF0 (guard region of task "sensor_read")
-[FAULT] Task stack: base=0x20010000, size=2048, guard=0x2000F800..0x2000F820
-```
+EoS does not set up an MPU guard region today. `eos_mpu_set_stack_guard()` is
+declared in `eos/mem.h` but not implemented. If you need the fault at the
+moment of the overflow, program an MPU region yourself: 32 bytes, no access, at
+the bottom of the stack.
 
 ### 2. Stack Painting (Watermark Analysis)
 
@@ -356,11 +349,11 @@ size_t eos_stack_watermark(const uint32_t *stack_bottom, size_t size_words) {
 void stack_monitor_task(void *arg) {
     while (1) {
         size_t free = eos_stack_watermark(sensor_stack, SENSOR_STACK_WORDS);
-        eos_log(EOS_LOG_INFO, "STACK",
+        eos_log_module(EOS_LOG_INFO, "STACK",
                 "sensor_read: %zu / %zu bytes free (%.0f%%)",
                 free, SENSOR_STACK_WORDS * 4,
                 100.0 * free / (SENSOR_STACK_WORDS * 4));
-        eos_sleep_ms(5000);
+        eos_task_delay_ms(5000);
     }
 }
 ```
@@ -368,8 +361,8 @@ void stack_monitor_task(void *arg) {
 Output:
 
 ```
-[  5.000] STACK : sensor_read: 1024 / 2048 bytes free (50%)
-[ 10.000] STACK : sensor_read: 896 / 2048 bytes free (44%)
+[14:03:26  INFO STACK] sensor_read: 1024 / 2048 bytes free (50%)
+[14:03:31  INFO STACK] sensor_read: 896 / 2048 bytes free (44%)
 ```
 
 > ⚠️ If free drops below **25%**, increase the task stack size.
@@ -379,10 +372,10 @@ Output:
 On ARMv8-M (Cortex-M33/M55) with PSPLIM register:
 
 ```c
-__set_PSPLIM((uint32_t)stack_bottom + EOS_STACK_GUARD_SIZE);
+__set_PSPLIM((uint32_t)stack_bottom + 32);   /* keep 32 bytes in reserve */
 ```
 
-On ARMv7-M (Cortex-M4), use the MPU guard page approach.
+On ARMv7-M (Cortex-M4), use an MPU region as described above.
 
 ---
 
@@ -393,12 +386,15 @@ On ARMv7-M (Cortex-M4), use the MPU guard page approach.
 Build EoS for host (x86_64 Linux) and run under Valgrind:
 
 ```bash
-cmake -B build-host -DEOS_BOARD=generic-x86_64 -DEOS_PRODUCT=iot -DCMAKE_BUILD_TYPE=Debug
+cmake -B build-host -DEOS_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Debug
 cmake --build build-host
 
 valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes \
-         build-host/eos-firmware
+         build-host/tests/test_crypto
 ```
+
+There is no `eos-firmware` program for the host. Run a test, as here, or your
+own application linked with the EoS libraries.
 
 Example leak output:
 
@@ -413,11 +409,11 @@ Example leak output:
 ### CI: AddressSanitizer (ASAN)
 
 ```bash
-cmake -B build-asan -DEOS_BOARD=generic-x86_64 -DCMAKE_BUILD_TYPE=Debug \
+cmake -B build-asan -DEOS_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Debug \
   -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
   -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
 cmake --build build-asan
-ASAN_OPTIONS=detect_leaks=1 ./build-asan/eos-firmware
+ASAN_OPTIONS=detect_leaks=1 ctest --test-dir build-asan --output-on-failure
 ```
 
 ASAN catches: heap buffer overflow, use-after-free, double-free, stack buffer
@@ -425,7 +421,8 @@ overflow, global buffer overflow, and memory leaks.
 
 ### On-Target: Heap Tracking
 
-For embedded targets, wrap `malloc`/`free`:
+For embedded targets, wrap `malloc`/`free`. EoS does not include this code; add it
+to your application and define `EOS_DEBUG_HEAP`:
 
 ```c
 #if EOS_DEBUG_HEAP
@@ -457,10 +454,10 @@ void eos_free_tracked(void *ptr) {
 }
 
 void eos_heap_dump(void) {
-    eos_log(EOS_LOG_WARN, "HEAP", "=== %d outstanding allocations ===",
+    eos_log_module(EOS_LOG_WARN, "HEAP", "=== %d outstanding allocations ===",
             heap_log_count);
     for (int i = 0; i < heap_log_count; i++) {
-        eos_log(EOS_LOG_WARN, "HEAP", "  %p: %zu bytes (%s:%d)",
+        eos_log_module(EOS_LOG_WARN, "HEAP", "  %p: %zu bytes (%s:%d)",
                 heap_log[i].ptr, heap_log[i].size,
                 heap_log[i].file, heap_log[i].line);
     }
@@ -478,26 +475,29 @@ void eos_heap_dump(void) {
 ### `eos_log()` — Structured Logging
 
 ```c
+#include <eos/log.h>
+
 // Levels: EOS_LOG_TRACE, EOS_LOG_DEBUG, EOS_LOG_INFO,
 //         EOS_LOG_WARN, EOS_LOG_ERROR, EOS_LOG_FATAL
 
-eos_log(EOS_LOG_INFO,  "APP",  "Sensor initialized: %s", sensor_name);
-eos_log(EOS_LOG_WARN,  "NET",  "MQTT reconnect attempt %d/%d", attempt, max);
-eos_log(EOS_LOG_ERROR, "HAL",  "I2C NACK on address 0x%02X", addr);
+eos_log_module(EOS_LOG_INFO,  "APP", "Sensor initialized: %s", sensor_name);
+eos_log_module(EOS_LOG_WARN,  "NET", "MQTT reconnect attempt %d/%d", attempt, max);
+eos_log(EOS_LOG_ERROR, "I2C NACK on address 0x%02X", addr);   // no module name
 ```
 
 Output:
 
 ```
-[  1.234] INFO  APP   : Sensor initialized: BME280
-[  5.001] WARN  NET   : MQTT reconnect attempt 2/5
-[  5.002] ERROR HAL   : I2C NACK on address 0x76
+[14:03:21  INFO APP] Sensor initialized: BME280
+[14:03:25  WARN NET] MQTT reconnect attempt 2/5
+[14:03:25 ERROR] I2C NACK on address 0x76
 ```
 
-Compile-time level filtering:
+Levels are filtered at run time:
 
-```bash
-cmake -B build-stm32 ... -DEOS_LOG_LEVEL=EOS_LOG_WARN
+```c
+eos_log_set_level(EOS_LOG_WARN);                 // everything
+eos_log_set_module_level("NET", EOS_LOG_DEBUG);  // one module
 ```
 
 ### ITM / SWO Trace
@@ -663,7 +663,7 @@ causing missed interrupts or watchdog resets:
 ```c
 // WRONG
 void TIM2_IRQHandler(void) {
-    eos_log(EOS_LOG_DEBUG, "TIM", "tick");  // blocks!
+    eos_log_module(EOS_LOG_DEBUG, "TIM", "tick");  // blocks!
     TIM2->SR &= ~TIM_SR_UIF;
 }
 
@@ -678,7 +678,7 @@ void TIM2_IRQHandler(void) {
 void main_loop(void) {
     static uint32_t last = 0;
     if (tim2_count != last) {
-        eos_log(EOS_LOG_DEBUG, "TIM", "ticks: %lu", tim2_count);
+        eos_log_module(EOS_LOG_DEBUG, "TIM", "ticks: %lu", tim2_count);
         last = tim2_count;
     }
 }
