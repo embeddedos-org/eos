@@ -63,11 +63,11 @@ def _cmake_paths():
             includes.append(tokens[i + 1])
             i += 2
             continue
-        if token.startswith("${CMAKE_SOURCE_DIR}/"):
+        if token.startswith("${EoS_SOURCE_DIR}/"):
             sources.append(token)
         i += 1
     strip = lambda ps: sorted(
-        p.replace("${CMAKE_SOURCE_DIR}/", "").strip("/") for p in ps
+        p.replace("${EoS_SOURCE_DIR}/", "").strip("/") for p in ps
     )
     return strip(includes), strip(sources)
 

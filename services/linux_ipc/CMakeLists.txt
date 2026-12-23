@@ -8,9 +8,9 @@ add_library(eos_linux_ipc STATIC
 
 target_include_directories(eos_linux_ipc PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_SOURCE_DIR}/kernel/include
-    ${CMAKE_SOURCE_DIR}/hal/include
-    ${CMAKE_SOURCE_DIR}/include
+    ${EoS_SOURCE_DIR}/kernel/include
+    ${EoS_SOURCE_DIR}/hal/include
+    ${EoS_SOURCE_DIR}/include
 )
 
 target_link_libraries(eos_linux_ipc PUBLIC eos_kernel eos_hal)
