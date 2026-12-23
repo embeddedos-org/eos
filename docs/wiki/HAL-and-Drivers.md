@@ -81,7 +81,7 @@ GPIO modes are `INPUT`, `OUTPUT`, `AF` and `ANALOG`; pulls are `NONE`, `UP` and 
 |---|---|
 | ESP32 (`hal/src/hal_esp32/`) | ADC with eFuse calibration, DAC and PWM (`analog`), I²C, I²S, SPI, touch pads, light and deep sleep |
 | STM32F4 (`hal/src/hal_stm32f4/`) | ADC, GPIO, I²C, RCC clocks, SPI, timers, UART at register level |
-| Linux desktop (`hal/src/backends/`) | Framebuffer and SDL2 display, SDL2 input, evdev touch |
+| Linux desktop (`hal/src/backends/`) | SDL2 input and evdev touch, not compiled by any build file. The framebuffer and SDL2 display files are empty |
 
 Wi-Fi and Bluetooth on ESP32 are not implemented.
 
