@@ -9,7 +9,9 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#ifndef I2C1_BASE   /* the host tests put a register block in memory here */
 #define I2C1_BASE 0x40005400UL
+#endif
 
 typedef struct {
     volatile uint32_t CR1;
@@ -87,7 +89,9 @@ int eos_stm32f4_i2c_write(uint8_t addr, const uint8_t *data, size_t len)
         I2C1->DR = data[i];
     }
 
-    if (i2c_wait_flag(&I2C1->SR1, I2C_SR1_BTF) != 0) return -1;
+    /* BTF is set when a byte has gone out, so an empty write, which is how a
+     * bus scan asks "is anyone at this address?", must not wait for it. */
+    if (len > 0 && i2c_wait_flag(&I2C1->SR1, I2C_SR1_BTF) != 0) return -1;
     I2C1->CR1 |= I2C_CR1_STOP;
 
     return (int)len;
