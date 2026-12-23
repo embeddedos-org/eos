@@ -361,90 +361,61 @@ void fe_frombytes(fe h, const unsigned char *s) {
 
 
 
+/*
+    out = in^(2^n), for n >= 1: n successive squarings.
+
+    n is always a constant of the addition chains below, never secret data,
+    so the number of squarings does not depend on any input.
+    Can overlap out with in.
+*/
+
+static void fe_sq_n(fe out, const fe in, int n) {
+    int i;
+
+    fe_sq(out, in);
+
+    for (i = 1; i < n; ++i) {
+        fe_sq(out, out);
+    }
+}
+
+
+
+/*
+    out = z^-1 = z^(q-2) = z^(2^255 - 21), by Fermat's little theorem.
+
+    The addition chain builds z^(2^k - 1) for k = 5, 10, 20, 40, 50, 100,
+    200, 250 and then appends the low bits.
+*/
+
 void fe_invert(fe out, const fe z) {
     fe t0;
     fe t1;
     fe t2;
     fe t3;
-    int i;
 
-    fe_sq(t0, z);
-
-    for (i = 1; i < 1; ++i) {
-        fe_sq(t0, t0);
-    }
-
-    fe_sq(t1, t0);
-
-    for (i = 1; i < 2; ++i) {
-        fe_sq(t1, t1);
-    }
-
-    fe_mul(t1, z, t1);
-    fe_mul(t0, t0, t1);
-    fe_sq(t2, t0);
-
-    for (i = 1; i < 1; ++i) {
-        fe_sq(t2, t2);
-    }
-
-    fe_mul(t1, t1, t2);
-    fe_sq(t2, t1);
-
-    for (i = 1; i < 5; ++i) {
-        fe_sq(t2, t2);
-    }
-
-    fe_mul(t1, t2, t1);
-    fe_sq(t2, t1);
-
-    for (i = 1; i < 10; ++i) {
-        fe_sq(t2, t2);
-    }
-
-    fe_mul(t2, t2, t1);
-    fe_sq(t3, t2);
-
-    for (i = 1; i < 20; ++i) {
-        fe_sq(t3, t3);
-    }
-
-    fe_mul(t2, t3, t2);
-    fe_sq(t2, t2);
-
-    for (i = 1; i < 10; ++i) {
-        fe_sq(t2, t2);
-    }
-
-    fe_mul(t1, t2, t1);
-    fe_sq(t2, t1);
-
-    for (i = 1; i < 50; ++i) {
-        fe_sq(t2, t2);
-    }
-
-    fe_mul(t2, t2, t1);
-    fe_sq(t3, t2);
-
-    for (i = 1; i < 100; ++i) {
-        fe_sq(t3, t3);
-    }
-
-    fe_mul(t2, t3, t2);
-    fe_sq(t2, t2);
-
-    for (i = 1; i < 50; ++i) {
-        fe_sq(t2, t2);
-    }
-
-    fe_mul(t1, t2, t1);
-    fe_sq(t1, t1);
-
-    for (i = 1; i < 5; ++i) {
-        fe_sq(t1, t1);
-    }
-
-    fe_mul(out, t1, t0);
+    fe_sq_n(t0, z, 1);          /* t0 = z^2 */
+    fe_sq_n(t1, t0, 2);         /* t1 = z^8 */
+    fe_mul(t1, z, t1);          /* t1 = z^9 */
+    fe_mul(t0, t0, t1);         /* t0 = z^11 */
+    fe_sq_n(t2, t0, 1);         /* t2 = z^22 */
+    fe_mul(t1, t1, t2);         /* t1 = z^(2^5 - 1) */
+    fe_sq_n(t2, t1, 5);         /* t2 = z^(2^10 - 2^5) */
+    fe_mul(t1, t2, t1);         /* t1 = z^(2^10 - 1) */
+    fe_sq_n(t2, t1, 10);        /* t2 = z^(2^20 - 2^10) */
+    fe_mul(t2, t2, t1);         /* t2 = z^(2^20 - 1) */
+    fe_sq_n(t3, t2, 20);        /* t3 = z^(2^40 - 2^20) */
+    fe_mul(t2, t3, t2);         /* t2 = z^(2^40 - 1) */
+    fe_sq_n(t2, t2, 10);        /* t2 = z^(2^50 - 2^10) */
+    fe_mul(t1, t2, t1);         /* t1 = z^(2^50 - 1) */
+    fe_sq_n(t2, t1, 50);        /* t2 = z^(2^100 - 2^50) */
+    fe_mul(t2, t2, t1);         /* t2 = z^(2^100 - 1) */
+    fe_sq_n(t3, t2, 100);       /* t3 = z^(2^200 - 2^100) */
+    fe_mul(t2, t3, t2);         /* t2 = z^(2^200 - 1) */
+    fe_sq_n(t2, t2, 50);        /* t2 = z^(2^250 - 2^50) */
+    fe_mul(t1, t2, t1);         /* t1 = z^(2^250 - 1) */
+    fe_sq_n(t1, t1, 5);         /* t1 = z^(2^255 - 2^5) */
+    fe_mul(out, t1, t0);        /* out = z^(2^255 - 21) */
 }
 
 
@@ -878,89 +849,38 @@ void fe_neg(fe h, const fe f) {
 }
 
 
+/*
+    out = z^((q-5)/8) = z^(2^252 - 3), used to compute square roots when
+    decoding points. Same chain as fe_invert up to z^(2^250 - 1).
+*/
+
 void fe_pow22523(fe out, const fe z) {
     fe t0;
     fe t1;
     fe t2;
-    int i;
-    fe_sq(t0, z);
 
-    for (i = 1; i < 1; ++i) {
-        fe_sq(t0, t0);
-    }
-
-    fe_sq(t1, t0);
-
-    for (i = 1; i < 2; ++i) {
-        fe_sq(t1, t1);
-    }
-
-    fe_mul(t1, z, t1);
-    fe_mul(t0, t0, t1);
-    fe_sq(t0, t0);
-
-    for (i = 1; i < 1; ++i) {
-        fe_sq(t0, t0);
-    }
-
-    fe_mul(t0, t1, t0);
-    fe_sq(t1, t0);
-
-    for (i = 1; i < 5; ++i) {
-        fe_sq(t1, t1);
-    }
-
-    fe_mul(t0, t1, t0);
-    fe_sq(t1, t0);
-
-    for (i = 1; i < 10; ++i) {
-        fe_sq(t1, t1);
-    }
-
-    fe_mul(t1, t1, t0);
-    fe_sq(t2, t1);
-
-    for (i = 1; i < 20; ++i) {
-        fe_sq(t2, t2);
-    }
-
-    fe_mul(t1, t2, t1);
-    fe_sq(t1, t1);
-
-    for (i = 1; i < 10; ++i) {
-        fe_sq(t1, t1);
-    }
-
-    fe_mul(t0, t1, t0);
-    fe_sq(t1, t0);
-
-    for (i = 1; i < 50; ++i) {
-        fe_sq(t1, t1);
-    }
-
-    fe_mul(t1, t1, t0);
-    fe_sq(t2, t1);
-
-    for (i = 1; i < 100; ++i) {
-        fe_sq(t2, t2);
-    }
-
-    fe_mul(t1, t2, t1);
-    fe_sq(t1, t1);
-
-    for (i = 1; i < 50; ++i) {
-        fe_sq(t1, t1);
-    }
-
-    fe_mul(t0, t1, t0);
-    fe_sq(t0, t0);
-
-    for (i = 1; i < 2; ++i) {
-        fe_sq(t0, t0);
-    }
-
-    fe_mul(out, t0, z);
-    return;
+    fe_sq_n(t0, z, 1);          /* t0 = z^2 */
+    fe_sq_n(t1, t0, 2);         /* t1 = z^8 */
+    fe_mul(t1, z, t1);          /* t1 = z^9 */
+    fe_mul(t0, t0, t1);         /* t0 = z^11 */
+    fe_sq_n(t0, t0, 1);         /* t0 = z^22 */
+    fe_mul(t0, t1, t0);         /* t0 = z^(2^5 - 1) */
+    fe_sq_n(t1, t0, 5);         /* t1 = z^(2^10 - 2^5) */
+    fe_mul(t0, t1, t0);         /* t0 = z^(2^10 - 1) */
+    fe_sq_n(t1, t0, 10);        /* t1 = z^(2^20 - 2^10) */
+    fe_mul(t1, t1, t0);         /* t1 = z^(2^20 - 1) */
+    fe_sq_n(t2, t1, 20);        /* t2 = z^(2^40 - 2^20) */
+    fe_mul(t1, t2, t1);         /* t1 = z^(2^40 - 1) */
+    fe_sq_n(t1, t1, 10);        /* t1 = z^(2^50 - 2^10) */
+    fe_mul(t0, t1, t0);         /* t0 = z^(2^50 - 1) */
+    fe_sq_n(t1, t0, 50);        /* t1 = z^(2^100 - 2^50) */
+    fe_mul(t1, t1, t0);         /* t1 = z^(2^100 - 1) */
+    fe_sq_n(t2, t1, 100);       /* t2 = z^(2^200 - 2^100) */
+    fe_mul(t1, t2, t1);         /* t1 = z^(2^200 - 1) */
+    fe_sq_n(t1, t1, 50);        /* t1 = z^(2^250 - 2^50) */
+    fe_mul(t0, t1, t0);         /* t0 = z^(2^250 - 1) */
+    fe_sq_n(t0, t0, 2);         /* t0 = z^(2^252 - 4) */
+    fe_mul(out, t0, z);         /* out = z^(2^252 - 3) */
 }
 
 
