@@ -76,8 +76,11 @@ Product profile headers map to compile-time `#define` flags:
 | `EOS_ENABLE_CRYPTO` | `services/crypto/` | AES, SHA, RSA, ECC |
 | `EOS_ENABLE_OTA` | `services/ota/` | Over-the-air update |
 | `EOS_ENABLE_SENSOR` | `services/sensor/` | Sensor framework |
-| `EOS_ENABLE_SAFETY` | `services/safety/` | Watchdog, redundancy |
 | `EOS_ENABLE_UI` | `ui/` | Display/touch UI framework |
+
+`EOS_ENABLE_SAFETY` and `EOS_ENABLE_WATCHDOG` are reserved names. Some profiles
+set them, but nothing reads them and there is no safety service yet. The
+watchdog HAL is switched by `EOS_ENABLE_WDT`.
 
 ### Compile-Time vs Runtime Configuration
 
@@ -175,7 +178,7 @@ cmake --build build-iot
 #define EOS_ENABLE_RTC       1
 #define EOS_ENABLE_WDT       1
 
-/* Safety */
+/* Safety (reserved names, no effect yet) */
 #define EOS_ENABLE_WATCHDOG  1
 #define EOS_ENABLE_SAFETY    1
 
@@ -187,7 +190,7 @@ cmake --build build-iot
 ```
 
 **Key differences from IoT:**
-- **Safety features enabled** — watchdog supervisor, redundancy checks
+- **Watchdog HAL enabled** (`EOS_ENABLE_WDT`) — the two flags under "Safety" have no effect yet
 - **CAN bus** — industrial field bus for PLCs
 - **DAC + PWM + Motor control** — actuator/motor output
 - **No wireless** — wired Ethernet only (reliability requirement)
@@ -200,8 +203,7 @@ cmake -B build-plc \
   -DEOS_BOARD=tms570 \
   -DEOS_PRODUCT=plc \
   -DCMAKE_TOOLCHAIN_FILE=toolchains/arm-none-eabi-r5.cmake \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DEOS_SAFETY_LEVEL=SIL2
+  -DCMAKE_BUILD_TYPE=Release
 
 cmake --build build-plc
 ```
