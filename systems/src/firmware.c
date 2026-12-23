@@ -18,6 +18,9 @@
 #define MKDIR(d) mkdir(d, 0755)
 #endif
 
+/* Parallel jobs passed to the backend's build step. */
+#define FIRMWARE_BUILD_JOBS 4
+
 static EosBuildType provider_to_build_type(EosRtosProvider p) {
     switch (p) {
         case EOS_RTOS_ZEPHYR:   return EOS_BUILD_ZEPHYR;
@@ -83,6 +86,130 @@ EosResult eos_firmware_init(EosFirmware *fw, const EosRtosConfig *rtos_cfg,
     return EOS_OK;
 }
 
+/* Print the steps a real build would take, without running any of them. */
+static void firmware_log_dry_run(const EosFirmware *fw) {
+    EOS_INFO("--- DRY RUN: Firmware Build Pipeline ---");
+    EOS_INFO("Step 1: Resolve RTOS SDK / source tree");
+    EOS_INFO("  Provider: %s", eos_rtos_provider_str(fw->provider));
+    if (fw->board[0])
+        EOS_INFO("  Board: %s", fw->board);
+
+    EOS_INFO("Step 2: Configure firmware build");
+    switch (fw->provider) {
+    case EOS_RTOS_ZEPHYR:
+        EOS_INFO("  west build -b %s -d \"%s\" \"%s\"",
+                 fw->board, fw->build_dir, fw->src_dir);
+        break;
+    case EOS_RTOS_FREERTOS:
+        EOS_INFO("  cmake -S \"%s\" -B \"%s\" -G Ninja -DBOARD=%s",
+                 fw->src_dir, fw->build_dir, fw->board);
+        break;
+    case EOS_RTOS_NUTTX:
+        EOS_INFO("  ./tools/configure.sh %s", fw->board);
+        break;
+    default:
+        EOS_INFO("  (custom provider configure)");
+        break;
+    }
+
+    if (fw->toolchain_target[0])
+        EOS_INFO("  Cross-compile: %s", fw->toolchain_target);
+
+    EOS_INFO("Step 3: Build firmware");
+    EOS_INFO("  Build dir: %s", fw->build_dir);
+
+    EOS_INFO("Step 4: Generate firmware output");
+    EOS_INFO("  Output: %s (format: %s)",
+             fw->output, eos_firmware_format_str(fw->format));
+
+    EOS_INFO("Step 5: Post-build (size report, checksums)");
+    EOS_INFO("--- End Pipeline ---");
+}
+
+/* Find the backend for the firmware's RTOS provider: by build type
+ * first, then by provider name. Returns NULL if neither matches. */
+static EosBackend *firmware_find_backend(const EosFirmware *fw) {
+    EosBuildType bt = provider_to_build_type(fw->provider);
+    EosBackend *be = eos_backend_find_by_type(bt);
+
+    if (!be) {
+        EOS_WARN("No backend for %s, trying by name",
+                 eos_rtos_provider_str(fw->provider));
+        be = eos_backend_find(eos_rtos_provider_str(fw->provider));
+    }
+    return be;
+}
+
+/* Run configure with the board option set, if there is one. */
+static EosResult firmware_configure(const EosFirmware *fw, EosBackend *be) {
+    /* configure() takes the package itself (#148 Step 0c), and an
+     * EosPackage is far too large for a stack frame, so it is
+     * heap-allocated for the duration of the call. */
+    EosPackage *pkg = calloc(1, sizeof(*pkg));
+    if (!pkg) {
+        EOS_ERROR("Firmware configure: out of memory");
+        return EOS_ERR_NOMEM;
+    }
+    if (fw->board[0]) {
+        /* #148 Step 2b: the package owns its options table now;
+         * the board option goes through the writer, not a direct
+         * write into an inline array. */
+        EosResult ores = eos_pkg_option_add(pkg, "board", fw->board);
+        if (ores != EOS_OK) {
+            EOS_ERROR("Firmware configure: cannot set board option");
+            eos_pkg_options_dispose(pkg);
+            free(pkg);
+            return ores;
+        }
+    }
+
+    EOS_INFO("Configure: %s -> %s (backend=%s)",
+             fw->src_dir, fw->build_dir, be->name);
+    EosResult res = be->configure(be, fw->src_dir, fw->build_dir,
+                                  fw->toolchain_target, pkg);
+    eos_pkg_options_dispose(pkg);
+    free(pkg);
+    if (res != EOS_OK)
+        EOS_ERROR("Firmware configure failed: %s", eos_error_str(res));
+    return res;
+}
+
+/* Configure, build and install through the RTOS backend. An install
+ * failure is logged but does not fail the build. */
+static EosResult firmware_build_with_backend(const EosFirmware *fw,
+                                             EosBackend *be) {
+    EosResult res = firmware_configure(fw, be);
+    if (res != EOS_OK) return res;
+
+    EOS_INFO("Build: %s", fw->build_dir);
+    res = be->build(be, fw->build_dir, FIRMWARE_BUILD_JOBS);
+    if (res != EOS_OK) {
+        EOS_ERROR("Firmware build failed: %s", eos_error_str(res));
+        return res;
+    }
+
+    EOS_INFO("Install: %s -> %s", fw->build_dir, fw->install_dir);
+    res = be->install(be, fw->build_dir, fw->install_dir);
+    if (res != EOS_OK) {
+        EOS_WARN("Install returned non-zero (non-fatal)");
+    }
+    return EOS_OK;
+}
+
+/* Without a backend, write a small text file in place of the image. */
+static void firmware_write_placeholder(const EosFirmware *fw) {
+    EOS_WARN("No backend found for provider %s — generating placeholder",
+             eos_rtos_provider_str(fw->provider));
+
+    FILE *fp = fopen(fw->output, "wb");
+    if (fp) {
+        fprintf(fp, "EOS_FW\nProvider: %s\nBoard: %s\nFormat: %s\n",
+                eos_rtos_provider_str(fw->provider),
+                fw->board, eos_firmware_format_str(fw->format));
+        fclose(fp);
+    }
+}
+
 EosResult eos_firmware_build(EosFirmware *fw) {
     EOS_INFO("=== EoS Firmware Build ===");
     EOS_INFO("  Provider: %s", eos_rtos_provider_str(fw->provider));
@@ -93,42 +220,7 @@ EosResult eos_firmware_build(EosFirmware *fw) {
     EOS_INFO("  Format:   %s", eos_firmware_format_str(fw->format));
 
     if (fw->dry_run) {
-        EOS_INFO("--- DRY RUN: Firmware Build Pipeline ---");
-        EOS_INFO("Step 1: Resolve RTOS SDK / source tree");
-        EOS_INFO("  Provider: %s", eos_rtos_provider_str(fw->provider));
-        if (fw->board[0])
-            EOS_INFO("  Board: %s", fw->board);
-
-        EOS_INFO("Step 2: Configure firmware build");
-        switch (fw->provider) {
-        case EOS_RTOS_ZEPHYR:
-            EOS_INFO("  west build -b %s -d \"%s\" \"%s\"",
-                     fw->board, fw->build_dir, fw->src_dir);
-            break;
-        case EOS_RTOS_FREERTOS:
-            EOS_INFO("  cmake -S \"%s\" -B \"%s\" -G Ninja -DBOARD=%s",
-                     fw->src_dir, fw->build_dir, fw->board);
-            break;
-        case EOS_RTOS_NUTTX:
-            EOS_INFO("  ./tools/configure.sh %s", fw->board);
-            break;
-        default:
-            EOS_INFO("  (custom provider configure)");
-            break;
-        }
-
-        if (fw->toolchain_target[0])
-            EOS_INFO("  Cross-compile: %s", fw->toolchain_target);
-
-        EOS_INFO("Step 3: Build firmware");
-        EOS_INFO("  Build dir: %s", fw->build_dir);
-
-        EOS_INFO("Step 4: Generate firmware output");
-        EOS_INFO("  Output: %s (format: %s)",
-                 fw->output, eos_firmware_format_str(fw->format));
-
-        EOS_INFO("Step 5: Post-build (size report, checksums)");
-        EOS_INFO("--- End Pipeline ---");
+        firmware_log_dry_run(fw);
         return EOS_OK;
     }
 
@@ -136,76 +228,12 @@ EosResult eos_firmware_build(EosFirmware *fw) {
     MKDIR(fw->build_dir);
     MKDIR(fw->install_dir);
 
-    /* Look up the RTOS backend */
-    EosBuildType bt = provider_to_build_type(fw->provider);
-    EosBackend *be = eos_backend_find_by_type(bt);
-
-    if (!be) {
-        EOS_WARN("No backend for %s, trying by name",
-                 eos_rtos_provider_str(fw->provider));
-        be = eos_backend_find(eos_rtos_provider_str(fw->provider));
-    }
-
+    EosBackend *be = firmware_find_backend(fw);
     if (be) {
-        /* Build the board option for configure. configure() takes
-         * the package itself (#148 Step 0c), and an EosPackage is far
-         * too large for a stack frame, so it is heap-allocated for
-         * the duration of the call. */
-        EosPackage *pkg = calloc(1, sizeof(*pkg));
-        if (!pkg) {
-            EOS_ERROR("Firmware configure: out of memory");
-            return EOS_ERR_NOMEM;
-        }
-        if (fw->board[0]) {
-            /* #148 Step 2b: the package owns its options table now;
-             * the board option goes through the writer, not a direct
-             * write into an inline array. */
-            EosResult ores = eos_pkg_option_add(pkg, "board", fw->board);
-            if (ores != EOS_OK) {
-                EOS_ERROR("Firmware configure: cannot set board option");
-                eos_pkg_options_dispose(pkg);
-                free(pkg);
-                return ores;
-            }
-        }
-
-        /* Configure */
-        EOS_INFO("Configure: %s -> %s (backend=%s)",
-                 fw->src_dir, fw->build_dir, be->name);
-        EosResult res = be->configure(be, fw->src_dir, fw->build_dir,
-                                      fw->toolchain_target, pkg);
-        eos_pkg_options_dispose(pkg);
-        free(pkg);
-        if (res != EOS_OK) {
-            EOS_ERROR("Firmware configure failed: %s", eos_error_str(res));
-            return res;
-        }
-
-        /* Build */
-        EOS_INFO("Build: %s", fw->build_dir);
-        res = be->build(be, fw->build_dir, 4);
-        if (res != EOS_OK) {
-            EOS_ERROR("Firmware build failed: %s", eos_error_str(res));
-            return res;
-        }
-
-        /* Install / copy output */
-        EOS_INFO("Install: %s -> %s", fw->build_dir, fw->install_dir);
-        res = be->install(be, fw->build_dir, fw->install_dir);
-        if (res != EOS_OK) {
-            EOS_WARN("Install returned non-zero (non-fatal)");
-        }
+        EosResult res = firmware_build_with_backend(fw, be);
+        if (res != EOS_OK) return res;
     } else {
-        EOS_WARN("No backend found for provider %s — generating placeholder",
-                 eos_rtos_provider_str(fw->provider));
-
-        FILE *fp = fopen(fw->output, "wb");
-        if (fp) {
-            fprintf(fp, "EOS_FW\nProvider: %s\nBoard: %s\nFormat: %s\n",
-                    eos_rtos_provider_str(fw->provider),
-                    fw->board, eos_firmware_format_str(fw->format));
-            fclose(fp);
-        }
+        firmware_write_placeholder(fw);
     }
 
     EOS_INFO("Firmware build complete: %s", fw->output);
@@ -290,8 +318,6 @@ EosResult eos_hybrid_build(EosHybridSystem *hybrid) {
     }
 
     EOS_INFO("=== Hybrid Build Complete ===");
-    return EOS_OK;
-
     return EOS_OK;
 }
 
