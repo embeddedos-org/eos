@@ -233,6 +233,42 @@ void keystore_example(void)
 | `EOS_KEY_MAX_ID`    | 64    | Max key identifier length    |
 | `EOS_KEY_MAX_KEYS`  | 32    | Max keys in one store        |
 
+### 10.4.5 On-Disk Format and Failure Behaviour
+
+The store is a text file, one block per key, in the order keys were
+added:
+
+```text
+# EoS KeyStore v1
+count: 2
+key:
+  id: sensor-encryption
+  type: 1
+  len: 32
+  active: 1
+  data: <64 lowercase hex chars>
+```
+
+`eos_keystore_save()` writes the key bytes on the `data:` line and
+reports any write failure. `eos_keystore_load()` parses the file
+strictly and fails closed: a wrong version header, a count that does
+not match the keys present, a malformed line, a `len` that does not
+match the `data:` line, bad hex, an out-of-range type, or a duplicate
+id all return `-1` and leave the store **empty** — never half-loaded,
+and never holding keys from before a failed reload. A missing file also
+fails. Files written before the `data:` line existed (metadata only)
+are rejected as malformed, not silently accepted as empty stores, and
+a torn write is rejected the same way.
+
+### 10.4.6 Stub-Crypto Guard
+
+The RSA/ECC sign/verify routines in `services/crypto` are
+unimplemented stubs, not real cryptography: they refuse to run unless
+a build defines `EOS_ALLOW_STUB_CRYPTO`. No build target in this tree
+defines it, so default builds fail closed — and the security test
+suite pins that refusal, so a build that flips the switch fails loudly
+instead of secure boot silently becoming forgeable.
+
 ## 10.5 Access Control (ACL)
 
 The ACL subsystem implements a subject–resource–permission model for
