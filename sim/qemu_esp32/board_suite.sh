@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run every ESP32 test: the three QEMU tests, then each test image on a board.
+# Run every ESP32 test: the QEMU tests, then each test image on a board.
 #   sim/qemu_esp32/board_suite.sh OUTDIR [PORT]
 # PORT defaults to /dev/ttyUSB0. Needs what build.sh and run.sh need, plus
 # pyserial for capture_serial.py (PYTHON overrides python3). Writing at 0x1000
@@ -49,6 +49,7 @@ cd "$here/../.." || exit 1
 s=sim/qemu_esp32
 qemu sched "SCHEDULER TEST PASSED" $s/scheduler_test.c
 qemu ctx "CONTEXT TEST PASSED" $s/context_test.c $s/context_regcheck.S
+qemu delay "DELAY TEST PASSED" $s/delay_test.c
 qemu fault "EOS FATAL code=7" $s/fault_test.c
 EXTRA="-DEOS_SMP_CORES=2 -DEOS_TASK_STACK_POOL_SIZE=32768 -DEOS_MAX_TASKS=32"
 qemu smp "SMP TEST PASSED" $s/smp_test.c $s/context_regcheck.S
@@ -56,6 +57,7 @@ EXTRA=""
 board sched "SCHEDULER TEST PASSED" 12 $s/scheduler_test.c
 grep -E "verdict|spacing" "$out/b_sched.log"
 board ctx "CONTEXT TEST PASSED" 4 $s/context_test.c $s/context_regcheck.S
+board delay "DELAY TEST PASSED" 3 $s/delay_test.c
 board fault "EOS FATAL code=7" 3 $s/fault_test.c
 board periph "PERIPH TEST PASSED" 4 $s/periph_test.c
 board bus "BUS TEST PASSED" 4 $s/bus_test.c

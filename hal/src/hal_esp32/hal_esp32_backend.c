@@ -412,9 +412,11 @@ static int esp32_hal_backend_init(void)
  * Busy wait on CCOUNT, so it works before the scheduler starts. One
  * millisecond at a time: the 32-bit counter wraps after 17.9 s at 240 MHz.
  * Time a task spends preempted beyond the current millisecond is not
- * counted, so the wait is then longer, not shorter. Each CPU has its own
- * CCOUNT, so a task moved to the other CPU can lose up to one millisecond.
- * A task that must let lower priorities run uses eos_task_delay_ms().
+ * counted, so the wait is then longer, not shorter. With EOS_SMP_CORES=2
+ * that does not hold: each CPU has its own CCOUNT, so every move to the
+ * other CPU can cut up to a millisecond, and a task that moves often waits
+ * far too short. Pin it, or use eos_task_delay_ms(), which also lets lower
+ * priorities run. A timer both CPUs share would lift this (#1481).
  */
 static void esp32_delay_ms(uint32_t ms)
 {
