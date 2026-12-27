@@ -88,8 +88,8 @@ typedef struct {
     char     broker_host[128];
     uint16_t broker_port;
     char     client_id[64];
-    char     username[64];
-    char     password[64];
+    char     username[64];   /* sent to the broker unencrypted: there is no */
+    char     password[64];   /* TLS here, so use them on a trusted network  */
     uint16_t keepalive_sec;
 } eos_mqtt_config_t;
 
