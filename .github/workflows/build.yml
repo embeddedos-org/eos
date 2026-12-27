@@ -338,6 +338,12 @@ jobs:
             xtensa-esp32-elf-size _build_esp32/$t.elf
           done
 
+      # eos_delay_ms() was a silent no-op on this port (#1480).
+      - name: HAL delay on QEMU (sim/qemu_esp32)
+        run: |
+          sim/qemu_esp32/build.sh _build_esp32/delay.elf sim/qemu_esp32/delay_test.c
+          sim/qemu_esp32/run.sh _build_esp32/delay.flash.bin 60 "DELAY TEST PASSED"
+
       # A fault must stop the system, not be returned from: a task that
       # returns has to produce its own fatal report (code 7), and nothing may
       # run after it.

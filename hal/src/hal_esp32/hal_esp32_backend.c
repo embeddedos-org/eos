@@ -3,7 +3,7 @@
 
 /**
  * @file hal_esp32_backend.c
- * @brief ESP32 HAL backend: GPIO and UART0-2
+ * @brief ESP32 HAL backend: GPIO, UART0-2 and the millisecond delay
  *
  * Fills the GPIO and UART slots of eos_hal_backend_t; the rest stay NULL, and
  * hal_common.c reports -1 for them rather than pretending to succeed. Register
@@ -408,9 +408,28 @@ static int esp32_hal_backend_init(void)
     return 0;
 }
 
+/*
+ * Busy wait on CCOUNT, so it works before the scheduler starts. One
+ * millisecond at a time: the 32-bit counter wraps after 17.9 s at 240 MHz.
+ * Time a task spends preempted beyond the current millisecond is not
+ * counted, so the wait is then longer, not shorter. Each CPU has its own
+ * CCOUNT, so a task moved to the other CPU can lose up to one millisecond.
+ * A task that must let lower priorities run uses eos_task_delay_ms().
+ */
+static void esp32_delay_ms(uint32_t ms)
+{
+    const uint32_t cycles_per_ms = EOS_ESP32_CPU_MHZ * 1000U;
+    while (ms-- > 0U) {
+        uint32_t t0 = eos_esp32_ccount();
+        while (eos_esp32_ccount() - t0 < cycles_per_ms) {
+        }
+    }
+}
+
 static const eos_hal_backend_t s_esp32_backend = {
     .name        = "esp32",
     .init        = esp32_hal_backend_init,
+    .delay_ms    = esp32_delay_ms,
     .gpio_init   = esp32_gpio_init,
     .gpio_write  = esp32_gpio_write,
     .gpio_read   = esp32_gpio_read,
