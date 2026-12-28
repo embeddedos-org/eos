@@ -24,6 +24,8 @@ flowchart LR
 | Otherwise (pass `-DEOS_PLATFORM=rtos` in a cross build) | `hal_rtos.c` | `EOS_HAL_BACKEND_RTOS` |
 | ESP32 image built from `sim/qemu_esp32` | `hal_esp32/` | `EOS_HAL_BACKEND_ESP32` |
 
+`hal_rtos.c` has peripheral drivers for the STM32F4 only, compiled when `EOS_MCU_STM32F4` is defined. On any other MCU its GPIO, UART, SPI, I²C and timer calls return -1; the tick, the delay and the interrupt mask still work. Check what `eos_gpio_init()` and the others return, or register a backend of your own.
+
 ## Core HAL API ([`hal.h`](https://github.com/embeddedos-org/eos/blob/master/hal/include/eos/hal.h))
 
 **Maturity: Experimental.** `test_hal` and `test_drivers` pass on the host.
