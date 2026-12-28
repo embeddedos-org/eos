@@ -53,6 +53,7 @@ qemu delay "DELAY TEST PASSED" $s/delay_test.c
 qemu fault "EOS FATAL code=7" $s/fault_test.c
 EXTRA="-DEOS_SMP_CORES=2 -DEOS_TASK_STACK_POOL_SIZE=32768 -DEOS_MAX_TASKS=32"
 qemu smp "SMP TEST PASSED" $s/smp_test.c $s/context_regcheck.S
+qemu delay_smp "DELAY TEST PASSED" $s/delay_test.c
 EXTRA=""
 board sched "SCHEDULER TEST PASSED" 12 $s/scheduler_test.c
 grep -E "verdict|spacing" "$out/b_sched.log"
@@ -64,5 +65,6 @@ board bus "BUS TEST PASSED" 4 $s/bus_test.c
 board rtc "RTC TEST PASSED" 10 $s/rtc_test.c
 EXTRA="-DEOS_SMP_CORES=2 -DEOS_TASK_STACK_POOL_SIZE=32768 -DEOS_MAX_TASKS=32"
 board smp "SMP TEST PASSED" 8 $s/smp_test.c $s/context_regcheck.S
+board delay_smp "DELAY TEST PASSED" 3 $s/delay_test.c
 EXTRA=""
 exit $fail

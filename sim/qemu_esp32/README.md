@@ -49,7 +49,7 @@ to restore the board.
 | `smp_test.c` | The kernel on both CPUs (`-DEOS_SMP_CORES=2`): parallelism, mutex, migration with full context checks, cross-CPU wake-ups, pinning (QEMU and board) |
 | `rtc_test.c` | Touch pads, light sleep and deep sleep (board only; see below) |
 | `board_suite.sh` | Runs the QEMU tests and every test image on a board, one PASS/FAIL line each |
-| `delay_test.c` | `eos_delay_ms()` waits at least as long as asked, with no scheduler running |
+| `delay_test.c` | `eos_delay_ms()` waits at least as long as asked, with no scheduler running; with `-DEOS_SMP_CORES=2` also while the task is moved between the CPUs |
 | `fault_test.c` | A task returns; the port must report `EOS FATAL code=7` (`task_returned`, not any other fault) and run nothing after it |
 
 Mutation checks (each run in QEMU): with no window spill in the interrupt

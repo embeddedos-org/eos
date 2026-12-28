@@ -409,22 +409,29 @@ static int esp32_hal_backend_init(void)
 }
 
 /*
- * Busy wait on CCOUNT, so it works before the scheduler starts. One
- * millisecond at a time: the 32-bit counter wraps after 17.9 s at 240 MHz.
- * Time a task spends preempted beyond the current millisecond is not
- * counted, so the wait is then longer, not shorter. With EOS_SMP_CORES=2
- * that does not hold: each CPU has its own CCOUNT, so every move to the
- * other CPU can cut up to a millisecond, and a task that moves often waits
- * far too short. Pin it, or use eos_task_delay_ms(), which also lets lower
- * priorities run. A timer both CPUs share would lift this (#1481).
+ * Busy wait on CCOUNT, so it works before the scheduler starts. Each CPU has
+ * its own CCOUNT, and with EOS_SMP_CORES=2 a task can move between any two
+ * instructions. So the CPU's number and its counter are read with interrupts
+ * masked, which rules out a move between the two, and only the time between
+ * two readings on the same CPU counts. Time spent moving, or preempted for
+ * longer than the 32-bit counter takes to wrap (17.9 s at 240 MHz), is not
+ * counted: the wait can then be longer than asked, never shorter.
  */
 static void esp32_delay_ms(uint32_t ms)
 {
-    const uint32_t cycles_per_ms = EOS_ESP32_CPU_MHZ * 1000U;
-    while (ms-- > 0U) {
-        uint32_t t0 = eos_esp32_ccount();
-        while (eos_esp32_ccount() - t0 < cycles_per_ms) {
-        }
+    const uint64_t wait = (uint64_t)ms * (EOS_ESP32_CPU_MHZ * 1000U);
+    uint64_t waited = 0;
+    uint32_t last_cpu = UINT32_MAX, last = 0;
+
+    while (waited < wait) {
+        uint32_t cpu;
+        uint32_t ps = eos_esp32_irq_save();
+        __asm volatile ("rsr.prid %0" : "=a" (cpu));
+        uint32_t now = eos_esp32_ccount();
+        eos_esp32_irq_restore(ps);
+        if (cpu == last_cpu) waited += now - last;
+        last_cpu = cpu;
+        last = now;
     }
 }
 
