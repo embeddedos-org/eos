@@ -369,13 +369,13 @@ static int rtos_timer_stop(uint8_t timer_id) {
  * ================================================================ */
 
 static void rtos_irq_disable(void) {
-#if defined(__ARM_ARCH)
+#if defined(__arm__)   /* not AArch64, which has no cpsid */
     __asm volatile ("cpsid i" ::: "memory");
 #endif
 }
 
 static void rtos_irq_enable(void) {
-#if defined(__ARM_ARCH)
+#if defined(__arm__)   /* not AArch64, which has no cpsid */
     __asm volatile ("cpsie i" ::: "memory");
 #endif
 }
