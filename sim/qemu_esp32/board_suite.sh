@@ -58,7 +58,7 @@ EXTRA=""
 board sched "SCHEDULER TEST PASSED" 12 $s/scheduler_test.c
 grep -E "verdict|spacing" "$out/b_sched.log"
 board ctx "CONTEXT TEST PASSED" 4 $s/context_test.c $s/context_regcheck.S
-board delay "DELAY TEST PASSED" 3 $s/delay_test.c
+board delay "DELAY TEST PASSED" 22 $s/delay_test.c
 board fault "EOS FATAL code=7" 3 $s/fault_test.c
 board periph "PERIPH TEST PASSED" 4 $s/periph_test.c
 board bus "BUS TEST PASSED" 4 $s/bus_test.c

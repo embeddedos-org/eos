@@ -5,22 +5,21 @@
  * @brief eos_delay_ms() waits on the ESP32, before any scheduler runs.
  *
  * Times the HAL call with the CPU cycle counter. The lower bound is the
- * contract; the upper bound is loose because a CI host can stall QEMU.
+ * contract; the upper bound is loose because a CI host can stall QEMU. One
+ * delay is longer than that counter's wrap; the RTC timer times it.
  *
  * Built with -DEOS_SMP_CORES=2 it then starts the kernel and moves a task
- * that sits in eos_delay_ms() between the CPUs twice a tick. Each CPU has
- * its own cycle counter, so CPU 1's is first set far from CPU 0's: a delay
- * that compared the two would end early. CPU 0's counter times it.
+ * that sits in eos_delay_ms() between the CPUs about twice a tick. Each
+ * CPU has its own cycle counter, so CPU 1's is first set far from CPU 0's: a
+ * delay that compared the two would end early. CPU 0's counter times it.
  *
  * Prints "DELAY TEST PASSED" or "DELAY TEST FAILED".
  */
 #include <stdbool.h>
 #include <stdint.h>
 #include "eos/hal.h"
-#include "board_esp32.h"
-#if EOS_SMP_CORES > 1
 #include "eos/kernel.h"
-#endif
+#include "board_esp32.h"
 
 #define CYCLES_PER_MS (EOS_ESP32_CPU_MHZ * 1000U)
 
@@ -39,33 +38,38 @@ static bool check_delay(uint32_t ms, uint32_t max_ms)
 }
 
 #if EOS_SMP_CORES > 1
-#define MOVED_DELAY_MS 200U
+#define MOVED_DELAY_MS 500U
 #define CCOUNT_SKEW    0x40000000U
 
 static eos_task_handle_t s_delayer;
-static volatile bool s_skewed, s_go, s_done;
+static volatile bool s_skewed, s_go, s_started, s_done;
 static volatile bool s_seen_on_0, s_seen_on_1;
 static bool s_ok;
 
 /* On CPU 1: moves its cycle counter and its tick deadline by the same
- * amount, so its tick goes on as before. */
+ * amount, so its tick goes on as before. Not close to the deadline: writing
+ * CCOMPARE0 would clear a tick that is already pending. */
 static void skew_task(void *arg)
 {
     (void)arg;
-    uint32_t cmp;
-    uint32_t ps = eos_esp32_irq_save();
-    __asm volatile ("rsr.ccompare0 %0" : "=a" (cmp));
-    uint32_t cc = eos_esp32_ccount() + CCOUNT_SKEW;
+    uint32_t cmp, cc, ps = eos_esp32_irq_save();
+    for (;;) {
+        __asm volatile ("rsr.ccompare0 %0" : "=a" (cmp));
+        cc = eos_esp32_ccount();
+        if ((int32_t)(cmp - cc) > (int32_t)(CYCLES_PER_MS / 10U)) break;
+        eos_esp32_irq_restore(ps);
+        ps = eos_esp32_irq_save();
+    }
+    cc += CCOUNT_SKEW;
     cmp += CCOUNT_SKEW;
     __asm volatile ("wsr.ccount %0\n\twsr.ccompare0 %1\n\tesync" :: "a" (cc), "a" (cmp));
     eos_esp32_irq_restore(ps);
     s_skewed = true;
     /* The mover keeps the delay off CPU 0 while it runs there, so only this
      * CPU can see it on that one. */
-    for (;;) {
-        s_seen_on_0 = s_seen_on_0 || eos_task_get_cpu(s_delayer) == 0;
-        eos_task_delay_ms(1);
-    }
+    while (!s_started) eos_task_delay_ms(1);
+    while (!s_seen_on_0 && !s_done) s_seen_on_0 = eos_task_get_cpu(s_delayer) == 0;
+    for (;;) eos_task_delay_ms(1000);
 }
 
 static void delay_task(void *arg)
@@ -73,29 +77,36 @@ static void delay_task(void *arg)
     (void)arg;
     while (!s_go) {
     }
+    s_started = true;
     eos_delay_ms(MOVED_DELAY_MS);
     s_done = true;
     for (;;) eos_task_delay_ms(1000);
 }
 
-/* On CPU 0, which it needs so that both its readings use one counter. Two
- * moves a tick, unevenly spaced: with one, a delay that a move cuts short
- * starts its next millisecond in step with the tick and loses almost nothing. */
+/* On CPU 0, which it needs so that both its readings use one counter. The
+ * delay starts on CPU 0. Once it has been seen there, each round moves it to
+ * CPU 1, waits until it runs there, and moves it back for the rest of the
+ * tick. The two moves are unevenly spaced: with one a tick, a delay that a
+ * move cuts short starts its next millisecond in step with the tick and
+ * loses almost nothing. */
 static void mover_task(void *arg)
 {
     (void)arg;
     bool ok = s_ok;
     uint32_t moves = 0;
+    const uint32_t limit = 10000U * CYCLES_PER_MS;
     while (!s_skewed) eos_task_delay_ms(1);
 
     uint32_t t0 = eos_esp32_ccount();
     s_go = true;
-    while (!s_done && eos_esp32_ccount() - t0 < 5000U * CYCLES_PER_MS) {
+    while (!s_seen_on_0 && !s_done && eos_esp32_ccount() - t0 < limit) eos_task_delay_ms(1);
+    while (!s_done && eos_esp32_ccount() - t0 < limit) {
         ok = eos_task_set_core_mask(s_delayer, 2U) == EOS_KERN_OK && ok;
-        uint32_t t = eos_esp32_ccount();
-        while (eos_esp32_ccount() - t < CYCLES_PER_MS / 4U) {
+        bool on_1 = false;
+        while (!on_1 && !s_done && eos_esp32_ccount() - t0 < limit) {
+            on_1 = eos_task_get_cpu(s_delayer) == 1;
         }
-        s_seen_on_1 = s_seen_on_1 || eos_task_get_cpu(s_delayer) == 1;
+        s_seen_on_1 = s_seen_on_1 || on_1;
         ok = eos_task_set_core_mask(s_delayer, 1U) == EOS_KERN_OK && ok;
         moves += 2U;
         eos_task_delay_ms(1);
@@ -126,9 +137,30 @@ static bool start_moved_delay(bool ok)
     if (skew < 0 || mover < 0 || delayer < 0) return false;
     s_delayer = (eos_task_handle_t)delayer;
     if (eos_task_set_core_mask((eos_task_handle_t)skew, 2U) != EOS_KERN_OK) return false;
+    if (eos_task_set_core_mask(s_delayer, 1U) != EOS_KERN_OK) return false;
     if (eos_task_set_core_mask((eos_task_handle_t)mover, 1U) != EOS_KERN_OK) return false;
     eos_kernel_start();
     return false;   /* does not return */
+}
+#endif
+
+#if EOS_SMP_CORES == 1
+/* Longer than the cycle counter's wrap (17.9 s at 240 MHz), so the RTC timer
+ * times it. Its clock is only measured, not exact: 1 s of slack. */
+static bool check_wrap(void)
+{
+    const uint32_t ms = 18000U;
+    uint32_t hz = eos_esp32_rtc_slow_hz();
+    uint64_t t0 = eos_esp32_rtc_time();
+    eos_delay_ms(ms);
+    uint32_t took = hz ? (uint32_t)((eos_esp32_rtc_time() - t0) * 1000U / hz) : 0U;
+    bool ok = took >= ms - 1000U;
+    eos_esp32_console_puts("CHECK eos_delay_ms(");
+    eos_esp32_console_put_u32(ms);
+    eos_esp32_console_puts(") took ms ");
+    eos_esp32_console_put_u32(took);
+    eos_esp32_console_puts(ok ? "  PASS\n" : "  FAIL\n");
+    return ok;
 }
 #endif
 
@@ -138,7 +170,9 @@ int main(void)
     ok = check_delay(0, 50) && ok;
     ok = check_delay(1, 200) && ok;
     ok = check_delay(250, 2000) && ok;
-#if EOS_SMP_CORES > 1
+#if EOS_SMP_CORES == 1
+    ok = check_wrap() && ok;
+#else
     ok = start_moved_delay(ok);   /* returns only if the kernel did not start */
 #endif
     eos_esp32_console_puts(ok ? "DELAY TEST PASSED\n" : "DELAY TEST FAILED\n");
