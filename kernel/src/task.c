@@ -168,6 +168,12 @@ static uint32_t *alloc_task_stack(uint32_t size_bytes)
         }
         if (next == start) {
             uint32_t *base = &g_stack_pool[start];
+            /* The pool hands a deleted task's region to the next task as it
+             * was left: zero it, or the new task starts with the previous
+             * one's locals (keys, buffers) on its stack, and the zero-word
+             * scan in eos_task_get_stats() measures the old task's
+             * high-water mark instead of this one's. */
+            memset(base, 0, (size_t)words * sizeof(uint32_t));
             /* Place canary at the bottom of the stack */
             base[0] = EOS_STACK_CANARY;
             return base;

@@ -169,6 +169,29 @@ static void test_task_delete_frees_stack(void) {
     printf("[PASS] task delete frees its stack\n");
 }
 
+/* A stack region freed by a deleted task is handed to the next task as it
+ * was left: the new task could read the old one's locals, and the zero-word
+ * scan in eos_task_get_stats() reported the old task's stack use. */
+static void test_reused_stack_is_scrubbed(void) {
+    eos_kernel_init();
+    int a = eos_task_create("a", test_entry, NULL, 5, 1024);
+    assert(a > 0);
+    uint32_t *a_base = g_tasks[a].stack_base;
+    uint32_t words = g_tasks[a].stack_size / sizeof(uint32_t);
+    for (uint32_t w = 1; w < words; w++) a_base[w] = 0x5EC12E75u;
+    assert(eos_task_delete((eos_task_handle_t)a) == EOS_KERN_OK);
+
+    int b = eos_task_create("b", test_entry, NULL, 5, 1024);
+    assert(b > 0);
+    assert(g_tasks[b].stack_base == a_base);   /* same region, reused */
+    for (uint32_t w = 1; w < words; w++) assert(a_base[w] == 0);
+
+    eos_task_stats_t st;
+    assert(eos_task_get_stats((eos_task_handle_t)b, &st) == EOS_KERN_OK);
+    assert(st.stack_used == 0);
+    printf("[PASS] a reused task stack is scrubbed\n");
+}
+
 static void test_task_suspend_resume(void) {
     eos_kernel_init();
     int h = eos_task_create("sr", test_entry, NULL, 5, 1024);
@@ -830,6 +853,7 @@ int main(void) {
     RUN(test_task_create_invalid);
     RUN(test_task_delete);
     RUN(test_task_delete_frees_stack);
+    RUN(test_reused_stack_is_scrubbed);
     RUN(test_task_suspend_resume);
     RUN(test_mutex);
     RUN(test_mutex_pi_timeout_restores_priority);
