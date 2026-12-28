@@ -314,6 +314,56 @@ static void test_queue_send_waiter_overflow(void) {
     printf("[PASS] queue send waiter overflow\n");
 }
 
+/* ---- A blocked sender whose queue is deleted and re-created ---- */
+
+#define QR_BIG 16
+static eos_queue_handle_t qr_q;
+static int qr_recreated;
+
+/* Runs while the sender is blocked: delete its queue and create a new one
+ * with a larger item_size, which takes the same slot. */
+static void qr_hook(void)
+{
+    if (qr_recreated) return;
+    qr_recreated = 1;
+    eos_queue_handle_t old = qr_q;
+    assert(eos_queue_delete(old) == EOS_KERN_OK);
+    assert(eos_queue_create(&qr_q, QR_BIG, 1) == EOS_KERN_OK);
+    assert(qr_q == old);
+}
+
+static void test_queue_send_after_delete_recreate(void) {
+    eos_kernel_init();
+    assert(eos_queue_create(&qr_q, sizeof(int), 1) == EOS_KERN_OK);
+    int filler = 42;
+    assert(eos_queue_send(qr_q, &filler, EOS_NO_WAIT) == EOS_KERN_OK);
+
+    int sender = eos_task_create("qr", test_entry, NULL, 5, 512);
+    assert(sender >= 0);
+    eos_task_set_current_internal((eos_task_handle_t)sender);
+
+    /* The item, and what happens to sit after it in the sender. */
+    struct { int v; char after[QR_BIG - sizeof(int)]; } src;
+    src.v = 7;
+    memset(src.after, 'S', sizeof(src.after));
+
+    qr_recreated = 0;
+    q7_yield_hook = qr_hook;
+    int rc = eos_queue_send(qr_q, &src.v, EOS_WAIT_FOREVER);
+    q7_yield_hook = NULL;
+    assert(qr_recreated);
+
+    /* The queue the sender blocked on is gone: the send fails, and nothing
+     * -- in particular not QR_BIG bytes read from a 4-byte item -- lands in
+     * the queue that now holds the slot. */
+    assert(rc == EOS_KERN_INVALID);
+    assert(eos_queue_is_empty(qr_q));
+
+    assert(eos_queue_delete(qr_q) == EOS_KERN_OK);
+    eos_task_set_current_internal(0);
+    printf("[PASS] queue send after delete/re-create stores nothing\n");
+}
+
 /* ---- Stale send-waiter after a timeout/wakeup race ---- */
 
 static eos_queue_handle_t q8_q;
@@ -838,6 +888,7 @@ int main(void) {
     RUN(test_queue_full);
     RUN(test_queue_send_waiter_overflow);
     RUN(test_queue_no_stale_send_waiter);
+    RUN(test_queue_send_after_delete_recreate);
     RUN(test_wait_forever_survives_a_stolen_wakeup);
     RUN(test_task_stats);
     RUN(test_tick_64bit_boundary);
