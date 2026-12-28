@@ -19,6 +19,14 @@ concurrency:
   # no master run had been allowed to finish since 08-30.
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
+# Read-only by default. Without a permissions: block every job got the
+# repository's default GITHUB_TOKEN, which is read/write on repositories
+# whose default was never changed -- so any step (or compromised action or
+# build script) running on a push to master could push commits, move tags
+# or edit releases. Jobs that need more ask for it themselves.
+permissions:
+  contents: read
+
 env:
   BUILD_TYPE: Release
 
@@ -282,6 +290,9 @@ jobs:
     runs-on: ubuntu-22.04
     needs: [test, build-arm]
     if: startsWith(github.ref, 'refs/tags/v')
+    # Creates the GitHub release for the tag.
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -6,6 +6,14 @@ on:
   pull_request:
     branches: [master]
 
+# Read-only by default. Without a permissions: block every job got the
+# repository's default GITHUB_TOKEN, which is read/write on repositories
+# whose default was never changed -- so any step (or compromised action or
+# build script) running on a push to master could push commits, move tags
+# or edit releases. Jobs that need more ask for it themselves.
+permissions:
+  contents: read
+
 jobs:
   test:
     name: "Run Python tests"

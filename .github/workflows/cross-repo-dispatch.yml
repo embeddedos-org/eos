@@ -4,6 +4,11 @@ on:
   push:
     branches: [master]
 
+# The dispatches authenticate with CROSS_REPO_PAT; this workflow never uses
+# GITHUB_TOKEN, so it gets no permissions at all instead of the repository
+# default (read/write unless someone changed it).
+permissions: {}
+
 jobs:
   notify-dependents:
     name: Trigger dependent repos
