@@ -97,6 +97,7 @@ static void mover_task(void *arg)
     const uint32_t limit = 10000U * CYCLES_PER_MS;
     while (!s_skewed) eos_task_delay_ms(1);
 
+    uint64_t rtc0 = eos_esp32_rtc_time();
     uint32_t t0 = eos_esp32_ccount();
     s_go = true;
     while (!s_seen_on_0 && !s_done && eos_esp32_ccount() - t0 < limit) eos_task_delay_ms(1);
@@ -112,6 +113,10 @@ static void mover_task(void *arg)
         eos_task_delay_ms(1);
     }
     uint32_t cycles = eos_esp32_ccount() - t0;
+    /* QEMU can lose a tick when its host stalls; the next one then comes
+     * after the counter's wrap, and cycles reads 17.9 s too little. 2000000
+     * RTC ticks are over 10 s at any rate that clock can have. */
+    if (eos_esp32_rtc_time() - rtc0 > 2000000U) cycles = UINT32_MAX;
     ok = ok && s_done && s_seen_on_0 && s_seen_on_1 && cycles >= MOVED_DELAY_MS * CYCLES_PER_MS;
     eos_esp32_console_puts("CHECK eos_delay_ms(");
     eos_esp32_console_put_u32(MOVED_DELAY_MS);
@@ -146,19 +151,18 @@ static bool start_moved_delay(bool ok)
 
 #if EOS_SMP_CORES == 1
 /* Longer than the cycle counter's wrap (17.9 s at 240 MHz), so the RTC timer
- * times it. Its clock is only measured, not exact: 1 s of slack. */
+ * times it. That clock is an RC oscillator of about 150 kHz, and measuring it
+ * here goes wrong when a CI host stalls QEMU. So the check is coarse: 18 s of
+ * ticks at 100 kHz, 12 s at 150 kHz. A delay that loses the wrap ends after
+ * 0.1 s; the checks above are the exact ones. */
 static bool check_wrap(void)
 {
-    const uint32_t ms = 18000U;
-    uint32_t hz = eos_esp32_rtc_slow_hz();
     uint64_t t0 = eos_esp32_rtc_time();
-    eos_delay_ms(ms);
-    uint32_t took = hz ? (uint32_t)((eos_esp32_rtc_time() - t0) * 1000U / hz) : 0U;
-    bool ok = took >= ms - 1000U;
-    eos_esp32_console_puts("CHECK eos_delay_ms(");
-    eos_esp32_console_put_u32(ms);
-    eos_esp32_console_puts(") took ms ");
-    eos_esp32_console_put_u32(took);
+    eos_delay_ms(18000U);
+    uint32_t ticks = (uint32_t)(eos_esp32_rtc_time() - t0);
+    bool ok = ticks >= 18000U * 100U;
+    eos_esp32_console_puts("CHECK eos_delay_ms(18000) took RTC ticks ");
+    eos_esp32_console_put_u32(ticks);
     eos_esp32_console_puts(ok ? "  PASS\n" : "  FAIL\n");
     return ok;
 }
