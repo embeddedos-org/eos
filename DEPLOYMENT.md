@@ -161,11 +161,11 @@ esptool.py --chip esp32 write_flash 0x10000 build/eos.bin
 
 The HiLetGo ESP-WROOM-32 ESP-32S is represented by the
 `boards/hiletgo-esp-wroom-32.yaml` descriptor and reuses the existing ESP32
-(`ESP32-D0WDQ6`, LX6) target definition. EoS does not currently provide an
-Xtensa ESP32 cross-toolchain file or an ESP32 firmware build target, so this
-descriptor does not by itself produce a flashable image. Install and configure
-the Espressif ESP32 toolchain and validate the generated image and flash
-addresses for the specific module before programming hardware.
+(`ESP32-D0WDQ6`, LX6) target definition. The descriptor does not by itself
+produce a flashable image. `toolchains/xtensa-esp32.cmake` is the toolchain file,
+and `sim/qemu_esp32/README.md` explains how to build an image that runs in QEMU
+and on an ESP-WROOM-32 board. Check the image and the flash addresses for your
+module before programming hardware.
 
 ---
 
@@ -251,9 +251,8 @@ Boot sequence:
 | Architecture | Port Files | Status |
 |-------------|-----------|--------|
 | ARM Cortex-M (Thumb) | `kernel/src/arch/arm_cm/` | Production-ready, QEMU-tested |
-| ARM Cortex-A (AArch64) | `kernel/src/arch/arm_ca/` | Scaffold — needs hardware testing |
-| x86_64 | `kernel/src/arch/x86_64/` | Scaffold — needs hardware testing |
-| RISC-V (RV64) | `kernel/src/arch/riscv/` | Scaffold — needs hardware testing |
+| Xtensa LX6 (ESP32) | `kernel/src/arch/xtensa_lx6/` | Tested in QEMU, see `sim/qemu_esp32/` |
+| ARM Cortex-A, x86_64, RISC-V | none | The kernel has no port. Libraries that do not need it can be built |
 
 ---
 
@@ -278,4 +277,4 @@ GitHub Actions workflows are configured for all 3 repos:
 - **eBoot**: Host tests + STM32F4 cross-compile + cppcheck
 - **ebuild**: Python 3.10/3.11/3.12 + flake8 lint + pytest + CLI smoke test
 
-Triggered on push to `main` and pull requests.
+Triggered on push to `master` and pull requests.
