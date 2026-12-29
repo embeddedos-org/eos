@@ -42,6 +42,21 @@ static uint32_t cpu_freq = 0;
 static eos_power_config_t power_cfg;
 static bool power_initialized = false;
 
+/* divider_ratio_x10 is a fixed-point ratio in tenths, so this value is both
+ * the scale to divide by and the ratio that means "no divider" (1.0). */
+#define POWER_DIVIDER_SCALE_X10 10u
+
+#define POWER_PCT_FULL 100u
+
+/* True when a backend is registered and implements `op`. An entry point
+ * that finds it false answers EOS_POWER_ENOTSUP. */
+#define POWER_HAS_OP(op) (s_backend != NULL && s_backend->op != NULL)
+
+static bool periph_id_valid(eos_peripheral_id_t periph)
+{
+    return (uintmax_t)periph < (uintmax_t)EOS_PERIPH_MAX;
+}
+
 int eos_power_register_backend(const eos_power_backend_t *backend)
 {
     /* NULL unregisters: a board that hands control back, and a test that has
@@ -87,7 +102,7 @@ int eos_power_enter_mode(eos_power_mode_t mode)
         return EOS_POWER_OK;
     }
 
-    if (!s_backend || !s_backend->enter_mode) return EOS_POWER_ENOTSUP;
+    if (!POWER_HAS_OP(enter_mode)) return EOS_POWER_ENOTSUP;
 
     uint32_t woke_by = 0;
 
@@ -121,7 +136,7 @@ int eos_power_set_wake_sources(uint32_t wake_mask)
 {
     if (!power_initialized) return EOS_POWER_EINVAL;
     if ((wake_mask & ~(uint32_t)EOS_WAKE_ALL) != 0u) return EOS_POWER_EINVAL;
-    if (!s_backend || !s_backend->set_wake_sources) return EOS_POWER_ENOTSUP;
+    if (!POWER_HAS_OP(set_wake_sources)) return EOS_POWER_ENOTSUP;
 
     int rc = s_backend->set_wake_sources(wake_mask);
     if (rc != 0) return rc;
@@ -147,7 +162,7 @@ uint32_t eos_power_get_wake_source(void)
 static int power_read_battery_mv(uint32_t *mv_out)
 {
     if (!power_initialized) return EOS_POWER_EINVAL;
-    if (!s_backend || !s_backend->read_battery_mv) return EOS_POWER_ENOTSUP;
+    if (!POWER_HAS_OP(read_battery_mv)) return EOS_POWER_ENOTSUP;
 
     uint32_t pin_mv = 0;
     int rc = s_backend->read_battery_mv(power_cfg.adc_channel, &pin_mv);
@@ -160,8 +175,9 @@ static int power_read_battery_mv(uint32_t *mv_out)
      * overflows uint32_t, and a wrapped battery voltage is worse than an
      * error. */
     uint32_t ratio = power_cfg.divider_ratio_x10;
-    if (ratio != 0u && ratio != 10u) {
-        uint64_t scaled = ((uint64_t)pin_mv * (uint64_t)ratio) / 10u;
+    if (ratio != 0u && ratio != POWER_DIVIDER_SCALE_X10) {
+        uint64_t scaled = ((uint64_t)pin_mv * (uint64_t)ratio) /
+                          POWER_DIVIDER_SCALE_X10;
         if (scaled > UINT32_MAX) return EOS_POWER_EINVAL;
         pin_mv = (uint32_t)scaled;
     }
@@ -186,10 +202,10 @@ static uint8_t battery_pct_from_mv(uint32_t mv)
      * distinguishes them. */
     if (mv == 0) return 0;
     if (power_cfg.vbat_full_mv <= power_cfg.vbat_empty_mv) return 0;
-    if (mv >= power_cfg.vbat_full_mv) return 100;
+    if (mv >= power_cfg.vbat_full_mv) return (uint8_t)POWER_PCT_FULL;
     if (mv <= power_cfg.vbat_empty_mv) return 0;
     uint32_t range = power_cfg.vbat_full_mv - power_cfg.vbat_empty_mv;
-    return (uint8_t)(((mv - power_cfg.vbat_empty_mv) * 100) / range);
+    return (uint8_t)(((mv - power_cfg.vbat_empty_mv) * POWER_PCT_FULL) / range);
 }
 
 uint8_t eos_power_get_battery_pct(void)
@@ -235,8 +251,8 @@ static int power_set_peripheral(eos_peripheral_id_t periph, bool enable)
      * the shadow to "enabled" without undoing it -- leaving the framework
      * certain of a state the board was not in. */
     if (!power_initialized) return EOS_POWER_EINVAL;
-    if ((uintmax_t)periph >= (uintmax_t)EOS_PERIPH_MAX) return EOS_POWER_EINVAL;
-    if (!s_backend || !s_backend->set_peripheral) return EOS_POWER_ENOTSUP;
+    if (!periph_id_valid(periph)) return EOS_POWER_EINVAL;
+    if (!POWER_HAS_OP(set_peripheral)) return EOS_POWER_ENOTSUP;
 
     int rc = s_backend->set_peripheral(periph, enable);
     if (rc != 0) return rc;
@@ -257,14 +273,14 @@ int eos_power_disable_peripheral(eos_peripheral_id_t periph)
 
 bool eos_power_is_peripheral_enabled(eos_peripheral_id_t periph)
 {
-    if ((uintmax_t)periph >= (uintmax_t)EOS_PERIPH_MAX) return false;
+    if (!periph_id_valid(periph)) return false;
     return periph_enabled[periph];
 }
 
 int eos_power_set_cpu_freq(uint32_t freq_hz)
 {
     if (!power_initialized) return EOS_POWER_EINVAL;
-    if (!s_backend || !s_backend->set_cpu_freq) return EOS_POWER_ENOTSUP;
+    if (!POWER_HAS_OP(set_cpu_freq)) return EOS_POWER_ENOTSUP;
 
     uint32_t actual_hz = freq_hz;
     int rc = s_backend->set_cpu_freq(freq_hz, &actual_hz);
