@@ -443,6 +443,14 @@ if(NOT CMAKE_CROSSCOMPILING AND UNIX)
 endif()
 add_test(NAME test_net COMMAND test_net)
 
+# --- test_net_fallback: net.c without EOS_NET_POSIX, as bare metal builds it ---
+add_executable(test_net_fallback test_net_fallback.c
+    ${EoS_SOURCE_DIR}/net/src/net.c
+    ${EoS_SOURCE_DIR}/net/src/mqtt_codec.c)
+target_include_directories(test_net_fallback PRIVATE
+    ${EoS_SOURCE_DIR}/net/include ${EoS_SOURCE_DIR}/include)
+add_test(NAME test_net_fallback COMMAND test_net_fallback)
+
 # --- test_motor_ctrl: Motor control PID ---
 add_executable(test_motor_ctrl test_motor_ctrl.c)
 target_include_directories(test_motor_ctrl PRIVATE

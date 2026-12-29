@@ -21,6 +21,13 @@ static int passed = 0;
     } \
 } while (0)
 
+/* Without a socket backend (Windows, bare metal) bind and listen fail. */
+#ifdef EOS_NET_POSIX
+#define BIND_RESULT 0
+#else
+#define BIND_RESULT (-1)
+#endif
+
 static void test_net_init(void) {
     CHECK(eos_net_init() == 0);
     eos_net_deinit();
@@ -55,7 +62,7 @@ static void test_net_socket_invalid_protocol(void) {
 static void test_net_bind(void) {
     eos_net_init();
     eos_socket_t s = eos_net_socket(EOS_NET_TCP);
-    CHECK(eos_net_bind(s, 8080) == 0);
+    CHECK(eos_net_bind(s, 8080) == BIND_RESULT);
     eos_net_close(s);
     eos_net_deinit();
     PASS("net bind");
@@ -64,7 +71,7 @@ static void test_net_listen(void) {
     eos_net_init();
     eos_socket_t s = eos_net_socket(EOS_NET_TCP);
     eos_net_bind(s, 9090);
-    CHECK(eos_net_listen(s, 5) == 0);
+    CHECK(eos_net_listen(s, 5) == BIND_RESULT);
     eos_net_close(s);
     eos_net_deinit();
     PASS("net listen");
