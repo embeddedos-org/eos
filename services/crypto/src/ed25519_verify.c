@@ -3,43 +3,16 @@
 #include "ge.h"
 #include "sc.h"
 
+/* Returns 1 if the 32-byte strings are equal. Every byte is compared,
+ * whatever the earlier ones held, so the time taken does not depend on
+ * where the first difference is. */
 static int consttime_equal(const unsigned char *x, const unsigned char *y) {
     unsigned char r = 0;
+    int i;
 
-    r = x[0] ^ y[0];
-    #define F(i) r |= x[i] ^ y[i]
-    F(1);
-    F(2);
-    F(3);
-    F(4);
-    F(5);
-    F(6);
-    F(7);
-    F(8);
-    F(9);
-    F(10);
-    F(11);
-    F(12);
-    F(13);
-    F(14);
-    F(15);
-    F(16);
-    F(17);
-    F(18);
-    F(19);
-    F(20);
-    F(21);
-    F(22);
-    F(23);
-    F(24);
-    F(25);
-    F(26);
-    F(27);
-    F(28);
-    F(29);
-    F(30);
-    F(31);
-    #undef F
+    for (i = 0; i < 32; i++) {
+        r |= x[i] ^ y[i];
+    }
 
     return !r;
 }
@@ -168,17 +141,10 @@ int ed25519_public_key_is_usable(const unsigned char *public_key) {
  * look unreachable to static analysis, and a linkage that varies by build is
  * a poor thing to have in a crypto source file. */
 static int sc_is_canonical(const unsigned char s[32]) {
-    /* L, little-endian. */
-    static const unsigned char L[32] = {
-        0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58,
-        0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10
-    };
     int i;
     for (i = 31; i >= 0; i--) {
-        if (s[i] < L[i]) return 1;
-        if (s[i] > L[i]) return 0;
+        if (s[i] < ED25519_ORDER_L[i]) return 1;
+        if (s[i] > ED25519_ORDER_L[i]) return 0;
     }
     return 0;   /* S == L is not in [0, L) either */
 }
