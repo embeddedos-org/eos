@@ -42,7 +42,7 @@ typedef struct {
  * always defined. Both NMEA parsers use this one helper so their
  * range checks cannot diverge.
  *
- * @param raw     Parsed coordinate field (atof of the NMEA token).
+ * @param raw     Unsigned numeric coordinate field.
  * @param max_raw 9000.0 for latitude, 18000.0 for longitude.
  * @param degrees Output decimal degrees (unsigned; the caller applies
  *                the N/S or E/W hemisphere sign).
@@ -58,6 +58,40 @@ static inline bool eos_gps_coord_from_nmea(double raw, double max_raw,
     if (!(minutes >= 0.0 && minutes < 60.0)) return false;
     *degrees = deg + (minutes / 60.0);
     return true;
+}
+
+/**
+ * Parse one unsigned decimal NMEA coordinate token. Require digits on
+ * both sides of an optional decimal point and consume the whole field.
+ * The hemisphere is separate. Zero is a valid coordinate.
+ *
+ * @param field   NUL-terminated latitude or longitude token.
+ * @param max_raw 9000.0 for latitude, 18000.0 for longitude.
+ * @param degrees Unsigned decimal degrees, unchanged on failure.
+ * @return true for a complete coordinate in range.
+ */
+static inline bool eos_gps_parse_coord(const char *field, double max_raw,
+                                       double *degrees) {
+    if (!field || !degrees || *field < '0' || *field > '9') return false;
+
+    double raw = 0.0;
+    do {
+        raw = raw * 10.0 + (*field++ - '0');
+        if (raw > max_raw) return false;
+    } while (*field >= '0' && *field <= '9');
+
+    if (*field == '.') {
+        ++field;
+        if (*field < '0' || *field > '9') return false;
+        double place = 0.1;
+        do {
+            /* Do not let a tiny fraction round back to 90 or 180 degrees. */
+            if (raw == max_raw && *field != '0') return false;
+            raw += (*field++ - '0') * place;
+            place *= 0.1;
+        } while (*field >= '0' && *field <= '9');
+    }
+    return *field == '\0' && eos_gps_coord_from_nmea(raw, max_raw, degrees);
 }
 
 #ifdef __cplusplus

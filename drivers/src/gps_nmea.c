@@ -40,9 +40,8 @@ int eos_gps_parse_gga(const char *nmea, eos_gps_data_t *out_data) {
     double latitude = 0.0;
     double longitude = 0.0;
     bool coords_valid =
-        tokens[2][0] != '\0' && tokens[4][0] != '\0' &&
-        eos_gps_coord_from_nmea(atof(tokens[2]), 9000.0, &latitude) &&
-        eos_gps_coord_from_nmea(atof(tokens[4]), 18000.0, &longitude);
+        eos_gps_parse_coord(tokens[2], 9000.0, &latitude) &&
+        eos_gps_parse_coord(tokens[4], 18000.0, &longitude);
     if (coords_valid) {
         out_data->latitude =
             (strcmp(tokens[3], "S") == 0) ? -latitude : latitude;
