@@ -3,11 +3,11 @@
 
 /**
  * @file test_net_integration.c
- * @brief lwIP socket integration tests — TCP/UDP lifecycle, HTTP, MQTT, mDNS
+ * @brief The freestanding net.c fallback — sockets, HTTP, MQTT, mDNS
  *
- * Tests the socket abstraction layer (net.c) without requiring a real
- * network stack. Exercises the fallback stub paths and validates API
- * contracts, error handling, and protocol state machines.
+ * Pins what the API does on a target with no IP stack. tests/CMakeLists.txt
+ * compiles net.c into this suite without EOS_NET_POSIX; the POSIX mapping is
+ * covered by test_net.c.
  */
 
 #include <stdio.h>
@@ -15,7 +15,9 @@
 #include <assert.h>
 #include <stdint.h>
 
+#ifndef EOS_ENABLE_NET
 #define EOS_ENABLE_NET 1
+#endif
 #include "eos/net.h"
 
 static int passed = 0;

@@ -31,10 +31,6 @@ ADD_TEST_RE = re.compile(r"add_test\(\s*NAME\s+(\w+)\s+COMMAND\s+(\w+)")
 #: test_net_mock.c is exactly that, which is why it is listed here rather than
 #: registered -- being built would have made it look covered.
 NOT_BUILT = {
-    "test_net_integration.c":
-        "asserts stub semantics: test_accept_no_client() expects "
-        "eos_net_accept() to return EOS_SOCKET_INVALID, but the POSIX "
-        "implementation blocks, so the suite hangs rather than fails",
     "test_profiles.c":
         "cannot run a case: main() accepts only the literal strings "
         '"products", "./products" and "../products", and products/ holds '
