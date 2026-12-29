@@ -4,6 +4,7 @@
 
 #include "eos/backend.h"
 #include "eos/shell_cmd.h"
+#include "backend_make.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -15,9 +16,7 @@ static EosResult buildroot_configure(EosBackend *self, const char *src_dir,
     if (!defconfig) defconfig = "qemu_aarch64_virt_defconfig";
 
     EosShellCmd cmd;
-    eos_shell_cmd_init(&cmd);
-    eos_shell_cmd_text(&cmd, "make -C ");
-    eos_shell_cmd_arg(&cmd, src_dir);
+    backend_make_start(&cmd, src_dir);
     eos_shell_cmd_text(&cmd, " O=");
     eos_shell_cmd_arg(&cmd, build_dir);
     eos_shell_cmd_text(&cmd, " ");
@@ -31,23 +30,12 @@ static EosResult buildroot_configure(EosBackend *self, const char *src_dir,
 
 static EosResult buildroot_build(EosBackend *self, const char *build_dir, int jobs) {
     (void)self;
-    EosShellCmd cmd;
-    eos_shell_cmd_init(&cmd);
-    eos_shell_cmd_text(&cmd, "make -C ");
-    eos_shell_cmd_arg(&cmd, build_dir);
-    eos_shell_cmd_text(&cmd, " -j");
-    eos_shell_cmd_int(&cmd, jobs > 0 ? jobs : 4);
-    return eos_shell_cmd_run(&cmd, "Buildroot build");
+    return backend_make_build(build_dir, jobs, "Buildroot build");
 }
 
 static EosResult buildroot_clean(EosBackend *self, const char *build_dir) {
     (void)self;
-    EosShellCmd cmd;
-    eos_shell_cmd_init(&cmd);
-    eos_shell_cmd_text(&cmd, "make -C ");
-    eos_shell_cmd_arg(&cmd, build_dir);
-    eos_shell_cmd_text(&cmd, " clean");
-    return eos_shell_cmd_run(&cmd, "Buildroot clean");
+    return backend_make_target(build_dir, "clean", "Buildroot clean");
 }
 
 static EosResult buildroot_install(EosBackend *self, const char *build_dir,

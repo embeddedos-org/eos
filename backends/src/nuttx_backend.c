@@ -4,6 +4,7 @@
 
 #include "eos/backend.h"
 #include "eos/shell_cmd.h"
+#include "backend_make.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -34,23 +35,12 @@ static EosResult nuttx_configure(EosBackend *self, const char *src_dir,
 
 static EosResult nuttx_build(EosBackend *self, const char *build_dir, int jobs) {
     (void)self;
-    EosShellCmd cmd;
-    eos_shell_cmd_init(&cmd);
-    eos_shell_cmd_text(&cmd, "make -C ");
-    eos_shell_cmd_arg(&cmd, build_dir);
-    eos_shell_cmd_text(&cmd, " -j");
-    eos_shell_cmd_int(&cmd, jobs > 0 ? jobs : 4);
-    return eos_shell_cmd_run(&cmd, "NuttX build");
+    return backend_make_build(build_dir, jobs, "NuttX build");
 }
 
 static EosResult nuttx_clean(EosBackend *self, const char *build_dir) {
     (void)self;
-    EosShellCmd cmd;
-    eos_shell_cmd_init(&cmd);
-    eos_shell_cmd_text(&cmd, "make -C ");
-    eos_shell_cmd_arg(&cmd, build_dir);
-    eos_shell_cmd_text(&cmd, " distclean");
-    return eos_shell_cmd_run(&cmd, "NuttX clean");
+    return backend_make_target(build_dir, "distclean", "NuttX clean");
 }
 
 static EosResult nuttx_install(EosBackend *self, const char *build_dir,
