@@ -14,7 +14,7 @@ target_include_directories(eos_ui
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 target_include_directories(eos_ui
-    PUBLIC ${CMAKE_SOURCE_DIR}/include
+    PUBLIC ${EoS_SOURCE_DIR}/include
 )
 target_link_libraries(eos_ui
     PUBLIC eos_hal

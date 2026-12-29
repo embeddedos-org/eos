@@ -23,40 +23,40 @@ if(EOS_ENABLE_CPPCHECK)
             --error-exitcode=1
             --inline-suppr
             --std=c11
-            -I ${CMAKE_SOURCE_DIR}/include
-            -I ${CMAKE_SOURCE_DIR}/hal/include
-            -I ${CMAKE_SOURCE_DIR}/kernel/include
-            -I ${CMAKE_SOURCE_DIR}/drivers/include
-            -I ${CMAKE_SOURCE_DIR}/services/crypto/include
-            -I ${CMAKE_SOURCE_DIR}/services/security/include
-            -I ${CMAKE_SOURCE_DIR}/services/sensor/include
-            -I ${CMAKE_SOURCE_DIR}/services/motor/include
-            -I ${CMAKE_SOURCE_DIR}/services/ota/include
-            -I ${CMAKE_SOURCE_DIR}/services/filesystem/include
-            -I ${CMAKE_SOURCE_DIR}/net/include
-            -I ${CMAKE_SOURCE_DIR}/power/include
-            -I ${CMAKE_SOURCE_DIR}/core/include
-            -I ${CMAKE_SOURCE_DIR}/debug/include
-            -I ${CMAKE_SOURCE_DIR}/pkg/include
-            -I ${CMAKE_SOURCE_DIR}/systems/include
-            -I ${CMAKE_SOURCE_DIR}/toolchains/include
-            ${CMAKE_SOURCE_DIR}/kernel/
-            ${CMAKE_SOURCE_DIR}/hal/
-            ${CMAKE_SOURCE_DIR}/services/
-            ${CMAKE_SOURCE_DIR}/drivers/
-            ${CMAKE_SOURCE_DIR}/net/
-            ${CMAKE_SOURCE_DIR}/power/
-            ${CMAKE_SOURCE_DIR}/core/
-            ${CMAKE_SOURCE_DIR}/debug/
-            ${CMAKE_SOURCE_DIR}/backends/
-            ${CMAKE_SOURCE_DIR}/pkg/
-            ${CMAKE_SOURCE_DIR}/systems/
-            ${CMAKE_SOURCE_DIR}/toolchains/
+            -I ${EoS_SOURCE_DIR}/include
+            -I ${EoS_SOURCE_DIR}/hal/include
+            -I ${EoS_SOURCE_DIR}/kernel/include
+            -I ${EoS_SOURCE_DIR}/drivers/include
+            -I ${EoS_SOURCE_DIR}/services/crypto/include
+            -I ${EoS_SOURCE_DIR}/services/security/include
+            -I ${EoS_SOURCE_DIR}/services/sensor/include
+            -I ${EoS_SOURCE_DIR}/services/motor/include
+            -I ${EoS_SOURCE_DIR}/services/ota/include
+            -I ${EoS_SOURCE_DIR}/services/filesystem/include
+            -I ${EoS_SOURCE_DIR}/net/include
+            -I ${EoS_SOURCE_DIR}/power/include
+            -I ${EoS_SOURCE_DIR}/core/include
+            -I ${EoS_SOURCE_DIR}/debug/include
+            -I ${EoS_SOURCE_DIR}/pkg/include
+            -I ${EoS_SOURCE_DIR}/systems/include
+            -I ${EoS_SOURCE_DIR}/toolchains/include
+            ${EoS_SOURCE_DIR}/kernel/
+            ${EoS_SOURCE_DIR}/hal/
+            ${EoS_SOURCE_DIR}/services/
+            ${EoS_SOURCE_DIR}/drivers/
+            ${EoS_SOURCE_DIR}/net/
+            ${EoS_SOURCE_DIR}/power/
+            ${EoS_SOURCE_DIR}/core/
+            ${EoS_SOURCE_DIR}/debug/
+            ${EoS_SOURCE_DIR}/backends/
+            ${EoS_SOURCE_DIR}/pkg/
+            ${EoS_SOURCE_DIR}/systems/
+            ${EoS_SOURCE_DIR}/toolchains/
         )
 
         add_custom_target(cppcheck
             COMMAND ${CPPCHECK_EXECUTABLE} ${CPPCHECK_ARGS}
-            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+            WORKING_DIRECTORY ${EoS_SOURCE_DIR}
             COMMENT "Running cppcheck static analysis..."
         )
     else()

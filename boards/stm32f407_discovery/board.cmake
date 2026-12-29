@@ -31,14 +31,14 @@ set(BOARD_STARTUP_SOURCE
 
 # Board-specific HAL sources
 set(BOARD_HAL_SOURCES
-    ${CMAKE_SOURCE_DIR}/hal/src/hal_stm32f4/hal_stm32f4_rcc.c
-    ${CMAKE_SOURCE_DIR}/hal/src/hal_stm32f4/hal_stm32f4_gpio.c
-    ${CMAKE_SOURCE_DIR}/hal/src/hal_stm32f4/hal_stm32f4_uart.c
-    ${CMAKE_SOURCE_DIR}/hal/src/hal_stm32f4/hal_stm32f4_spi.c
-    ${CMAKE_SOURCE_DIR}/hal/src/hal_stm32f4/hal_stm32f4_i2c.c
-    ${CMAKE_SOURCE_DIR}/hal/src/hal_stm32f4/hal_stm32f4_timer.c
-    ${CMAKE_SOURCE_DIR}/hal/src/hal_stm32f4/hal_stm32f4_adc.c
-    ${CMAKE_SOURCE_DIR}/hal/src/hal_stm32f4/hal_stm32f4_backend.c
+    ${EoS_SOURCE_DIR}/hal/src/hal_stm32f4/hal_stm32f4_rcc.c
+    ${EoS_SOURCE_DIR}/hal/src/hal_stm32f4/hal_stm32f4_gpio.c
+    ${EoS_SOURCE_DIR}/hal/src/hal_stm32f4/hal_stm32f4_uart.c
+    ${EoS_SOURCE_DIR}/hal/src/hal_stm32f4/hal_stm32f4_spi.c
+    ${EoS_SOURCE_DIR}/hal/src/hal_stm32f4/hal_stm32f4_i2c.c
+    ${EoS_SOURCE_DIR}/hal/src/hal_stm32f4/hal_stm32f4_timer.c
+    ${EoS_SOURCE_DIR}/hal/src/hal_stm32f4/hal_stm32f4_adc.c
+    ${EoS_SOURCE_DIR}/hal/src/hal_stm32f4/hal_stm32f4_backend.c
 )
 
 message(STATUS "  Board: STM32F407 Discovery (Cortex-M4, 168MHz, 1MB Flash, 192KB RAM)")
