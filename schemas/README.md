@@ -9,7 +9,7 @@ ebuild (build orchestration).
 | Schema | Purpose | Consumed By |
 |---|---|---|
 | `board.schema.yaml` | Board definition format — MCU, arch, core, memory, peripherals, features | ebuild `EosConfigGenerator` |
-| `hal_map.yaml` | Maps 22 HAL interfaces to headers, APIs, enable flags, pin types | ebuild `EosHardwareAnalyzer` |
+| `hal_map.yaml` | Maps 21 HAL interfaces to headers, APIs, enable flags, pin types | ebuild `EosHardwareAnalyzer` |
 | `peripherals.yaml` | 20 peripheral types with use cases, common chips, product profile mapping | ebuild `EosHardwareAnalyzer` |
 
 ## How ebuild uses these schemas
@@ -42,7 +42,7 @@ Hardware docs → ebuild EoS AI → reads eos/schemas/* → generates:
 - **9 features:** fpu, dsp, mpu, trustzone, crypto_accelerator, etc.
 
 ### hal_map.yaml
-- **22 HAL interfaces** with API prefix, header, enable flag, function list
+- **21 HAL interfaces** with API prefix, header, enable flag, function list
 - Maps EE concepts (UART TX/RX, SPI MOSI/MISO) to EoS HAL calls
 
 ### peripherals.yaml

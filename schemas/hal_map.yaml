@@ -7,14 +7,14 @@ hal_interfaces:
     api_prefix: eos_gpio_
     enable_flag: EOS_ENABLE_GPIO
     description: General Purpose I/O
-    functions: [init, read, write, toggle, set_mode, set_irq]
+    functions: [init, deinit, read, write, toggle, set_irq]
 
   uart:
     header: eos/hal.h
     api_prefix: eos_uart_
     enable_flag: EOS_ENABLE_UART
     description: Universal Asynchronous Receiver-Transmitter
-    functions: [init, send, recv, set_baud, flush]
+    functions: [init, deinit, write, read, set_rx_callback]
     typical_pins: [TX, RX, RTS, CTS]
 
   spi:
@@ -22,7 +22,7 @@ hal_interfaces:
     api_prefix: eos_spi_
     enable_flag: EOS_ENABLE_SPI
     description: Serial Peripheral Interface
-    functions: [init, transfer, send, recv, set_speed]
+    functions: [init, deinit, transfer, write, read]
     typical_pins: [MOSI, MISO, SCK, CS]
 
   i2c:
@@ -30,7 +30,7 @@ hal_interfaces:
     api_prefix: eos_i2c_
     enable_flag: EOS_ENABLE_I2C
     description: Inter-Integrated Circuit
-    functions: [init, write, read, transfer]
+    functions: [init, deinit, write, read, write_reg, read_reg]
     typical_pins: [SCL, SDA]
 
   timer:
@@ -38,14 +38,14 @@ hal_interfaces:
     api_prefix: eos_timer_
     enable_flag: EOS_ENABLE_TIMER
     description: Hardware Timer
-    functions: [init, start, stop, set_period, get_count]
+    functions: [init, deinit, start, stop, get_count]
 
   adc:
     header: eos/hal_extended.h
     api_prefix: eos_adc_
     enable_flag: EOS_ENABLE_ADC
     description: Analog-to-Digital Converter
-    functions: [init, read, read_mv, set_resolution]
+    functions: [init, deinit, read, read_mv]
 
   dac:
     header: eos/hal_extended.h
@@ -59,14 +59,14 @@ hal_interfaces:
     api_prefix: eos_pwm_
     enable_flag: EOS_ENABLE_PWM
     description: Pulse Width Modulation
-    functions: [init, set_duty, set_frequency, start, stop]
+    functions: [init, deinit, set_duty, set_freq, start, stop]
 
   can:
     header: eos/hal_extended.h
     api_prefix: eos_can_
     enable_flag: EOS_ENABLE_CAN
     description: Controller Area Network
-    functions: [init, send, recv, set_filter, set_bitrate]
+    functions: [init, deinit, send, receive, set_filter]
     typical_pins: [TX, RX]
 
   usb:
@@ -74,7 +74,7 @@ hal_interfaces:
     api_prefix: eos_usb_
     enable_flag: EOS_ENABLE_USB
     description: Universal Serial Bus
-    functions: [init, send, recv, set_class]
+    functions: [init, deinit, write, read, is_connected]
     typical_pins: [DP, DM, VBUS, ID]
 
   ethernet:
@@ -82,49 +82,49 @@ hal_interfaces:
     api_prefix: eos_eth_
     enable_flag: EOS_ENABLE_ETHERNET
     description: Ethernet MAC/PHY
-    functions: [init, send, recv, get_link_status]
+    functions: [init, deinit, send, receive, link_up]
 
   wifi:
     header: eos/hal_extended.h
     api_prefix: eos_wifi_
     enable_flag: EOS_ENABLE_WIFI
     description: Wi-Fi Radio
-    functions: [init, connect, disconnect, scan, send, recv]
+    functions: [init, deinit, connect, disconnect, is_connected, get_ip, scan, send, receive]
 
   ble:
     header: eos/hal_extended.h
     api_prefix: eos_ble_
     enable_flag: EOS_ENABLE_BLE
     description: Bluetooth Low Energy
-    functions: [init, advertise, connect, send, recv, scan]
+    functions: [init, deinit, advertise_start, advertise_stop, connect, disconnect, is_connected, send, set_rx_callback]
 
   camera:
     header: eos/hal_extended.h
     api_prefix: eos_camera_
     enable_flag: EOS_ENABLE_CAMERA
     description: Camera Interface (DCMI/CSI)
-    functions: [init, capture, stream_start, stream_stop]
+    functions: [init, deinit, capture, start_stream, stop_stream]
 
   display:
     header: eos/hal_extended.h
     api_prefix: eos_display_
     enable_flag: EOS_ENABLE_DISPLAY
     description: Display Controller (LCD/LTDC)
-    functions: [init, draw_pixel, fill_rect, set_backlight]
+    functions: [init, deinit, draw_pixel, draw_rect, draw_bitmap, clear, flush, set_brightness]
 
   motor:
-    header: eos/motor_ctrl.h
+    header: eos/hal_extended.h
     api_prefix: eos_motor_
     enable_flag: EOS_ENABLE_MOTOR
     description: Motor Control (DC/BLDC/Stepper)
-    functions: [init, set_speed, set_direction, stop, get_position]
+    functions: [init, deinit, set_speed, set_position, brake, coast]
 
   watchdog:
     header: eos/hal_extended.h
     api_prefix: eos_wdt_
     enable_flag: EOS_ENABLE_WDT
     description: Watchdog Timer
-    functions: [init, start, kick, set_timeout]
+    functions: [init, deinit, start, stop, feed, set_callback]
 
   rtc:
     header: eos/hal_extended.h
@@ -145,11 +145,11 @@ hal_interfaces:
     api_prefix: eos_gnss_
     enable_flag: EOS_ENABLE_GNSS
     description: GPS/GNSS Receiver
-    functions: [init, get_position, get_speed, get_time]
+    functions: [init, deinit, get_position, has_fix]
 
   imu:
     header: eos/hal_extended.h
     api_prefix: eos_imu_
     enable_flag: EOS_ENABLE_IMU
     description: Inertial Measurement Unit (Accelerometer + Gyroscope)
-    functions: [init, read_accel, read_gyro, read_mag, calibrate]
+    functions: [init, deinit, read_accel, read_gyro, read_mag, read_temp]
