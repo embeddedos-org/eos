@@ -72,6 +72,38 @@ EosResult eos_layer_load(EosLayer *layer, const char *yaml_path) {
     return EOS_OK;
 }
 
+/* Path fragments that name a layer's type when it has no layer.yaml.
+ * Checked in this order; the first one found in the path wins. */
+static const struct {
+    const char *fragment;
+    EosLayerType type;
+} path_types[] = {
+    { "/bsp/",     EOS_LAYER_BSP },
+    { "/distro/",  EOS_LAYER_DISTRO },
+    { "/vendor/",  EOS_LAYER_VENDOR },
+    { "/product/", EOS_LAYER_PRODUCT },
+    { "/rtos/",    EOS_LAYER_RTOS },
+    { "/core",     EOS_LAYER_CORE },
+};
+
+static EosLayerType layer_type_from_path(const char *path) {
+    for (size_t i = 0; i < sizeof(path_types) / sizeof(path_types[0]); i++) {
+        if (strstr(path, path_types[i].fragment)) return path_types[i].type;
+    }
+    return EOS_LAYER_UNKNOWN;
+}
+
+/* Describe a layer directory that has no layer.yaml from its path alone:
+ * the type from path_types, the name from the last path component. */
+static void layer_infer_from_path(EosLayer *layer, const char *dir) {
+    layer->type = layer_type_from_path(dir);
+    strncpy(layer->path, dir, EOS_MAX_PATH - 1);
+    const char *last_slash = strrchr(dir, '/');
+    if (last_slash)
+        strncpy(layer->name, last_slash + 1, EOS_MAX_NAME - 1);
+    layer->loaded = 0;
+}
+
 EosResult eos_layer_set_load(EosLayerSet *set, const char (*paths)[EOS_MAX_PATH],
                              int path_count) {
     memset(set, 0, sizeof(*set));
@@ -84,27 +116,12 @@ EosResult eos_layer_set_load(EosLayerSet *set, const char (*paths)[EOS_MAX_PATH]
         memset(layer, 0, sizeof(*layer));
         layer->type = EOS_LAYER_UNKNOWN;
 
-        EosResult res = eos_layer_load(layer, yaml_path);
-        if (res == EOS_OK) {
-            set->count++;
-        } else {
-            /* Try to infer type from path */
-            if (strstr(paths[i], "/bsp/"))         layer->type = EOS_LAYER_BSP;
-            else if (strstr(paths[i], "/distro/"))  layer->type = EOS_LAYER_DISTRO;
-            else if (strstr(paths[i], "/vendor/"))  layer->type = EOS_LAYER_VENDOR;
-            else if (strstr(paths[i], "/product/")) layer->type = EOS_LAYER_PRODUCT;
-            else if (strstr(paths[i], "/rtos/"))    layer->type = EOS_LAYER_RTOS;
-            else if (strstr(paths[i], "/core"))     layer->type = EOS_LAYER_CORE;
-
-            strncpy(layer->path, paths[i], EOS_MAX_PATH - 1);
-            const char *last_slash = strrchr(paths[i], '/');
-            if (last_slash)
-                strncpy(layer->name, last_slash + 1, EOS_MAX_NAME - 1);
-            layer->loaded = 0;
-            set->count++;
+        if (eos_layer_load(layer, yaml_path) != EOS_OK) {
+            layer_infer_from_path(layer, paths[i]);
             EOS_WARN("Layer %s: yaml not found, inferred type=%s",
                      paths[i], eos_layer_type_str(layer->type));
         }
+        set->count++;
     }
 
     EOS_INFO("Loaded %d layers", set->count);
