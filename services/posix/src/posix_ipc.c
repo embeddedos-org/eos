@@ -29,8 +29,22 @@ typedef struct {
     eos_queue_handle_t  handle;
     size_t              msg_size;
     uint32_t            capacity;
-    int                 flags;
 } posix_mq_entry_t;
+
+/* O_NONBLOCK belongs to the open descriptor, not to the queue: two users of one
+ * queue may differ. There is no table of open descriptors, so the descriptor
+ * itself carries the flag, above the registry slot. */
+#define MQD_NONBLOCK 0x100
+_Static_assert(EOS_POSIX_MQ_MAX <= MQD_NONBLOCK,
+               "a queue slot must not reach the descriptor flag");
+
+static mqd_t mqd_make(int slot, int oflag) {
+    return (mqd_t)(slot | ((oflag & EOS_O_NONBLOCK) ? MQD_NONBLOCK : 0));
+}
+
+static uint32_t mqd_timeout(mqd_t mqdes) {
+    return (mqdes & MQD_NONBLOCK) ? EOS_NO_WAIT : EOS_WAIT_FOREVER;
+}
 
 static posix_mq_entry_t mq_registry[EOS_POSIX_MQ_MAX];
 static bool mq_registry_initialized = false;
@@ -50,6 +64,14 @@ static int mq_find_by_name(const char *name) {
         }
     }
     return -1;
+}
+
+/* The registry entry a descriptor names, or NULL. */
+static posix_mq_entry_t *mq_entry(mqd_t mqdes) {
+    if (mqdes < 0) return NULL;
+    int slot = mqdes & ~MQD_NONBLOCK;
+    if (slot >= EOS_POSIX_MQ_MAX || !mq_registry[slot].active) return NULL;
+    return &mq_registry[slot];
 }
 
 static int mq_alloc_slot(void) {
@@ -74,9 +96,8 @@ mqd_t mq_open(const char *name, int oflag, ...) {
     int idx = mq_find_by_name(name);
 
     if (idx >= 0) {
-        /* Already exists — return existing descriptor */
-        mq_registry[idx].flags = oflag;
-        return (mqd_t)idx;
+        /* Already exists — a descriptor with this caller's own flags */
+        return mqd_make(idx, oflag);
     }
 
     /* Not found — must have O_CREAT */
@@ -105,30 +126,25 @@ mqd_t mq_open(const char *name, int oflag, ...) {
     e->handle   = qh;
     e->msg_size = (size_t)attr->mq_msgsize;
     e->capacity = (uint32_t)attr->mq_maxmsg;
-    e->flags    = oflag;
     strncpy(e->name, name, EOS_POSIX_MQ_NAME_MAX - 1);
     e->name[EOS_POSIX_MQ_NAME_MAX - 1] = '\0';
 
-    return (mqd_t)slot;
+    return mqd_make(slot, oflag);
 }
 
 int mq_close(mqd_t mqdes) {
-    /* Close does not destroy — just mark flags as closed */
-    if (mqdes < 0 || mqdes >= EOS_POSIX_MQ_MAX) return -1;
-    if (!mq_registry[mqdes].active) return -1;
-    return 0;
+    /* Close does not destroy the queue; mq_unlink() does */
+    return mq_entry(mqdes) ? 0 : -1;
 }
 
 int mq_send(mqd_t mqdes, const char *msg_ptr, size_t msg_len,
             unsigned int msg_prio) {
     (void)msg_prio;
-    if (mqdes < 0 || mqdes >= EOS_POSIX_MQ_MAX) return -1;
-    posix_mq_entry_t *e = &mq_registry[mqdes];
-    if (!e->active) return -1;
+    posix_mq_entry_t *e = mq_entry(mqdes);
+    if (!e) return -1;
     if (msg_len > e->msg_size) return -1;
 
-    uint32_t timeout = (e->flags & EOS_O_NONBLOCK) ? EOS_NO_WAIT
-                                                    : EOS_WAIT_FOREVER;
+    uint32_t timeout = mqd_timeout(mqdes);
     int rc = eos_queue_send(e->handle, msg_ptr, timeout);
     if (rc == EOS_KERN_OK)   return 0;
     if (rc == EOS_KERN_FULL) return -1; /* EAGAIN */
@@ -138,13 +154,11 @@ int mq_send(mqd_t mqdes, const char *msg_ptr, size_t msg_len,
 ssize_t mq_receive(mqd_t mqdes, char *msg_ptr, size_t msg_len,
                    unsigned int *msg_prio) {
     if (msg_prio) *msg_prio = 0;
-    if (mqdes < 0 || mqdes >= EOS_POSIX_MQ_MAX) return -1;
-    posix_mq_entry_t *e = &mq_registry[mqdes];
-    if (!e->active) return -1;
+    posix_mq_entry_t *e = mq_entry(mqdes);
+    if (!e) return -1;
     if (msg_len < e->msg_size) return -1;
 
-    uint32_t timeout = (e->flags & EOS_O_NONBLOCK) ? EOS_NO_WAIT
-                                                    : EOS_WAIT_FOREVER;
+    uint32_t timeout = mqd_timeout(mqdes);
     int rc = eos_queue_receive(e->handle, msg_ptr, timeout);
     if (rc == EOS_KERN_OK) return (ssize_t)e->msg_size;
     return -1;
@@ -185,7 +199,6 @@ int pipe(int pipefd[2]) {
     e->handle   = qh;
     e->msg_size = 1;
     e->capacity = 64;
-    e->flags    = 0;
     snprintf(e->name, EOS_POSIX_MQ_NAME_MAX, "_pipe_%d", pipe_next_id++);
 
     /* Both ends reference the same queue descriptor */

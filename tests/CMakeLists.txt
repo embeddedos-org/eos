@@ -640,6 +640,20 @@ target_include_directories(test_posix_threads PRIVATE
     ${EoS_SOURCE_DIR}/hal/include)
 add_test(NAME test_posix_threads COMMAND test_posix_threads)
 
+# --- test_posix_mq_flags: O_NONBLOCK is per message queue descriptor ---
+# #includes services/posix/src/posix_ipc.c with its POSIX names renamed and the
+# kernel queue calls stubbed, as test_posix_threads does. UNIX only: the header
+# takes ssize_t from the host's <sys/types.h>.
+if(UNIX)
+    add_executable(test_posix_mq_flags test_posix_mq_flags.c)
+    target_include_directories(test_posix_mq_flags PRIVATE
+        ${EoS_SOURCE_DIR}/services/posix/include
+        ${EoS_SOURCE_DIR}/kernel/include
+        ${EoS_SOURCE_DIR}/hal/include
+        ${EoS_SOURCE_DIR}/include)
+    add_test(NAME test_posix_mq_flags COMMAND test_posix_mq_flags)
+endif()
+
 # --- example_secure_ota: examples/secure-ota must keep compiling ---
 # It includes eos/ota.h and eos/os_services.h together, which failed while
 # both declared eos_ota_init/verify/rollback with different signatures. It
