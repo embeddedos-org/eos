@@ -7,6 +7,23 @@
 #include <stdio.h>
 #include <string.h>
 
+/* SHA-256 of the whole file at path, into digest. -1 if it cannot be
+ * opened; a read error part-way ends the hash at what was read. */
+static int sha256_file_digest(const char *path,
+                              uint8_t digest[EOS_SHA256_DIGEST_SIZE]) {
+    EosSha256 ctx;
+    uint8_t buf[4096];
+    size_t n;
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return -1;
+    eos_sha256_init(&ctx);
+    while ((n = fread(buf, 1, sizeof(buf), fp)) > 0)
+        eos_sha256_update(&ctx, buf, n);
+    fclose(fp);
+    eos_sha256_final(&ctx, digest);
+    return 0;
+}
+
 /* ---- Secure Boot ---- */
 
 void eos_secureboot_init(EosSecureBoot *sb) {
@@ -49,23 +66,17 @@ int eos_secureboot_verify_image(EosSecureBoot *sb, const char *image_path,
         sb->status = EOS_BOOT_FAILED;
         return -1;
     }
-    uint8_t sig_buf[512];
+    uint8_t sig_buf[EOS_RSA_MAX_KEY_BYTES];
     size_t sig_len = fread(sig_buf, 1, sizeof(sig_buf), fp);
     fclose(fp);
 
     /* Verify using RSA stub (in production: load public key and verify) */
-    uint8_t digest[32];
-    EosSha256 ctx;
-    eos_sha256_init(&ctx);
+    uint8_t digest[EOS_SHA256_DIGEST_SIZE];
     /* Re-hash for binary digest */
-    FILE *img = fopen(image_path, "rb");
-    if (!img) { sb->status = EOS_BOOT_FAILED; return -1; }
-    uint8_t buf[4096];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), img)) > 0)
-        eos_sha256_update(&ctx, buf, n);
-    fclose(img);
-    eos_sha256_final(&ctx, digest);
+    if (sha256_file_digest(image_path, digest) != 0) {
+        sb->status = EOS_BOOT_FAILED;
+        return -1;
+    }
 
     /* Load the public key the caller named. This previously fabricated an
      * all-zero key and never opened pubkey_path at all, so verification ran
@@ -124,17 +135,8 @@ int eos_firmware_sign(EosSignedFirmware *sf, const char *fw_path,
     strncpy(sf->output_path, output_path, sizeof(sf->output_path) - 1);
 
     /* Hash the firmware */
-    uint8_t digest[32];
-    EosSha256 ctx;
-    eos_sha256_init(&ctx);
-    FILE *fp = fopen(fw_path, "rb");
-    if (!fp) return -1;
-    uint8_t buf[4096];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), fp)) > 0)
-        eos_sha256_update(&ctx, buf, n);
-    fclose(fp);
-    eos_sha256_final(&ctx, digest);
+    uint8_t digest[EOS_SHA256_DIGEST_SIZE];
+    if (sha256_file_digest(fw_path, digest) != 0) return -1;
 
     char hex[EOS_SHA256_HEX_SIZE];
     eos_sha256_hex(digest, hex);
@@ -147,13 +149,13 @@ int eos_firmware_sign(EosSignedFirmware *sf, const char *fw_path,
     priv_key.has_private = 1;
     (void)key_path;
 
-    uint8_t sig[512];
+    uint8_t sig[EOS_RSA_MAX_KEY_BYTES];
     size_t sig_len;
     if (eos_rsa_sign_sha256(&priv_key, digest, sig, &sig_len) != 0)
         return -1;
 
     /* Write signature to output */
-    fp = fopen(output_path, "wb");
+    FILE *fp = fopen(output_path, "wb");
     if (!fp) return -1;
     fwrite(sig, 1, sig_len, fp);
     fclose(fp);
