@@ -149,6 +149,10 @@ int check_and_update(void)
 
 ### 13.6.2 Download and Apply
 
+> `eos_http_get()` is declared but not implemented and returns `-1`, so this
+> function stops there today. Until it exists, fetch the image another way and
+> pass the bytes to `eos_ota_write_chunk()`.
+
 ```c
 int perform_update(const eos_ota_source_t *source)
 {
@@ -266,6 +270,9 @@ void first_boot_check(void)
 ```
 
 ## 13.8 OTA with MQTT Trigger
+
+> `eos_mqtt_subscribe()` and `eos_mqtt_loop()` are not implemented yet and
+> return `-1`, so this trigger does not fire today.
 
 ```c
 void on_ota_command(const char *topic, const uint8_t *payload,
