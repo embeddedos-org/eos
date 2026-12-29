@@ -9,7 +9,9 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#ifndef I2C1_BASE   /* the host tests put a register block in memory here */
 #define I2C1_BASE 0x40005400UL
+#endif
 
 typedef struct {
     volatile uint32_t CR1;
@@ -31,6 +33,8 @@ typedef struct {
 #define I2C_CR1_STOP    (1U << 9)
 #define I2C_CR1_ACK     (1U << 10)
 #define I2C_CR1_SWRST   (1U << 15)
+#define I2C_CCR_FS      (1U << 15)
+#define I2C_CCR_MASK    0xFFFU
 #define I2C_SR1_SB      (1U << 0)
 #define I2C_SR1_ADDR    (1U << 1)
 #define I2C_SR1_BTF     (1U << 2)
@@ -54,6 +58,9 @@ static int i2c_wait_flag(volatile uint32_t *reg, uint32_t flag)
 
 int eos_stm32f4_i2c_init(uint32_t speed_hz)
 {
+    /* This peripheral does 100 kHz (standard mode) and 400 kHz (fast mode). */
+    if (speed_hz == 0 || speed_hz > 400000U) return -1;
+
     eos_stm32f4_rcc_enable_apb1(RCC_APB1ENR_I2C1EN);
 
     I2C1->CR1 = I2C_CR1_SWRST;
@@ -62,12 +69,24 @@ int eos_stm32f4_i2c_init(uint32_t speed_hz)
     uint32_t apb1_mhz = eos_stm32f4_rcc_get_apb1clk() / 1000000U;
     I2C1->CR2 = apb1_mhz & 0x3F;
 
-    /* Standard mode: CCR = f_APB1 / (2 * speed) */
-    uint32_t ccr = eos_stm32f4_rcc_get_apb1clk() / (2 * speed_hz);
-    if (ccr < 4) ccr = 4;
-    I2C1->CCR = ccr;
-
-    I2C1->TRISE = apb1_mhz + 1;
+    /* The divisor is rounded up, so the bus is never faster than asked. */
+    uint32_t apb1_hz = eos_stm32f4_rcc_get_apb1clk();
+    if (speed_hz <= 100000U) {
+        /* Standard mode: low and high for CCR clocks each. Rise time up to
+         * 1000 ns. */
+        uint32_t ccr = (apb1_hz + 2 * speed_hz - 1) / (2 * speed_hz);
+        if (ccr < 4) ccr = 4;
+        if (ccr > I2C_CCR_MASK) return -1;   /* slower than the divisor allows */
+        I2C1->CCR = ccr;
+        I2C1->TRISE = apb1_mhz + 1;
+    } else {
+        /* Fast mode: low for 2 * CCR clocks, high for CCR, because fast mode
+         * needs the clock low for at least 1.3 us. Rise time up to 300 ns. */
+        uint32_t ccr = (apb1_hz + 3 * speed_hz - 1) / (3 * speed_hz);
+        if (ccr < 1) ccr = 1;
+        I2C1->CCR = I2C_CCR_FS | ccr;
+        I2C1->TRISE = apb1_mhz * 300U / 1000U + 1;
+    }
     I2C1->CR1 = I2C_CR1_PE;
 
     return 0;

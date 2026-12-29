@@ -573,6 +573,12 @@ add_executable(test_exec_argv test_exec_argv.c ../cmd/eos/exec_argv.c)
 target_include_directories(test_exec_argv PRIVATE ../cmd/eos)
 add_test(NAME test_exec_argv COMMAND test_exec_argv)
 
+# --- test_stm32f4_i2c_speed: STM32F4 I2C clock settings ---
+# #includes hal/src/hal_stm32f4/hal_stm32f4_i2c.c with the I2C1 registers in
+# ordinary memory. No hardware or simulator is involved.
+add_executable(test_stm32f4_i2c_speed test_stm32f4_i2c_speed.c)
+add_test(NAME test_stm32f4_i2c_speed COMMAND test_stm32f4_i2c_speed)
+
 # --- test_posix_io: POSIX file layer flags, lseek and stat over the RAM fs ---
 # #includes services/posix/src/posix_io.c with its POSIX names renamed (it
 # defines open/read/write/... which would otherwise replace the host libc's),
