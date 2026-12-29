@@ -269,6 +269,12 @@ add_executable(test_mpu_validate test_mpu_validate.c)
 target_link_libraries(test_mpu_validate PRIVATE eos_rtos_security)
 add_test(NAME test_mpu_validate COMMAND test_mpu_validate)
 
+# --- test_stm32f4_i2c_probe: STM32F4 I2C empty write finds a device ---
+# #includes hal/src/hal_stm32f4/hal_stm32f4_i2c.c with the I2C1 registers in
+# ordinary memory. No hardware or simulator is involved.
+add_executable(test_stm32f4_i2c_probe test_stm32f4_i2c_probe.c)
+add_test(NAME test_stm32f4_i2c_probe COMMAND test_stm32f4_i2c_probe)
+
 # --- test_rtos_acl: deny rules apply to any overlapping request ---
 add_executable(test_rtos_acl test_rtos_acl.c)
 target_link_libraries(test_rtos_acl PRIVATE eos_rtos_security)
