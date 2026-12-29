@@ -12,6 +12,12 @@
 #include <sys/wait.h>
 #endif
 
+/* Exit status a POSIX shell uses when it could not run the command at all. */
+#define SHELL_EXIT_CANNOT_RUN 127
+
+/* Punctuation allowed in one shell word, besides letters and digits. */
+static const char word_punct[] = "._/+=:-";
+
 /* Reject anything a shell reads as syntax rather than as text.
  *
  * This rule was first written in services/linux/src/linux_security.c, where
@@ -77,7 +83,7 @@ int eos_shell_word_is_safe(const char *word) {
     if (word[0] == '-') return 0;
     for (p = (const unsigned char *)word; *p; p++) {
         if (isalnum(*p)) continue;
-        if (strchr("._/+=:-", (char)*p)) continue;
+        if (strchr(word_punct, (char)*p)) continue;
         return 0;
     }
     return 1;
@@ -88,6 +94,13 @@ void eos_shell_cmd_init(EosShellCmd *cmd) {
     cmd->buf[0] = '\0';
     cmd->len = 0;
     cmd->fault = 0;
+}
+
+/* Log why a value was refused and mark the command faulty. */
+static void refuse(EosShellCmd *cmd, const char *why, const char *value) {
+    EOS_ERROR("refusing a shell argument that is %s: %s",
+              why, value ? value : "(null)");
+    cmd->fault = 1;
 }
 
 /* Append raw bytes; on a miss mark the command faulty and leave it as it was,
@@ -105,7 +118,11 @@ static void append_raw(EosShellCmd *cmd, const char *s) {
 }
 
 void eos_shell_cmd_text(EosShellCmd *cmd, const char *text) {
-    if (!cmd || !text) { if (cmd) cmd->fault = 1; return; }
+    if (!cmd) return;
+    if (!text) {
+        cmd->fault = 1;
+        return;
+    }
     append_raw(cmd, text);
 }
 
@@ -119,9 +136,7 @@ void eos_shell_cmd_int(EosShellCmd *cmd, int value) {
 void eos_shell_cmd_arg(EosShellCmd *cmd, const char *arg) {
     if (!cmd) return;
     if (!eos_shell_arg_is_safe(arg)) {
-        EOS_ERROR("refusing a shell argument that is not one quoted value: %s",
-                  arg ? arg : "(null)");
-        cmd->fault = 1;
+        refuse(cmd, "not one quoted value", arg);
         return;
     }
     /* The quotes and the value land together or not at all, so a value that
@@ -138,9 +153,7 @@ void eos_shell_cmd_arg(EosShellCmd *cmd, const char *arg) {
 void eos_shell_cmd_word(EosShellCmd *cmd, const char *word) {
     if (!cmd) return;
     if (!eos_shell_word_is_safe(word)) {
-        EOS_ERROR("refusing a shell argument that is not one word: %s",
-                  word ? word : "(null)");
-        cmd->fault = 1;
+        refuse(cmd, "not one word", word);
         return;
     }
     append_raw(cmd, word);
@@ -148,13 +161,14 @@ void eos_shell_cmd_word(EosShellCmd *cmd, const char *word) {
 
 EosResult eos_shell_cmd_run(EosShellCmd *cmd, const char *what) {
     int rc;
+    const char *label = what ? what : "shell command";
     if (!cmd) return EOS_ERR_INVALID;
     if (cmd->fault) {
         EOS_ERROR("%s: command refused; an argument was unsafe or the line did not fit",
-                  what ? what : "shell command");
+                  label);
         return EOS_ERR_INVALID;
     }
-    EOS_INFO("%s: %s", what ? what : "shell command", cmd->buf);
+    EOS_INFO("%s: %s", label, cmd->buf);
     rc = system(cmd->buf);
     /* "The build failed" and "nothing ran at all" are different problems
      * for whoever reads the log: -1 is a shell that could not be started
@@ -162,13 +176,12 @@ EosResult eos_shell_cmd_run(EosShellCmd *cmd, const char *what) {
      * shell exits 127 when it could not run the command it was given.
      * Both are the environment, not the build. */
     if (rc == -1) {
-        EOS_ERROR("%s: could not run a shell at all", what ? what : "shell command");
+        EOS_ERROR("%s: could not run a shell at all", label);
         return EOS_ERR_SYSTEM;
     }
 #ifndef _WIN32
-    if (WIFEXITED(rc) && WEXITSTATUS(rc) == 127) {
-        EOS_ERROR("%s: the shell could not run the command (exit 127)",
-                  what ? what : "shell command");
+    if (WIFEXITED(rc) && WEXITSTATUS(rc) == SHELL_EXIT_CANNOT_RUN) {
+        EOS_ERROR("%s: the shell could not run the command (exit 127)", label);
         return EOS_ERR_SYSTEM;
     }
 #endif
