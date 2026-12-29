@@ -72,7 +72,7 @@ Product profile headers map to compile-time `#define` flags:
 | `EOS_ENABLE_UART` | `hal/uart.c` | UART driver |
 | `EOS_ENABLE_WIFI` | `drivers/wifi/` | WiFi stack |
 | `EOS_ENABLE_BLE` | `drivers/ble/` | BLE stack |
-| `EOS_ENABLE_NET` | `net/src/net.c` | TCP/IP, MQTT, HTTP, mDNS |
+| `EOS_ENABLE_NET` | `net/src/net.c`, plus `net/src/net_posix.c` on UNIX | `eos_net`: sockets, DNS and MQTT connect on UNIX; HTTP and mDNS return -1 |
 | `EOS_ENABLE_CRYPTO` | `services/crypto/` | AES, SHA, RSA, ECC |
 | `EOS_ENABLE_OTA` | `services/ota/` | Over-the-air update |
 | `EOS_ENABLE_SENSOR` | `services/sensor/` | Sensor framework |
@@ -598,7 +598,7 @@ arm-none-eabi-size build-*/eos-firmware.elf
 |-------|-------|-----|
 | `EOS_PRODUCT_NAME undefined` | Missing `-DEOS_PRODUCT=` | Add CMake flag |
 | Module compiles but shouldn't | Product profile enables it | Remove the `EOS_ENABLE_*` line |
-| Linker error: undefined `eos_mqtt_*` | `EOS_ENABLE_NET` is 0 | Enable NET in profile or add `-DEOS_ENABLE_NET=ON` |
+| Linker error: undefined `eos_mqtt_*` | `EOS_ENABLE_NET` is 0 | Enable NET in the product profile, or configure with `-DCMAKE_C_FLAGS=-DEOS_ENABLE_NET=1` |
 | Flash overflow | Too many features | Strip features or switch to MinSizeRel |
 | Board not found | YAML file missing | Create `boards/<name>.yaml` |
 | Wrong clock speed | Board YAML `clock_hz` incorrect | Update YAML and rebuild |
