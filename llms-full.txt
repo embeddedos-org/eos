@@ -1994,6 +1994,21 @@ The customer can then:
 
 This guide provides a production security checklist for deploying EoS on embedded targets. Every item should be verified before shipping a production firmware image.
 
+> **What EoS provides today.** This guide describes a target state. Many names
+> in the examples are placeholders for code you have to write or bring; they
+> are not in this repository, and defining the macros changes nothing.
+>
+> | Section | In this repository | Placeholder |
+> |---|---|---|
+> | 1. Debug UART | `eos_log_set_level()`, `eos_log_set_output()` | `EOS_ENABLE_DEBUG_UART`, `EOS_ENABLE_CONSOLE`, `EOS_LOG_LEVEL` |
+> | 2. MPU | `eos_mpu_*()` in `services/rtos` build and check a region table; nothing loads it into the hardware | `EOS_ENABLE_MPU` |
+> | 7. ACLs | `eos_acl_*()` in `services/security`, `eos_rtos_acl_*()` in `services/rtos` | `EOS_PERM_*`, `eos_service_set_permissions()` |
+> | 8. Network | no TLS or DTLS | `EOS_TLS_*` |
+> | 9. Signing | package signatures in `services/pkg`; firmware is verified by [eBoot](https://github.com/embeddedos-org/eBoot) | `eos-sign`, `eos-ota-pack`, `eos_image_verify()`, `eos_boot_panic()` |
+> | 10. JTAG/SWD | nothing; use the option bytes or fuses of your chip | `EOS_PRODUCTION_BUILD`, `eos_hal_disable_debug_port()` |
+> | 11. Key storage | no secure element driver | `eos_secure_*()`, `eos_hal_random()` |
+> | 12. Integrity | `eos_crc32()`; a canary word at the bottom of each task stack; `eos_wdt_*()` with `EOS_ENABLE_WDT` | `eos_integrity_check_flash()`, `eos_task_stack_remaining()`, `eos_log_error()`, `eos_system_reset()`, `EOS_ENABLE_WATCHDOG`, `EOS_WATCHDOG_TIMEOUT_MS` |
+
 ---
 
 ## 1. Disable Debug UART in Production Builds
@@ -2007,7 +2022,7 @@ Debug UART output can leak sensitive runtime information (memory addresses, cryp
 #define EOS_LOG_LEVEL           EOS_LOG_NONE
 ```
 
-- Ensure `EOS_ENABLE_DEBUG_UART` is `0` in all production product profiles (`products/*.yaml`).
+- Ensure `EOS_ENABLE_DEBUG_UART` is `0` in all production product profiles (`products/*.h`).
 - Verify no serial output is present on UART pins during boot and runtime.
 
 ---
@@ -2021,11 +2036,11 @@ The Memory Protection Unit (MPU) enforces access permissions on memory regions, 
 ```
 
 Configuration checklist:
-- [x] Flash region: read-only, executable
-- [x] RAM data region: read-write, non-executable (XN)
-- [x] Peripheral region: read-write, non-executable, non-cacheable
-- [x] Stack guard region: no-access (triggers fault on overflow)
-- [x] Kernel memory: privileged-access only
+- [ ] Flash region: read-only, executable
+- [ ] RAM data region: read-write, non-executable (XN)
+- [ ] Peripheral region: read-write, non-executable, non-cacheable
+- [ ] Stack guard region: no-access (triggers fault on overflow)
+- [ ] Kernel memory: privileged-access only
 
 ---
 
