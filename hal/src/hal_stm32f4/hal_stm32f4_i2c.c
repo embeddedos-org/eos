@@ -9,7 +9,9 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#ifndef I2C1_BASE   /* the host tests put a register block in memory here */
 #define I2C1_BASE 0x40005400UL
+#endif
 
 typedef struct {
     volatile uint32_t CR1;
@@ -36,6 +38,7 @@ typedef struct {
 #define I2C_SR1_BTF     (1U << 2)
 #define I2C_SR1_RXNE    (1U << 6)
 #define I2C_SR1_TXE     (1U << 7)
+#define I2C_SR1_AF      (1U << 10)
 
 extern void eos_stm32f4_rcc_enable_apb1(uint32_t periph_mask);
 extern uint32_t eos_stm32f4_rcc_get_apb1clk(void);
@@ -50,6 +53,24 @@ static int i2c_wait_flag(volatile uint32_t *reg, uint32_t flag)
         if (--timeout == 0) return -1;
     }
     return 0;
+}
+
+/* The START condition never went out: withdraw the request. */
+static int i2c_no_start(void)
+{
+    I2C1->CR1 &= ~I2C_CR1_START;
+    return -1;
+}
+
+/* A transfer failed after START. Nothing else ends it: without a STOP the
+ * driver keeps the bus and every later START times out. The "no acknowledge"
+ * flag stays set until software clears it. Writing 1 to the other bits of SR1
+ * leaves them alone. */
+static int i2c_fail(void)
+{
+    I2C1->CR1 = (I2C1->CR1 & ~I2C_CR1_ACK) | I2C_CR1_STOP;
+    I2C1->SR1 = ~I2C_SR1_AF;
+    return -1;
 }
 
 int eos_stm32f4_i2c_init(uint32_t speed_hz)
@@ -76,18 +97,18 @@ int eos_stm32f4_i2c_init(uint32_t speed_hz)
 int eos_stm32f4_i2c_write(uint8_t addr, const uint8_t *data, size_t len)
 {
     I2C1->CR1 |= I2C_CR1_START;
-    if (i2c_wait_flag(&I2C1->SR1, I2C_SR1_SB) != 0) return -1;
+    if (i2c_wait_flag(&I2C1->SR1, I2C_SR1_SB) != 0) return i2c_no_start();
 
     I2C1->DR = (addr << 1) | 0;
-    if (i2c_wait_flag(&I2C1->SR1, I2C_SR1_ADDR) != 0) return -1;
+    if (i2c_wait_flag(&I2C1->SR1, I2C_SR1_ADDR) != 0) return i2c_fail();
     (void)I2C1->SR2;
 
     for (size_t i = 0; i < len; i++) {
-        if (i2c_wait_flag(&I2C1->SR1, I2C_SR1_TXE) != 0) return -1;
+        if (i2c_wait_flag(&I2C1->SR1, I2C_SR1_TXE) != 0) return i2c_fail();
         I2C1->DR = data[i];
     }
 
-    if (i2c_wait_flag(&I2C1->SR1, I2C_SR1_BTF) != 0) return -1;
+    if (i2c_wait_flag(&I2C1->SR1, I2C_SR1_BTF) != 0) return i2c_fail();
     I2C1->CR1 |= I2C_CR1_STOP;
 
     return (int)len;
@@ -98,10 +119,10 @@ int eos_stm32f4_i2c_read(uint8_t addr, uint8_t *buf, size_t len)
     if (len == 0) return 0;
 
     I2C1->CR1 |= I2C_CR1_ACK | I2C_CR1_START;
-    if (i2c_wait_flag(&I2C1->SR1, I2C_SR1_SB) != 0) return -1;
+    if (i2c_wait_flag(&I2C1->SR1, I2C_SR1_SB) != 0) return i2c_no_start();
 
     I2C1->DR = (addr << 1) | 1;
-    if (i2c_wait_flag(&I2C1->SR1, I2C_SR1_ADDR) != 0) return -1;
+    if (i2c_wait_flag(&I2C1->SR1, I2C_SR1_ADDR) != 0) return i2c_fail();
     (void)I2C1->SR2;
 
     for (size_t i = 0; i < len; i++) {
@@ -109,7 +130,10 @@ int eos_stm32f4_i2c_read(uint8_t addr, uint8_t *buf, size_t len)
             I2C1->CR1 &= ~I2C_CR1_ACK;
             I2C1->CR1 |= I2C_CR1_STOP;
         }
-        if (i2c_wait_flag(&I2C1->SR1, I2C_SR1_RXNE) != 0) return -1;
+        if (i2c_wait_flag(&I2C1->SR1, I2C_SR1_RXNE) != 0) {
+            /* For the last byte the STOP has been asked for already. */
+            return (i == len - 1) ? -1 : i2c_fail();
+        }
         buf[i] = (uint8_t)I2C1->DR;
     }
 
