@@ -211,6 +211,35 @@ static int find_next_task(void)
 }
 
 /**
+ * @brief Make task @p i this CPU's current task.
+ *
+ * Also points the assembly-facing stack-pointer slot(s) at its control
+ * block, so the next PendSV saves its PSP there.
+ */
+static void make_current(int i)
+{
+    g_current = i;
+    g_tasks[i].state = EOS_TASK_RUNNING;
+    g_tasks[i].run_count++;
+    g_current_sp = &g_tasks[i].stack_ptr;
+#if EOS_SMP_CORES == 1
+    g_next_sp = g_current_sp;
+#endif
+}
+
+/**
+ * @brief Make the first task this CPU runs current, at kernel start.
+ */
+static void select_first_task(void)
+{
+    uint32_t crit = eos_port_enter_critical();
+    int first = find_next_task();
+    if (first < 0) first = THIS_CPU();  /* Fall back to this CPU's idle */
+    make_current(first);
+    eos_port_exit_critical(crit);
+}
+
+/**
  * @brief Called by PendSV to select the next task.
  *
  * Updates g_current_sp and g_next_sp for the assembly handler.
@@ -257,13 +286,8 @@ void eos_schedule(void)
      * Point both assembly-facing slots at the task that is now current, so
      * the next PendSV saves that task's PSP into its own control block.
      */
-    g_current = next;
-    g_tasks[next].state = EOS_TASK_RUNNING;
-    g_tasks[next].run_count++;
-    g_current_sp = &g_tasks[next].stack_ptr;
-#if EOS_SMP_CORES == 1
-    g_next_sp = g_current_sp;
-#else
+    make_current(next);
+#if EOS_SMP_CORES > 1
     /* A task this CPU just let go of while it is still READY may be what
      * another CPU should run; until now no CPU could take it (it was still
      * executing here), so tell the others to look again. */
@@ -384,18 +408,7 @@ void eos_kernel_start(void)
     g_running = 1;
 
     /* Find highest-priority task to start */
-    uint32_t crit = eos_port_enter_critical();
-    int first = find_next_task();
-    if (first < 0) first = THIS_CPU();  /* Fall back to this CPU's idle */
-
-    g_current = first;
-    g_tasks[first].state = EOS_TASK_RUNNING;
-    g_tasks[first].run_count++;
-    g_current_sp = &g_tasks[first].stack_ptr;
-#if EOS_SMP_CORES == 1
-    g_next_sp = g_current_sp;
-#endif
-    eos_port_exit_critical(crit);
+    select_first_task();
 
 #if EOS_SMP_CORES > 1
     eos_port_start_secondary_cpus();
@@ -411,14 +424,7 @@ void eos_kernel_start(void)
 #if EOS_SMP_CORES > 1
 void eos_kernel_start_secondary(void)
 {
-    uint32_t crit = eos_port_enter_critical();
-    int first = find_next_task();
-    if (first < 0) first = THIS_CPU();
-    g_current = first;
-    g_tasks[first].state = EOS_TASK_RUNNING;
-    g_tasks[first].run_count++;
-    g_current_sp = &g_tasks[first].stack_ptr;
-    eos_port_exit_critical(crit);
+    select_first_task();
     eos_port_start_first_task();
     while (1) {}
 }
