@@ -6,8 +6,21 @@
  * @file net.h
  * @brief EoS Networking Abstraction
  *
- * Transport-agnostic socket API, HTTP client, MQTT client, and mDNS.
- * Works over WiFi, Ethernet, BLE, or cellular transports.
+ * Declares a socket API, an HTTP client, an MQTT client and mDNS. Not all of
+ * it is implemented:
+ *
+ * | Part                                      | UNIX host     | Elsewhere  |
+ * |-------------------------------------------|---------------|------------|
+ * | Socket connect, accept, send, recv        | POSIX sockets | fails (-1) |
+ * | eos_net_resolve()                         | implemented   | fails (-1) |
+ * | eos_mqtt_connect(), eos_mqtt_disconnect() | implemented   | fails (-1) |
+ * | Other eos_mqtt_*() calls                  | fails (-1)    | fails (-1) |
+ * | eos_http_get(), eos_http_post()           | fails (-1)    | fails (-1) |
+ * | eos_mdns_*()                              | fails (-1)    | fails (-1) |
+ *
+ * "Elsewhere" is a target with no socket backend; lwIP is the recorded choice
+ * there (docs/adr/ADR-014-tcpip-via-lwip.md). There is no TLS: every
+ * connection, including MQTT credentials, is sent in clear text.
  */
 
 #ifndef EOS_NET_H
@@ -65,7 +78,7 @@ int  eos_net_close(eos_socket_t sock);
 int  eos_net_resolve(const char *hostname, uint32_t *ip);
 
 /* ============================================================
- * HTTP Client
+ * HTTP Client (not implemented: get and post return -1)
  * ============================================================ */
 
 typedef struct {
@@ -111,7 +124,7 @@ int  eos_mqtt_unsubscribe(eos_mqtt_handle_t handle, const char *topic);
 int  eos_mqtt_loop(eos_mqtt_handle_t handle, uint32_t timeout_ms);
 
 /* ============================================================
- * mDNS
+ * mDNS (not implemented: init, register and resolve return -1)
  * ============================================================ */
 
 int eos_mdns_init(void);
