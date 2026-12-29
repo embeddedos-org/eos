@@ -48,9 +48,9 @@
 | 38 | `eos_queue_send()`                | `eos/kernel.h`    | Send message to queue                    |
 | 39 | `eos_queue_receive()`             | `eos/kernel.h`    | Receive message from queue               |
 | 40 | `eos_queue_is_empty()`            | `eos/kernel.h`    | Check if queue is empty                  |
-| 41 | `eos_crypto_sha256()`             | `eos/crypto.h`    | Compute SHA-256 hash                     |
-| 42 | `eos_crypto_aes_encrypt()`        | `eos/crypto.h`    | AES-256 encryption                       |
-| 43 | `eos_crypto_aes_decrypt()`        | `eos/crypto.h`    | AES-256 decryption                       |
+| 41 | `eos_sha256_data()`               | `eos/crypto.h`    | SHA-256 of a buffer, as a hex string     |
+| 42 | `eos_aes_cbc_encrypt()`           | `eos/crypto.h`    | AES-CBC encryption (after `eos_aes_init()`) |
+| 43 | `eos_aes_cbc_decrypt()`           | `eos/crypto.h`    | AES-CBC decryption (after `eos_aes_init()`) |
 | 44 | `eos_net_socket_create()`         | `eos/net.h`       | Create a network socket                  |
 | 45 | `eos_net_connect()`               | `eos/net.h`       | Connect socket to remote                 |
 | 46 | `eos_net_send()`                  | `eos/net.h`       | Send data over socket                    |
