@@ -115,6 +115,11 @@ add_executable(test_log test_log.c)
 target_link_libraries(test_log PRIVATE eos_core)
 add_test(NAME test_log COMMAND test_log)
 
+# --- test_log_module_level: per-module levels and their fallback ---
+add_executable(test_log_module_level test_log_module_level.c)
+target_link_libraries(test_log_module_level PRIVATE eos_core)
+add_test(NAME test_log_module_level COMMAND test_log_module_level)
+
 # --- test_graph: Dependency graph ---
 add_executable(test_graph test_graph.c)
 target_link_libraries(test_graph PRIVATE eos_core)
