@@ -190,7 +190,7 @@ All safety work products shall be managed under version control with the followi
 - **Traceability:** Bidirectional traceability from safety goals → requirements → design → code → tests
 - **Tool support:** Git for version control; issue tracker for change requests and findings
 
-See also: [../../docs/contributing.md](../../contributing.md) for general development workflow.
+See also: [../../docs/contributing.md](../../../../CONTRIBUTING.md) for general development workflow.
 
 ## 11. Document Cross-References
 
