@@ -69,10 +69,20 @@ static inline bool eos_gps_coord_from_nmea(double raw, double max_raw,
  * @param max_raw 9000.0 for latitude, 18000.0 for longitude.
  * @param degrees Unsigned decimal degrees, unchanged on failure.
  * @return true for a complete coordinate in range.
+ *
+ * @code
+ * #include <eos/gps_data.h>
+ * int main(void) {
+ *     double latitude;
+ *     bool ok = eos_gps_parse_coord("1230.000", 9000.0, &latitude);
+ *     return ok && latitude == 12.5 ? 0 : 1;
+ * }
+ * @endcode
  */
 static inline bool eos_gps_parse_coord(const char *field, double max_raw,
                                        double *degrees) {
     if (!field || !degrees || *field < '0' || *field > '9') return false;
+    if (max_raw != 9000.0 && max_raw != 18000.0) return false;
 
     double raw = 0.0;
     do {
@@ -80,18 +90,31 @@ static inline bool eos_gps_parse_coord(const char *field, double max_raw,
         if (raw > max_raw) return false;
     } while (*field >= '0' && *field <= '9');
 
+    /* Validate whole minutes first. Rounding 1299.999... to 1300
+     * would turn 99 invalid minutes into a valid 13-degree fix. */
+    double whole_degrees;
+    if (!eos_gps_coord_from_nmea(raw, max_raw, &whole_degrees)) return false;
+
+    double fraction = 0.0;
     if (*field == '.') {
-        ++field;
-        if (*field < '0' || *field > '9') return false;
-        double place = 0.1;
-        do {
+        const char *start = ++field;
+        while (*field >= '0' && *field <= '9') {
             /* Do not let a tiny fraction round back to 90 or 180 degrees. */
             if (raw == max_raw && *field != '0') return false;
-            raw += (*field++ - '0') * place;
-            place *= 0.1;
-        } while (*field >= '0' && *field <= '9');
+            ++field;
+        }
+        if (field == start || *field != '\0') return false;
+        /* Fold the digits from right to left, keeping the fraction in [0, 1]. */
+        const char *p = field;
+        while (p != start) {
+            --p;
+            fraction = ((*p - '0') + fraction) * 0.1;
+        }
+    } else if (*field != '\0') {
+        return false;
     }
-    return *field == '\0' && eos_gps_coord_from_nmea(raw, max_raw, degrees);
+    *degrees = whole_degrees + fraction / 60.0;
+    return true;
 }
 
 #ifdef __cplusplus

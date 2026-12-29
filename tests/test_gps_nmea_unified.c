@@ -153,6 +153,8 @@ static void test_coordinate_tokens(void) {
          "$GPRMC,092750,A,3746.494,N,1e3,W,1.5,0.0,270526,,,A*2D"},
         {"$GPGGA,092750,9000.0000000000001,N,12225.164,W,1,08,0.9,10.0,M,0.0,M,,*54",
          "$GPRMC,092750,A,3746.494,N,18000.0000000000001,W,1.5,0.0,270526,,,A*6C"},
+        {"$GPGGA,092750,1299.9999999999999,N,12225.164,W,1,08,0.9,10.0,M,0.0,M,,*56",
+         "$GPRMC,092750,A,3746.494,N,01299.9999999999999,W,1.5,0.0,270526,,,A*6E"},
     };
     eos_gps_data_t data = {0};
     data.latitude = 12.5;
@@ -174,6 +176,16 @@ static void test_coordinate_tokens(void) {
     assert(eos_gps_parse_gprmc(
         "$GPRMC,092750,A,9000,N,18000,W,1.5,0.0,270526,,,A*6B", &data) == 0);
     assert(data.fix_valid && data.latitude == 90.0 && data.longitude == -180.0);
+    /* 59.999... minutes is valid even if the result rounds to 13 degrees. */
+    assert(eos_gps_parse_gga(
+        "$GPGGA,092750,1259.9999999999999,N,12225.000,W,1,08,0.9,10.0,M,0.0,M,,*59", &data) == 0);
+    assert(data.fix_valid && data.latitude > 12.999999 && data.latitude <= 13.0);
+    assert(eos_gps_parse_gprmc(
+        "$GPRMC,092750,A,3746.494,N,01259.9999999999999,W,1.5,0.0,270526,,,A*62", &data) == 0);
+    assert(data.fix_valid && data.longitude < -12.999999 && data.longitude >= -13.0);
+    assert(eos_gps_parse_gga(
+        "$GPGGA,092750,4859.9999999999995,N,12225.000,W,1,08,0.9,10.0,M,0.0,M,,*5A", &data) == 0);
+    assert(data.fix_valid && data.latitude > 48.999999 && data.latitude <= 49.0);
     printf("[PASS] gps requires complete numeric coordinate fields\n");
 }
 
