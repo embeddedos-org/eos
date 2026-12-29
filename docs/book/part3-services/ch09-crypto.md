@@ -259,9 +259,11 @@ typedef struct {
 EosRsaKey key;
 /* ... load key from keystore ... */
 
-uint8_t hash[32];
-eos_sha256_data(firmware, fw_len, NULL);
-/* compute raw digest into hash[] */
+uint8_t hash[EOS_SHA256_DIGEST_SIZE];
+EosSha256 sha;
+eos_sha256_init(&sha);
+eos_sha256_update(&sha, firmware, fw_len);
+eos_sha256_final(&sha, hash);
 
 uint8_t sig[512];
 size_t sig_len = sizeof(sig);
