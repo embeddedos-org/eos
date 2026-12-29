@@ -279,11 +279,11 @@ EoS uses six stable layer types for configuration management:
 | Layer | Purpose | Example |
 |-------|---------|---------|
 | **Core** | Default build rules, package schemas | Always included |
-| **BSP** | Board-specific: kernel, bootloader, device tree | boards/stm32h7/ |
-| **Distro** | Package selection, init system, users | layers/minimal/ |
-| **Vendor** | SDK integrations, proprietary components | layers/nordic/ |
-| **Product** | Final config, branding, release images | products/robot.h |
-| **RTOS** | RTOS kernel config, middleware, scheduler | layers/freertos/ |
+| **BSP** | Board-specific: kernel, bootloader, device tree | layers/bsp/stm32h7/ |
+| **Distro** | Package selection, init system, users | layers/distro/minimal/ |
+| **Vendor** | SDK integrations, proprietary components | None in the tree yet |
+| **Product** | Final config, branding, release images | layers/product/demo/ |
+| **RTOS** | RTOS kernel config, middleware, scheduler | layers/rtos/freertos/ |
 
 Layers are stacked in eos.yaml:
 
@@ -292,7 +292,7 @@ layers:
   - layers/core
   - layers/bsp/stm32h7
   - layers/distro/minimal
-  - layers/vendor/nordic
+  - layers/rtos/freertos
 `
 
 ## 3.7 Three Independent Graphs
