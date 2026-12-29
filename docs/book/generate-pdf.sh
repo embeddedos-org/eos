@@ -84,12 +84,15 @@ if pandoc --template=eisvogel -o /dev/null /dev/null 2>/dev/null; then
   echo "Using Eisvogel template"
 fi
 
+# The chapters are in part folders and name their images as ../images/x.png,
+# which is right for GitHub and mdBook. Pandoc looks from the resource path, so
+# give it one of those folders as well.
 pandoc \
   "${EXISTING[@]}" \
   -o "$OUTPUT" \
   --pdf-engine=xelatex \
   --from=markdown+smart+implicit_figures \
-  --resource-path="$BOOK_DIR" \
+  --resource-path="$BOOK_DIR:$BOOK_DIR/part1-foundations" \
   $TEMPLATE_ARGS \
   $COVER_ARGS \
   $CITE_ARGS \

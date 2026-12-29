@@ -7,7 +7,7 @@
 ## 1.1 What Is EmbeddedOS?
 
 
-![Figure: The Complete EmbeddedOS Ecosystem — 15 products spanning bootloader to browser](images/ecosystem-map.png)
+![Figure: The Complete EmbeddedOS Ecosystem — 15 products spanning bootloader to browser](../images/ecosystem-map.png)
 
 EmbeddedOS (EoS) is a **universal embedded operating system framework** designed to let
 engineers write hardware-independent firmware that compiles and runs on any target — from
