@@ -596,6 +596,12 @@ if(UNIX)
     add_test(NAME test_posix_io COMMAND test_posix_io)
 endif()
 
+# --- test_stm32f4_adc_sample: STM32F4 ADC sample time per channel ---
+# #includes hal/src/hal_stm32f4/hal_stm32f4_adc.c with the ADC registers in
+# ordinary memory. No hardware or simulator is involved.
+add_executable(test_stm32f4_adc_sample test_stm32f4_adc_sample.c)
+add_test(NAME test_stm32f4_adc_sample COMMAND test_stm32f4_adc_sample)
+
 # --- test_posix_time: 64-bit time (T64 slice 1, #269) — RTC conversion past
 # the 2038 and 2106 boundaries and the widened EoS timespec, with the tick
 # stubbed. #includes services/posix/src/posix_time.c with its POSIX names
