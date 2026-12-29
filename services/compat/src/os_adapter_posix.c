@@ -29,7 +29,8 @@
  *     needs privileges the process usually lacks, and silently running
  *     SCHED_OTHER while reporting success would be worse than saying so.
  *   - `stack_size` is honoured through pthread_attr_setstacksize, clamped up to
- *     PTHREAD_STACK_MIN.
+ *     PTHREAD_STACK_MIN and rounded up to a whole page. Creating the task fails
+ *     if the host still refuses the size.
  */
 
 #include "eos/os_adapter.h"
@@ -334,15 +335,26 @@ static int posix_task_create(const char *name, eos_osa_task_func_t entry, void *
 
     pthread_attr_t attr;
     pthread_attr_init(&attr);
+    int rc = 0;
     if (stack_size > 0) {
         size_t want = stack_size;
         if (want < (size_t)PTHREAD_STACK_MIN) {
             want = (size_t)PTHREAD_STACK_MIN;
         }
-        pthread_attr_setstacksize(&attr, want);
+        /* POSIX lets a host refuse a size that is not a multiple of the page
+         * size, and Darwin does. The task then ran on the default stack, which
+         * can be smaller than the one asked for. */
+        const long page = sysconf(_SC_PAGESIZE);
+        if (page > 0 && want % (size_t)page != 0u) {
+            const size_t pad = (size_t)page - want % (size_t)page;
+            if (want <= SIZE_MAX - pad) want += pad;
+        }
+        rc = pthread_attr_setstacksize(&attr, want);
     }
 
-    const int rc = pthread_create(&t->thread, &attr, task_trampoline, t);
+    if (rc == 0) {
+        rc = pthread_create(&t->thread, &attr, task_trampoline, t);
+    }
     pthread_attr_destroy(&attr);
 
     if (rc != 0) {
