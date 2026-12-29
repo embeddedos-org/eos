@@ -5,6 +5,7 @@
 #include "eos/linux_security.h"
 #include "eos/log.h"
 #include "eos/shell_cmd.h"
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -543,13 +544,20 @@ int eos_busybox_set_version(EosBusybox *bb, const char *version) {
 
 int eos_busybox_add_applet(EosBusybox *bb, const char *applet) {
     if (bb->applet_count >= EOS_BUSYBOX_MAX_APPLETS) return -1;
-    strncpy(bb->applets[bb->applet_count], applet, 63);
+    strncpy(bb->applets[bb->applet_count], applet, sizeof(bb->applets[0]) - 1);
     bb->applet_count++;
     return 0;
 }
 
+/* Add each applet in turn. One that does not fit is skipped, as
+ * eos_busybox_add_applet() refuses it, and the rest are still tried. */
+static void add_applets(EosBusybox *bb, const char *const *applets, size_t count) {
+    for (size_t i = 0; i < count; i++)
+        eos_busybox_add_applet(bb, applets[i]);
+}
+
 int eos_busybox_add_minimal_set(EosBusybox *bb) {
-    const char *applets[] = {
+    static const char *const applets[] = {
         "sh", "ash", "init", "mount", "umount", "ls", "cat", "echo",
         "cp", "mv", "rm", "mkdir", "rmdir", "ln", "chmod", "chown",
         "grep", "sed", "awk", "find", "xargs", "ps", "kill", "sleep",
@@ -558,22 +566,42 @@ int eos_busybox_add_minimal_set(EosBusybox *bb) {
         "ifconfig", "route", "ping", "vi", "head", "tail", "wc",
         "sort", "uniq", "tr", "cut", "tee", "test", "true", "false"
     };
-    for (size_t i = 0; i < sizeof(applets) / sizeof(applets[0]); i++)
-        eos_busybox_add_applet(bb, applets[i]);
+    add_applets(bb, applets, sizeof(applets) / sizeof(applets[0]));
     return 0;
 }
 
 int eos_busybox_add_network_set(EosBusybox *bb) {
-    const char *applets[] = {
+    static const char *const applets[] = {
         "wget", "nc", "telnet", "ftpget", "ftpput",
         "httpd", "udhcpc", "udhcpd", "ntpd", "ip",
         "arp", "traceroute", "nslookup", "brctl",
         "iptables", "netstat", "ss"
     };
-    for (size_t i = 0; i < sizeof(applets) / sizeof(applets[0]); i++)
-        eos_busybox_add_applet(bb, applets[i]);
+    add_applets(bb, applets, sizeof(applets) / sizeof(applets[0]));
     return 0;
 }
+
+#ifndef _WIN32
+/* Append a formatted segment to cmd, whose first *len bytes are already
+ * written. A segment that does not fit fails the command (-1) rather than
+ * leaving a cut one to run.
+ *
+ * *len only ever grows by what was actually written. The code this replaced
+ * once accumulated snprintf's *would-be* length, so a truncating segment
+ * pushed it past cmd_sz: cmd + offset out of bounds and cmd_sz - offset
+ * underflowing to a huge size_t. Unreachable at the current field widths
+ * (512 + 128 + 128 against 2048) and nothing ties the two together, so it is
+ * checked rather than reasoned about. */
+static int cmd_append(char *cmd, size_t cmd_sz, size_t *len, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(cmd + *len, cmd_sz - *len, fmt, ap);
+    va_end(ap);
+    if (n < 0 || (size_t)n >= cmd_sz - *len) return -1;
+    *len += (size_t)n;
+    return 0;
+}
+#endif
 
 int eos_busybox_configure(EosBusybox *bb) {
     if (!bb) return -1;
@@ -593,26 +621,17 @@ int eos_busybox_configure(EosBusybox *bb) {
     if (!is_path_safe(bb->source_dir)) return -1;
 #ifndef _WIN32
     char cmd[2048];
-    int n;
-    /* offset accumulated snprintf's *would-be* length, so a truncating
-     * segment pushed it past sizeof(cmd): cmd + offset out of bounds and
-     * sizeof(cmd) - offset underflowing to a huge size_t. Unreachable at the
-     * current field widths (512 + 128 + 128 against 2048) and nothing ties
-     * the two together, so it is checked rather than reasoned about. */
-    int offset = snprintf(cmd, sizeof(cmd), "make -C \"%s\" %s",
-                          bb->source_dir, bb->defconfig);
-    if (offset < 0 || (size_t)offset >= sizeof(cmd)) return -1;
-    if (bb->cross_compile[0]) {
-        n = snprintf(cmd + offset, sizeof(cmd) - (size_t)offset,
-                     " CROSS_COMPILE=%s", bb->cross_compile);
-        if (n < 0 || (size_t)n >= sizeof(cmd) - (size_t)offset) return -1;
-        offset += n;
-    }
-    if (bb->use_static) {
-        n = snprintf(cmd + offset, sizeof(cmd) - (size_t)offset,
-                     " CONFIG_STATIC=y");
-        if (n < 0 || (size_t)n >= sizeof(cmd) - (size_t)offset) return -1;
-    }
+    size_t len = 0;
+    if (cmd_append(cmd, sizeof(cmd), &len, "make -C \"%s\" %s",
+                   bb->source_dir, bb->defconfig) != 0)
+        return -1;
+    if (bb->cross_compile[0] &&
+        cmd_append(cmd, sizeof(cmd), &len, " CROSS_COMPILE=%s",
+                   bb->cross_compile) != 0)
+        return -1;
+    if (bb->use_static &&
+        cmd_append(cmd, sizeof(cmd), &len, " CONFIG_STATIC=y") != 0)
+        return -1;
     return system(cmd) == 0 ? 0 : -1;
 #else
     (void)bb;
@@ -624,14 +643,14 @@ int eos_busybox_build(EosBusybox *bb) {
     if (!is_path_safe(bb->source_dir) || !is_word_safe(bb->cross_compile)) return -1;
 #ifndef _WIN32
     char cmd[2048];
-    /* Same accumulate-the-would-be-length hazard as configure(). */
-    int offset = snprintf(cmd, sizeof(cmd), "make -C \"%s\" -j4", bb->source_dir);
-    if (offset < 0 || (size_t)offset >= sizeof(cmd)) return -1;
-    if (bb->cross_compile[0]) {
-        int n = snprintf(cmd + offset, sizeof(cmd) - (size_t)offset,
-                         " CROSS_COMPILE=%s", bb->cross_compile);
-        if (n < 0 || (size_t)n >= sizeof(cmd) - (size_t)offset) return -1;
-    }
+    size_t len = 0;
+    if (cmd_append(cmd, sizeof(cmd), &len, "make -C \"%s\" -j4",
+                   bb->source_dir) != 0)
+        return -1;
+    if (bb->cross_compile[0] &&
+        cmd_append(cmd, sizeof(cmd), &len, " CROSS_COMPILE=%s",
+                   bb->cross_compile) != 0)
+        return -1;
     return system(cmd) == 0 ? 0 : -1;
 #else
     (void)bb;
