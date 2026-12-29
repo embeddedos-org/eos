@@ -113,7 +113,7 @@ actually `#include`.
 | Drivers | `eos_drivers` (`drivers/src/driver_framework.c` only, in the root build) + `eos_devicetree` (`drivers/devicetree/`) | `drivers/include/eos/driver.h`, `drivers/include/eos/drivers.h` | Driver registration framework (§9, gap G-4) + bounds-checked flattened-devicetree parser with a fuzz target (`tests/fuzz/fuzz_devicetree.c`) |
 | Kernel | `eos_kernel` (`kernel/src/task.c`, `sync.c`, `ipc.c`, `multicore.c`, `mem/heap.c`) | `kernel/include/eos/kernel.h` (+ `arch.h`, `mem.h`, `multicore.h`, `boot_params.h`) | Tasks, mutex/semaphore sync, IPC, multicore, heap. Links `eos_hal` **PUBLIC** (see gap G-5) |
 | HAL | `eos_hal` (`hal/src/hal_common.c`, `hal/src/hal_extended_stubs.c`, + exactly one platform backend TU selected by CMake) | `hal/include/eos/hal.h`, `hal/include/eos/hal_extended.h` | Dispatch layer over a registered backend vtable; §4 |
-| Platform backend | (inside `eos_hal`) | — | `hal_linux.c` (host/POSIX), `hal_win32.c` (Windows), `hal_rtos.c` (bare-metal), `hal/src/hal_stm32f4/*` (STM32F4 register-level files), `hal/src/backends/*` (Linux desktop / SDL2 display/input backends) |
+| Platform backend | (inside `eos_hal`) | — | `hal_linux.c` (host/POSIX), `hal_win32.c` (Windows), `hal_rtos.c` (bare-metal), `hal/src/hal_stm32f4/*` (STM32F4 register-level files), `hal/src/backends/*` (SDL2 input and evdev touch sources that no build file compiles; the display files there are empty) |
 
 ### 3.1 Runtime services (`services/`)
 
