@@ -274,6 +274,11 @@ add_executable(test_rtos_acl test_rtos_acl.c)
 target_link_libraries(test_rtos_acl PRIVATE eos_rtos_security)
 add_test(NAME test_rtos_acl COMMAND test_rtos_acl)
 
+# --- test_rtos_security_output: MPU/ACL headers and audit log export text ---
+add_executable(test_rtos_security_output test_rtos_security_output.c)
+target_link_libraries(test_rtos_security_output PRIVATE eos_rtos_security)
+add_test(NAME test_rtos_security_output COMMAND test_rtos_security_output)
+
 # --- test_e2e: kernel boot-to-task end-to-end path ---
 add_executable(test_e2e test_e2e.c)
 target_link_libraries(test_e2e PRIVATE eos_kernel)
