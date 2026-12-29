@@ -137,6 +137,50 @@ static void test_gprmc_rejects_out_of_range_coordinates(void) {
     printf("[PASS] gps gprmc rejects out-of-range coordinates\n");
 }
 
+static void test_multi_gnss_talker_ids(void) {
+    /* A multi-constellation receiver (e.g. the u-blox NEO-M9N in its
+     * default configuration) uses the GN talker ID; GLONASS-only and
+     * Galileo-only receivers use GL and GA. Same sentence, same fix. */
+    eos_gps_data_t data = {0};
+    assert(eos_gps_parse_gga(
+        "$GNGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*59",
+        &data) == 0);
+    assert(data.fix_valid);
+    assert(fabs(data.latitude - 48.1173) < 0.01);
+    assert(data.satellites == 8);
+
+    eos_gps_data_t gl = {0};
+    assert(eos_gps_parse_gga(
+        "$GLGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*5B",
+        &gl) == 0);
+    assert(gl.fix_valid);
+
+    eos_gps_data_t rmc = {0};
+    assert(eos_gps_parse_gprmc(
+        "$GNRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*74",
+        &rmc) == 0);
+    assert(rmc.fix_valid);
+    assert(fabs(rmc.longitude - 11.5167) < 0.01);
+    assert(fabs(rmc.speed_knots - 22.4f) < 0.01f);
+
+    eos_gps_data_t ga = {0};
+    assert(eos_gps_parse_gprmc(
+        "$GARMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*7B",
+        &ga) == 0);
+    assert(ga.fix_valid);
+
+    /* Still refused: a non-GNSS talker and a different sentence type. */
+    eos_gps_data_t bad = {0};
+    assert(eos_gps_parse_gprmc(
+        "$XXRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*7D",
+        &bad) == -1);
+    assert(eos_gps_parse_gprmc(
+        "$GPRMB,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6B",
+        &bad) == -1);
+    assert(!bad.fix_valid);
+    printf("[PASS] gps parsers accept GN/GL/GA talker IDs\n");
+}
+
 int main(void) {
     test_gga_valid_fix();
     test_gga_invalid_fix();
@@ -146,6 +190,7 @@ int main(void) {
     test_both_parsers_share_one_struct();
     test_gga_rejects_out_of_range_coordinates();
     test_gprmc_rejects_out_of_range_coordinates();
+    test_multi_gnss_talker_ids();
     printf("All GPS NMEA unification tests passed.\n");
     return 0;
 }
