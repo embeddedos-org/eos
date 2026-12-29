@@ -15,15 +15,24 @@ static char *tc_trim(char *s) {
     return s;
 }
 
+/* The architecture of the first rule whose text occurs anywhere in the
+ * target triple, in table order; the host when none does. */
 static EosArch arch_from_target(const char *target) {
-    if (strstr(target, "aarch64") || strstr(target, "arm64"))
-        return EOS_ARCH_ARM64;
-    if (strstr(target, "x86_64") || strstr(target, "x86-64"))
-        return EOS_ARCH_X86_64;
-    if (strstr(target, "riscv64"))
-        return EOS_ARCH_RISCV64;
-    if (strstr(target, "arm-none-eabi"))
-        return EOS_ARCH_ARM_CORTEX_M;
+    static const struct {
+        const char *needle;
+        EosArch arch;
+    } rules[] = {
+        { "aarch64",       EOS_ARCH_ARM64 },
+        { "arm64",         EOS_ARCH_ARM64 },
+        { "x86_64",        EOS_ARCH_X86_64 },
+        { "x86-64",        EOS_ARCH_X86_64 },
+        { "riscv64",       EOS_ARCH_RISCV64 },
+        { "arm-none-eabi", EOS_ARCH_ARM_CORTEX_M },
+    };
+    for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); i++) {
+        if (strstr(target, rules[i].needle))
+            return rules[i].arch;
+    }
     return EOS_ARCH_HOST;
 }
 
