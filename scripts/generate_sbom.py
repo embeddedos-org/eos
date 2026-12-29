@@ -34,20 +34,30 @@ THIRD_PARTY = PROJECT_ROOT / "third_party"
 SBOM_PATH = PROJECT_ROOT / "sbom.json"
 CMAKELISTS = PROJECT_ROOT / "CMakeLists.txt"
 
+# Reported when CMakeLists.txt is missing or its project() call has no VERSION.
+FALLBACK_VERSION = "0.0.0"
+
+# How much of a revision SHA stands in for a missing version, as git abbreviates it.
+SHORT_REVISION_LEN = 12
+
 
 def project_version() -> str:
     """Read VERSION from the top-level project() call."""
     if not CMAKELISTS.is_file():
-        return "0.0.0"
+        return FALLBACK_VERSION
     match = re.search(r"^\s*VERSION\s+([0-9]+(?:\.[0-9]+)*)", CMAKELISTS.read_text(
         encoding="utf-8"), re.M)
-    return match.group(1) if match else "0.0.0"
+    return match.group(1) if match else FALLBACK_VERSION
+
+
+def display_version(fields: dict[str, str]) -> str:
+    """The recorded version, or the abbreviated revision when there is none."""
+    return fields.get("version", "") or fields.get("revision", "")[:SHORT_REVISION_LEN]
 
 
 def purl(fields: dict[str, str]) -> str:
     """Best-effort package URL. Generic type keeps it honest for source imports."""
     name = fields.get("name", "unknown")
-    version = fields.get("version", "")
     repository = fields.get("repository", "")
     revision = fields.get("revision", "")
     qualifiers = []
@@ -56,7 +66,7 @@ def purl(fields: dict[str, str]) -> str:
     if revision:
         qualifiers.append(f"checksum=sha1:{revision}")
     tail = "?" + "&".join(qualifiers) if qualifiers else ""
-    return f"pkg:generic/{name}@{version or revision[:12] or 'unknown'}{tail}"
+    return f"pkg:generic/{name}@{display_version(fields) or 'unknown'}{tail}"
 
 
 # CycloneDX 1.5 carries model weights as their own component type, so an ML-BOM
@@ -71,22 +81,20 @@ _TYPE_BY_KIND = {
 def component(fields: dict[str, str]) -> dict:
     licence = fields.get("license", "")
     kind = fields.get("kind", "source").lower()
+    package_url = purl(fields)
     entry = {
         "type": _TYPE_BY_KIND.get(kind, "library"),
-        "bom-ref": purl(fields),
+        "bom-ref": package_url,
         "name": fields.get("name", "unknown"),
-        "version": fields.get("version", "") or fields.get("revision", "")[:12],
-        "purl": purl(fields),
+        "version": display_version(fields),
+        "purl": package_url,
         "scope": "required" if fields.get("linked", "").lower() == "yes" else "optional",
         "description": fields.get("purpose", ""),
     }
     if licence:
         entry["licenses"] = [{"license": {"id": licence}}]
-    externals = []
     if fields.get("repository"):
-        externals.append({"type": "vcs", "url": fields["repository"]})
-    if externals:
-        entry["externalReferences"] = externals
+        entry["externalReferences"] = [{"type": "vcs", "url": fields["repository"]}]
     if fields.get("revision"):
         properties = [
             {"name": "eos:revision", "value": fields["revision"]},
@@ -141,7 +149,9 @@ def main() -> int:
     group.add_argument("--check", action="store_true", help="fail if sbom.json is stale")
     args = parser.parse_args()
 
-    rendered = json.dumps(build_sbom(), indent=2, sort_keys=False) + "\n"
+    sbom = build_sbom()
+    rendered = json.dumps(sbom, indent=2, sort_keys=False) + "\n"
+    count = len(sbom["components"])
 
     if args.check:
         if not SBOM_PATH.is_file():
@@ -151,13 +161,11 @@ def main() -> int:
             print("FAIL: sbom.json is stale — third_party/ has changed since it was written.")
             print("Run scripts/generate_sbom.py --write and commit the result.")
             return 1
-        count = len(json.loads(rendered)["components"])
         print(f"OK: sbom.json is current ({count} component(s)).")
         return 0
 
     if args.write:
         SBOM_PATH.write_text(rendered, encoding="utf-8")
-        count = len(json.loads(rendered)["components"])
         print(f"Wrote {SBOM_PATH.relative_to(PROJECT_ROOT)} ({count} component(s)).")
         return 0
 
