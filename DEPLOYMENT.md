@@ -104,22 +104,23 @@ bash scripts/build_qemu.sh
 #   ALL SYSTEM TESTS PASSED
 ```
 
-### Individual QEMU Launch Scripts
+### Other QEMU Targets
+
+Each target has its own folder under `sim/`, with a `README.md` that lists the
+commands:
+
+| Folder | Machine |
+|---|---|
+| `sim/qemu_cortex_m3/` | Cortex-M3, `lm3s6965evb` |
+| `sim/qemu_cortex_m33/` | Cortex-M33 |
+| `sim/qemu_esp32/` | ESP32 (Xtensa LX6), with Espressif's QEMU |
+
+For example:
+
 ```bash
-# Cortex-M
-bash scripts/qemu/run_cortex_m.sh _build_arm/eos_system_test.elf
-
-# Cortex-A (AArch64)
-bash scripts/qemu/run_cortex_a.sh build-aarch64/eos.elf
-
-# x86_64
-bash scripts/qemu/run_x86_64.sh build-x86/eos.elf
-
-# RISC-V
-bash scripts/qemu/run_riscv.sh build-riscv/eos.elf
-
-# Automated boot test (all architectures)
-bash scripts/qemu/boot_test.sh _build_arm
+sim/qemu_cortex_m3/build.sh /tmp/sched.elf sim/qemu_cortex_m3/scheduler_test.c
+qemu-system-arm -M lm3s6965evb -nographic -semihosting -kernel /tmp/sched.elf
+# Expected: SCHEDULER TEST PASSED
 ```
 
 ---
