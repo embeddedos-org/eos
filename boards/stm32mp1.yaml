@@ -5,7 +5,7 @@ cores:
   - name: a7
     arch: arm
     type: linux
-    toolchain: aarch64-linux-gnu
+    toolchain: arm-linux-gnueabihf
   - name: m4
     arch: arm-cortex-m
     type: rtos
