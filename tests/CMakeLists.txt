@@ -135,6 +135,11 @@ add_executable(test_priority_inherit test_priority_inherit.c)
 target_link_libraries(test_priority_inherit PRIVATE eos_kernel)
 add_test(NAME test_priority_inherit COMMAND test_priority_inherit)
 
+# --- test_kernel_wake_order: which waiter a post or unlock picks ---
+add_executable(test_kernel_wake_order test_kernel_wake_order.c)
+target_link_libraries(test_kernel_wake_order PRIVATE eos_kernel)
+add_test(NAME test_kernel_wake_order COMMAND test_kernel_wake_order)
+
 # --- test_heap: Kernel allocator and overflow handling ---
 add_executable(test_heap test_heap.c)
 target_link_libraries(test_heap PRIVATE eos_kernel)

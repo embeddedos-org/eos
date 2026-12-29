@@ -107,28 +107,42 @@ static void pi_propagate(uint8_t task)
     }
 }
 
-static int mtx_remove_waiter(mtx_t *m, uint8_t task)
+/* A wait list holds the tasks blocked on a mutex or semaphore, oldest first.
+ * The helpers below work on the waiters array and count of either. */
+
+static void waiter_remove_at(uint8_t *waiters, uint8_t *count, int i)
 {
-    for (int i = 0; i < m->waiter_count; i++) {
-        if (m->waiters[i] != task) continue;
-        for (int j = i; j < m->waiter_count - 1; j++)
-            m->waiters[j] = m->waiters[j + 1];
-        m->waiter_count--;
+    for (int j = i; j < *count - 1; j++)
+        waiters[j] = waiters[j + 1];
+    (*count)--;
+}
+
+/** @return non-zero if @p task was on the list. */
+static int waiter_remove(uint8_t *waiters, uint8_t *count, uint8_t task)
+{
+    for (int i = 0; i < *count; i++) {
+        if (waiters[i] != task) continue;
+        waiter_remove_at(waiters, count, i);
         return 1;
     }
     return 0;
 }
 
-static int sem_remove_waiter(sem_t *sm, uint8_t task)
+/**
+ * Dequeue the most urgent waiter: the lowest priority value, and the one
+ * that has waited longest among equals. The list must not be empty.
+ */
+static uint8_t waiter_take_most_urgent(uint8_t *waiters, uint8_t *count)
 {
-    for (int i = 0; i < sm->waiter_count; i++) {
-        if (sm->waiters[i] != task) continue;
-        for (int j = i; j < sm->waiter_count - 1; j++)
-            sm->waiters[j] = sm->waiters[j + 1];
-        sm->waiter_count--;
-        return 1;
+    int best = 0;
+    uint8_t best_prio = 255;
+    for (int i = 0; i < *count; i++) {
+        uint8_t wp = eos_task_get_priority_internal(waiters[i]);
+        if (wp < best_prio) { best_prio = wp; best = i; }
     }
-    return 0;
+    uint8_t task = waiters[best];
+    waiter_remove_at(waiters, count, best);
+    return task;
 }
 
 int eos_mutex_create(eos_mutex_handle_t *out)
@@ -213,7 +227,7 @@ int eos_mutex_lock(eos_mutex_handle_t h, uint32_t timeout_ms)
     /* Timeout — leave the queue and drop the boost we were causing, so a
      * waiter that gave up no longer keeps the owner running elevated. */
     uint8_t owner = g_mtx[h].owner;
-    mtx_remove_waiter(&g_mtx[h], caller);
+    waiter_remove(g_mtx[h].waiters, &g_mtx[h].waiter_count, caller);
     pi_propagate(owner);
 
     eos_port_exit_critical(crit);
@@ -238,17 +252,8 @@ int eos_mutex_unlock(eos_mutex_handle_t h)
     /* Grant to highest-priority waiter */
     uint8_t next_owner = MTX_NO_OWNER;
     if (g_mtx[h].waiter_count > 0) {
-        int best = 0;
-        uint8_t best_prio = 255;
-        for (int i = 0; i < g_mtx[h].waiter_count; i++) {
-            uint8_t wp = eos_task_get_priority_internal(g_mtx[h].waiters[i]);
-            if (wp < best_prio) { best_prio = wp; best = i; }
-        }
-        next_owner = g_mtx[h].waiters[best];
-        for (int j = best; j < g_mtx[h].waiter_count - 1; j++)
-            g_mtx[h].waiters[j] = g_mtx[h].waiters[j + 1];
-        g_mtx[h].waiter_count--;
-
+        next_owner = waiter_take_most_urgent(g_mtx[h].waiters,
+                                             &g_mtx[h].waiter_count);
         g_mtx[h].owner = next_owner;
         g_mtx[h].rec_count = 1;
         if (task_valid(next_owner))
@@ -301,12 +306,13 @@ void eos_sync_forget_task(eos_task_handle_t h)
     if (!task_valid(h)) return;
     g_blocked_on[h] = 0;
     for (int i = 0; i < EOS_MAX_MUTEXES; i++) {
-        if (g_mtx[i].in_use && mtx_remove_waiter(&g_mtx[i], h))
+        if (g_mtx[i].in_use &&
+            waiter_remove(g_mtx[i].waiters, &g_mtx[i].waiter_count, h))
             pi_propagate(g_mtx[i].owner);
     }
     for (int i = 0; i < EOS_MAX_SEMAPHORES; i++) {
         if (g_sem[i].in_use)
-            sem_remove_waiter(&g_sem[i], h);
+            waiter_remove(g_sem[i].waiters, &g_sem[i].waiter_count, h);
     }
 }
 
@@ -371,7 +377,8 @@ int eos_sem_wait(eos_sem_handle_t h, uint32_t timeout_ms)
         eos_port_yield();
 
         crit = eos_port_enter_critical();
-        int still_queued = sem_remove_waiter(&g_sem[h], caller);
+        int still_queued = waiter_remove(g_sem[h].waiters,
+                                         &g_sem[h].waiter_count, caller);
         if (g_sem[h].count > 0) {
             g_sem[h].count--;
             eos_port_exit_critical(crit);
@@ -398,16 +405,8 @@ int eos_sem_post(eos_sem_handle_t h)
         g_sem[h].count++;
         if (g_sem[h].waiter_count > 0) {
             /* Wake highest-priority waiter */
-            int best = 0;
-            uint8_t best_prio = 255;
-            for (int i = 0; i < g_sem[h].waiter_count; i++) {
-                uint8_t wp = eos_task_get_priority_internal(g_sem[h].waiters[i]);
-                if (wp < best_prio) { best_prio = wp; best = i; }
-            }
-            uint8_t waker = g_sem[h].waiters[best];
-            for (int j = best; j < g_sem[h].waiter_count - 1; j++)
-                g_sem[h].waiters[j] = g_sem[h].waiters[j + 1];
-            g_sem[h].waiter_count--;
+            uint8_t waker = waiter_take_most_urgent(g_sem[h].waiters,
+                                                    &g_sem[h].waiter_count);
             eos_task_unblock(waker);
         }
         eos_port_exit_critical(crit);
