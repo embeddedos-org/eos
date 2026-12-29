@@ -325,7 +325,7 @@ int eos_mqtt_disconnect(eos_mqtt_handle_t handle)
     return rc;
 }
 
-/* TODO(#199 slice 3): publish, subscribe, unsubscribe and loop. Until then
+/* TODO(#259, slice 3): publish, subscribe, unsubscribe and loop. Until then
  * they fail on every handle, connected or not. */
 
 int eos_mqtt_publish(eos_mqtt_handle_t handle, const char *topic,

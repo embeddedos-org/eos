@@ -1,6 +1,8 @@
 # MQTT client design — implementing the `net.h` MQTT surface
 
-Status: design doc (no code). Tracker: #199. Date: 2026-10-24.
+Status: partly implemented. Slices 1 and 2 (codec, connect and disconnect)
+have landed; slice 3 (publish, subscribe, loop) has not. Tracker: #259, which
+replaced #199. Date: 2026-10-24.
 This is the design input for the adoption decision ADR-014 point 5
 reserved: MQTT is "a separate adoption decision on top of a working
 IP stack". ADR-014 decided the stack (lwIP on Nano/Edge, POSIX
@@ -228,8 +230,8 @@ absence; this track is designed around it):
    scheduled — the connector's parameter shape already matches
    the config struct, so this is integration, not redesign.
 
-#199 closes when slice 3 lands and the declared surface behaves
-as documented on the host path; slice 4 may Refs it after close
+#259 closes when slice 3 lands and the declared surface behaves
+as documented on the host path (#199 was closed before that); slice 4 may Refs it after close
 if it slips.
 
 ## 8. Layer statement
