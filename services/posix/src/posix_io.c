@@ -100,7 +100,10 @@ static uint32_t posix_to_fs_flags(int flags) {
     default:              fs = EOS_FS_O_READ; break;
     }
     if (flags & EOS_O_CREAT_IO)  fs |= EOS_FS_O_CREATE;
-    if (flags & EOS_O_TRUNC_IO)  fs |= EOS_FS_O_TRUNC;
+    /* O_TRUNC only means something with write access. POSIX leaves
+     * O_RDONLY|O_TRUNC undefined and Linux ignores the flag; eos_fs_open()
+     * refuses it, which open() then reported as a missing file. */
+    if ((flags & EOS_O_TRUNC_IO) && (fs & EOS_FS_O_WRITE)) fs |= EOS_FS_O_TRUNC;
     if (flags & EOS_O_APPEND_IO) fs |= EOS_FS_O_APPEND;
     return fs;
 }

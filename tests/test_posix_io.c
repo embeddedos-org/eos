@@ -90,6 +90,26 @@ static void test_open_trunc_truncates(void) {
     printf("[PASS] posix open O_TRUNC truncates\n");
 }
 
+/* O_TRUNC without write access: the file opens and keeps its contents. */
+static void test_open_rdonly_trunc_ignores_trunc(void) {
+    setup();
+    int fd = open("/r.txt", EOS_O_WRONLY_IO | EOS_O_CREAT_IO);
+    assert(fd >= 3);
+    assert(write(fd, "12345", 5) == 5);
+    close(fd);
+
+    fd = open("/r.txt", EOS_O_RDONLY_IO | EOS_O_TRUNC_IO);
+    assert(fd >= 3);
+    char buf[16] = {0};
+    assert(read(fd, buf, sizeof(buf)) == 5);
+    assert(memcmp(buf, "12345", 5) == 0);
+    close(fd);
+
+    assert(open("/absent.txt", EOS_O_RDONLY_IO | EOS_O_TRUNC_IO) == -ENOENT);
+    teardown();
+    printf("[PASS] posix open O_RDONLY|O_TRUNC ignores O_TRUNC\n");
+}
+
 /* eos_fs_seek() returns 0 on success; lseek() returned that instead of the
  * resulting offset. */
 static void test_lseek_returns_offset(void) {
@@ -132,8 +152,9 @@ int main(void) {
     printf("=== EoS POSIX I/O Tests ===\n");
     test_open_creat_creates();
     test_open_trunc_truncates();
+    test_open_rdonly_trunc_ignores_trunc();
     test_lseek_returns_offset();
     test_stat_leaves_path_alone();
-    printf("=== ALL POSIX I/O TESTS PASSED (4/4) ===\n");
+    printf("=== ALL POSIX I/O TESTS PASSED (5/5) ===\n");
     return 0;
 }
