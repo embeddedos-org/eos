@@ -321,6 +321,52 @@ static void test_publish_malformed(void)
 /* ----------------------------------------------------------------
  * SUBSCRIBE / SUBACK / UNSUBSCRIBE / UNSUBACK / PUBACK / PING
  * ---------------------------------------------------------------- */
+/* A receiver must close the connection on ill-formed UTF-8 (MQTT-1.5.3-1), so
+ * the encoders refuse to send it. */
+static void test_encode_utf8(void)
+{
+    SECTION("Encoders refuse ill-formed UTF-8");
+
+    static const char *const bad[] = {
+        "a\xFF",             /* not a lead byte */
+        "\x80",              /* continuation with no lead */
+        "\xC3",              /* cut short */
+        "\xE2\x82",          /* cut short */
+        "\xC0\xAF",          /* overlong '/' */
+        "\xE0\x80\xAF",      /* overlong */
+        "\xF0\x80\x80\xAF",  /* overlong */
+        "\xED\xA0\x80",      /* U+D800 */
+        "\xF4\x90\x80\x80",  /* U+110000 */
+        "\xE2\x28\xA1"       /* bad continuation */
+    };
+    static const char *const good[] = {
+        "abc", "\xC2\xA2", "\xE2\x82\xAC", "\xF0\x9F\x98\x80",
+        "\xED\x9F\xBF", "\xEE\x80\x80", "\xF4\x8F\xBF\xBF"
+    };
+    uint8_t buf[64];
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        const char *s = bad[i];
+        CHECK(eos_mqtt_encode_connect(buf, sizeof(buf), s, NULL, NULL, 1, true)
+              == -1, "ill-formed client id is refused");
+        CHECK(eos_mqtt_encode_connect(buf, sizeof(buf), "c", s, NULL, 1, true)
+              == -1, "ill-formed user name is refused");
+        CHECK(eos_mqtt_encode_publish(buf, sizeof(buf), s, NULL, 0, 0, false,
+                                      false, 0) == -1,
+              "ill-formed topic name is refused");
+        CHECK(eos_mqtt_encode_subscribe(buf, sizeof(buf), 1, s, 0) == -1,
+              "ill-formed filter is refused (SUBSCRIBE)");
+        CHECK(eos_mqtt_encode_unsubscribe(buf, sizeof(buf), 1, s) == -1,
+              "ill-formed filter is refused (UNSUBSCRIBE)");
+        CHECK(eos_mqtt_encode_connect(buf, sizeof(buf), "c", "u", s, 1, true)
+              > 0, "a password is binary data and is not checked");
+    }
+    for (size_t i = 0; i < sizeof(good) / sizeof(good[0]); i++) {
+        CHECK(eos_mqtt_encode_publish(buf, sizeof(buf), good[i], NULL, 0, 0,
+                                      false, false, 0) > 0,
+              "well-formed topic name encodes");
+    }
+}
+
 static void test_subscribe_family(void)
 {
     SECTION("SUBSCRIBE family fixtures");
@@ -508,6 +554,7 @@ int main(void)
     test_connack();
     test_publish();
     test_publish_malformed();
+    test_encode_utf8();
     test_subscribe_family();
     test_ping_and_disconnect();
     test_reserved_header_flags();
