@@ -84,6 +84,33 @@ static char *lf_trim(char *s) {
     return s;
 }
 
+/* Cut the line at its first '\n' and then at its first '\r'. */
+static void lf_strip_eol(char *line) {
+    char *nl = strchr(line, '\n');
+    if (nl) *nl = '\0';
+    nl = strchr(line, '\r');
+    if (nl) *nl = '\0';
+}
+
+/* A key above the packages list. Returns 1 when the list starts. */
+static int lf_parse_header_key(EosLockfile *lock, const char *key,
+                               const char *val) {
+    if (strcmp(key, "project") == 0)       strncpy(lock->project_name, val, EOS_MAX_NAME - 1);
+    else if (strcmp(key, "version") == 0)  strncpy(lock->project_version, val, EOS_MAX_NAME - 1);
+    else if (strcmp(key, "packages") == 0) return 1;
+    return 0;
+}
+
+/* A field of the package entry being read; unknown keys are ignored. */
+static void lf_parse_entry_key(EosLockEntry *e, const char *key,
+                               const char *val) {
+    if (strcmp(key, "version") == 0)       strncpy(e->version, val, EOS_MAX_NAME - 1);
+    else if (strcmp(key, "resolved") == 0) strncpy(e->resolved_version, val, EOS_MAX_NAME - 1);
+    else if (strcmp(key, "build") == 0)    e->build_type = eos_build_type_from_str(val);
+    else if (strcmp(key, "source") == 0)   strncpy(e->source, val, EOS_MAX_URL - 1);
+    else if (strcmp(key, "hash") == 0)     strncpy(e->hash, val, EOS_HASH_LEN - 1);
+}
+
 EosResult eos_lockfile_load(EosLockfile *lock, const char *path) {
     FILE *fp = fopen(path, "r");
     if (!fp) return EOS_ERR_NOT_FOUND;
@@ -94,10 +121,7 @@ EosResult eos_lockfile_load(EosLockfile *lock, const char *path) {
     int entry_idx = -1;
 
     while (fgets(line, sizeof(line), fp)) {
-        char *nl = strchr(line, '\n');
-        if (nl) *nl = '\0';
-        nl = strchr(line, '\r');
-        if (nl) *nl = '\0';
+        lf_strip_eol(line);
 
         char *t = lf_trim(line);
         if (t[0] == '\0' || t[0] == '#') continue;
@@ -110,9 +134,7 @@ EosResult eos_lockfile_load(EosLockfile *lock, const char *path) {
         char *val = lf_trim(colon + 1);
 
         if (!in_packages) {
-            if (strcmp(key, "project") == 0) strncpy(lock->project_name, val, EOS_MAX_NAME - 1);
-            else if (strcmp(key, "version") == 0) strncpy(lock->project_version, val, EOS_MAX_NAME - 1);
-            else if (strcmp(key, "packages") == 0) in_packages = 1;
+            in_packages = lf_parse_header_key(lock, key, val);
             continue;
         }
 
@@ -126,19 +148,24 @@ EosResult eos_lockfile_load(EosLockfile *lock, const char *path) {
             continue;
         }
 
-        if (entry_idx >= 0) {
-            EosLockEntry *e = &lock->entries[entry_idx];
-            if (strcmp(key, "version") == 0)  strncpy(e->version, val, EOS_MAX_NAME - 1);
-            else if (strcmp(key, "resolved") == 0) strncpy(e->resolved_version, val, EOS_MAX_NAME - 1);
-            else if (strcmp(key, "build") == 0)    e->build_type = eos_build_type_from_str(val);
-            else if (strcmp(key, "source") == 0)   strncpy(e->source, val, EOS_MAX_URL - 1);
-            else if (strcmp(key, "hash") == 0)     strncpy(e->hash, val, EOS_HASH_LEN - 1);
-        }
+        if (entry_idx >= 0)
+            lf_parse_entry_key(&lock->entries[entry_idx], key, val);
     }
 
     fclose(fp);
     EOS_INFO("Lockfile loaded: %s (%d entries)", path, lock->count);
     return EOS_OK;
+}
+
+/* The entry records exactly this package, resolved to its requested version. */
+static int lf_entry_matches(const EosPackageConfig *pc, const char *expected_hash,
+                            const EosLockEntry *entry) {
+    return strcmp(pc->name, entry->name) == 0 &&
+           strcmp(pc->version, entry->version) == 0 &&
+           strcmp(pc->version, entry->resolved_version) == 0 &&
+           strcmp(pc->source, entry->source) == 0 &&
+           strcmp(expected_hash, entry->hash) == 0 &&
+           pc->build_type == entry->build_type;
 }
 
 int eos_lockfile_is_current(const EosLockfile *lock, const EosConfig *cfg) {
@@ -154,14 +181,8 @@ int eos_lockfile_is_current(const EosLockfile *lock, const EosConfig *cfg) {
 
         int found = 0;
         for (int j = 0; j < lock->count; j++) {
-            const EosLockEntry *entry = &lock->entries[j];
             if (!matched[j] &&
-                strcmp(pc->name, entry->name) == 0 &&
-                strcmp(pc->version, entry->version) == 0 &&
-                strcmp(pc->version, entry->resolved_version) == 0 &&
-                strcmp(pc->source, entry->source) == 0 &&
-                strcmp(expected_hash, entry->hash) == 0 &&
-                pc->build_type == entry->build_type) {
+                lf_entry_matches(pc, expected_hash, &lock->entries[j])) {
                 matched[j] = 1;
                 found = 1;
                 break;
