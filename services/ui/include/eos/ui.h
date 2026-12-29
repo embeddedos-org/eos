@@ -137,6 +137,7 @@ typedef void (*eos_gesture_callback_t)(const eos_gesture_event_t *event,
 
 /**
  * Register a callback for one or more gesture types (OR-ed mask).
+ * It stays registered until eos_ui_deinit().
  *
  * @param types  Bitmask of eos_gesture_type_t values.
  * @param cb     Callback invoked when a matching gesture is detected.
@@ -158,7 +159,8 @@ typedef struct {
 
 int eos_ui_configure_gestures(const eos_gesture_config_t *cfg);
 
-/* ---- Internal helpers (called from ui_display_drv / ui_touch_drv) ---- */
+/* ---- Internal helpers (called from ui.c, ui_display_drv, ui_touch_drv) ---- */
+void eos_ui_gesture_reset(void);
 void eos_ui_display_flush_cb(lv_display_t *disp, const void *area,
                              uint8_t *px_map);
 void eos_ui_touch_read_cb(lv_indev_t *indev, void *data);
