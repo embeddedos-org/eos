@@ -121,11 +121,12 @@ Aerospace documentation in `docs/safety/do178c/`:
 ### Defensive Programming
 
 ```c
-// All public APIs validate inputs
-int eos_gpio_init(const eos_gpio_config_t *cfg) {
-    if (!cfg) return EOS_ERR_INVALID;
-    if (cfg->pin >= EOS_MAX_GPIO_PINS) return EOS_ERR_INVALID;
-    // ...
+// Check inputs before using them. MY_BOARD_PINS is your board's pin count;
+// EoS does not define one.
+int my_led_init(const eos_gpio_config_t *cfg) {
+    if (!cfg) return -1;
+    if (cfg->pin >= MY_BOARD_PINS) return -1;
+    return eos_gpio_init(cfg);
 }
 ```
 
