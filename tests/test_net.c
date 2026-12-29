@@ -172,7 +172,9 @@ static void test_mdns_init(void) {
 #include <ifaddrs.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <signal.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -342,6 +344,41 @@ static void test_net_recv_zero_timeout_polls(void) {
     PASS("net recv with zero timeout polls");
 }
 
+static void on_alarm(int sig) { (void)sig; }
+
+/* A signal that lands during the wait is not an error and not a timeout. Both
+ * calls returned -1 as soon as the handler ran. */
+static void test_net_recv_survives_a_signal(void) {
+    struct sigaction sa, old;
+    struct itimerval once;
+    struct timespec t0, t1;
+    char buf[8];
+    int sv[2];
+
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = on_alarm;
+    CHECK(sigaction(SIGALRM, &sa, &old) == 0);
+    memset(&once, 0, sizeof(once));
+    once.it_value.tv_usec = 50 * 1000;
+    CHECK(socketpair(AF_UNIX, SOCK_DGRAM, 0, sv) == 0);
+
+    for (int i = 0; i < 2; i++) {
+        CHECK(setitimer(ITIMER_REAL, &once, NULL) == 0);
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        int n = i == 0 ? eos_net_recv(sv[0], buf, sizeof(buf), 300)
+                       : eos_net_recvfrom(sv[0], buf, sizeof(buf), NULL, 300);
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        CHECK(n == 0);
+        CHECK(elapsed_ms(&t0, &t1) >= 250.0);   /* the full wait... */
+        CHECK(elapsed_ms(&t0, &t1) < 2000.0);   /* ...and not a new one */
+    }
+
+    CHECK(sigaction(SIGALRM, &old, NULL) == 0);
+    close(sv[0]);
+    close(sv[1]);
+    PASS("net recv keeps waiting after a signal");
+}
+
 /* ── MQTT client over a fake broker (#199 slice 2) ────────────────────────
  *
  * No broker exists in CI (design doc section 6), so a thread plays one: it
@@ -353,7 +390,6 @@ static void test_net_recv_zero_timeout_polls(void) {
  */
 #include <errno.h>
 #include <sys/socket.h>
-#include <sys/time.h>
 
 static uint16_t g_broker_port = 45780;
 
@@ -632,6 +668,7 @@ int main(void) {
     test_net_resolve_localhost();
     test_net_connect_refused();
     test_net_recv_zero_timeout_polls();
+    test_net_recv_survives_a_signal();
     test_mqtt_connect_disconnect_lifecycle();
     test_mqtt_connect_credentials();
     test_mqtt_reconnect_after_disconnect();
