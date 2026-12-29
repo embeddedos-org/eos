@@ -248,5 +248,5 @@ See [Choosing a Product Profile](choosing-a-product-profile.md#creating-a-custom
 ## Getting Help
 
 - Check the [API Reference](api-reference.md) for correct function signatures
-- Read the [example applications](../../examples/) for working code patterns
-- Review the [Integration Guide](../../docs/integration-guide.md) for eos + eboot workflow
+- Read the [example applications](../examples/) for working code patterns
+- Review the [Integration Guide](integration-guide.md) for eos + eboot workflow

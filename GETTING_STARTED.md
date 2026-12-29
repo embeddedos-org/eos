@@ -86,7 +86,7 @@ Expected output:
 ...
 ```
 
-→ Next: Try the [ble-sensor](eos/examples/ble-sensor/) example or [add eboot secure boot](#adding-eboot-secure-boot).
+→ Next: Try the [ble-sensor](examples/ble-sensor/) example or [add eboot secure boot](#adding-eboot-secure-boot).
 
 ---
 
@@ -302,7 +302,7 @@ This generates:
 - `eos_product_config.h` — `EOS_ENABLE_*` flags for your hardware
 - `eboot_flash_layout.h` — flash addresses for bootloader
 
-→ See the full [EoS AI Guide](ebuild/docs/eos_ai_guide.md).
+→ See the full [EoS AI Guide](https://github.com/embeddedos-org/ebuild/blob/master/docs/eos_ai_guide.md).
 
 ---
 

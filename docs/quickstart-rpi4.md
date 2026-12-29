@@ -94,8 +94,8 @@ scp build/blink-gpio pi@raspberrypi.local:~/
 
 ## Next steps
 
-- Try the [POSIX app example](../../examples/posix-app/) — pthreads + message queues
-- Build a [Linux app](../../GETTING_STARTED.md) with networking
+- Try the [POSIX app example](../examples/posix-app/) — pthreads + message queues
+- Build a [Linux app](../GETTING_STARTED.md) with networking
 - Create a project: `ebuild new my-gateway --template linux-app --board rpi4`
 
 ## Troubleshooting

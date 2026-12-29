@@ -102,8 +102,8 @@ You should also see **LED1** on the board blinking at 1 Hz.
 
 ## Next steps
 
-- Try the [BLE sensor example](../../examples/ble-sensor/) — uses BLE + I2C
-- Add [eboot secure boot](../../../GETTING_STARTED.md#adding-eboot-secure-boot)
+- Try the [BLE sensor example](../examples/ble-sensor/) — uses BLE + I2C
+- Add [eboot secure boot](../GETTING_STARTED.md#adding-eboot-secure-boot)
 - Create a new project: `ebuild new my-app --template ble-sensor --board nrf52`
 
 ## Troubleshooting
