@@ -2,7 +2,6 @@
 name: generic-riscv64
 description: Generic RISC-V 64-bit target (QEMU virt machine)
 arch: riscv64
-bsp: layers/bsp/generic-riscv64
 
 cpu: rv64gc
 memory: 256M

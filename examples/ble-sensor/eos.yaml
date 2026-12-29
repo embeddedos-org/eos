@@ -9,7 +9,6 @@ workspace:
 
 layers:
   - layers/core
-  - layers/bsp/nrf52
 
 toolchain:
   target: arm-none-eabi

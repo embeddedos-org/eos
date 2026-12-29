@@ -12,7 +12,6 @@ layers:
   - layers/core
   - layers/bsp/stm32h7
   - layers/rtos/freertos
-  - layers/product/motor-controller
 
 toolchain:
   target: arm-none-eabi
