@@ -56,6 +56,14 @@ static const uint64_t K[80] = {
     UINT64_C(0x5fcb6fab3ad6faec), UINT64_C(0x6c44198c4a475817)
 };
 
+/* SHA-512 processes 1024-bit (128-byte) blocks. The final block ends with
+ * the message length in bits as a 128-bit big-endian integer, so padding
+ * must leave the last 16 bytes free; this code only stores the low 64 bits
+ * (bytes 120..127) and leaves the high 64 bits (112..119) as zero padding. */
+#define SHA512_BLOCK_SIZE    128
+#define SHA512_LENGTH_OFFSET 112   /* start of the 128-bit length field */
+#define SHA512_LENGTH_LOW    120   /* start of its low 64 bits */
+
 /* Various logical functions */
 
 #define ROR64c(x, y) \
@@ -168,45 +176,48 @@ int sha512_init(sha512_context * md) {
    @param inlen  The length of the data (octets)
    @return 0 if successful
 */
-int sha512_update (sha512_context * md, const unsigned char *in, size_t inlen)               
-{                                                                                           
+int sha512_update (sha512_context * md, const unsigned char *in, size_t inlen)
+{
     size_t n;
-    size_t i;                                                                        
-    int           err;     
-    if (md == NULL) return 1;  
-    if (in == NULL) return 1;                                                              
-    if (md->curlen > sizeof(md->buf)) {                             
-       return 1;                                                            
-    }                                                                                       
-    while (inlen > 0) {                                                                     
-        if (md->curlen == 0 && inlen >= 128) {                           
-           if ((err = sha512_compress (md, (unsigned char *)in)) != 0) {               
-              return err;                                                                   
-           }                                                                                
-           md->length += 128 * 8;                                        
-           in             += 128;                                                    
-           inlen          -= 128;                                                    
-        } else {                                                                            
-           n = MIN(inlen, (128 - md->curlen));
+    size_t i;
+    int err;
 
-           for (i = 0; i < n; i++) {
-            md->buf[i + md->curlen] = in[i];
-           }
+    if (md == NULL) return 1;
+    if (in == NULL) return 1;
+    if (md->curlen > sizeof(md->buf)) {
+        return 1;
+    }
 
+    while (inlen > 0) {
+        if (md->curlen == 0 && inlen >= SHA512_BLOCK_SIZE) {
+            /* Nothing buffered: compress a whole block straight from in. */
+            if ((err = sha512_compress (md, (unsigned char *)in)) != 0) {
+                return err;
+            }
+            md->length += SHA512_BLOCK_SIZE * 8;
+            in         += SHA512_BLOCK_SIZE;
+            inlen      -= SHA512_BLOCK_SIZE;
+        } else {
+            /* Top up the buffer; compress it once it holds a full block. */
+            n = MIN(inlen, (SHA512_BLOCK_SIZE - md->curlen));
 
-           md->curlen += n;                                                     
-           in             += n;                                                             
-           inlen          -= n;                                                             
-           if (md->curlen == 128) {                                      
-              if ((err = sha512_compress (md, md->buf)) != 0) {            
-                 return err;                                                                
-              }                                                                             
-              md->length += 8*128;                                       
-              md->curlen = 0;                                                   
-           }                                                                                
-       }                                                                                    
-    }                                                                                       
-    return 0;                                                                        
+            for (i = 0; i < n; i++) {
+                md->buf[i + md->curlen] = in[i];
+            }
+
+            md->curlen += n;
+            in         += n;
+            inlen      -= n;
+            if (md->curlen == SHA512_BLOCK_SIZE) {
+                if ((err = sha512_compress (md, md->buf)) != 0) {
+                    return err;
+                }
+                md->length += SHA512_BLOCK_SIZE * 8;
+                md->curlen = 0;
+            }
+        }
+    }
+    return 0;
 }
 
 /**
@@ -215,53 +226,52 @@ int sha512_update (sha512_context * md, const unsigned char *in, size_t inlen)
    @param out [out] The destination of the hash (64 bytes)
    @return 0 if successful
 */
-   int sha512_final(sha512_context * md, unsigned char *out)
-   {
+int sha512_final(sha512_context * md, unsigned char *out)
+{
     int i;
 
     if (md == NULL) return 1;
     if (out == NULL) return 1;
 
     if (md->curlen >= sizeof(md->buf)) {
-     return 1;
- }
+        return 1;
+    }
 
     /* increase the length of the message */
- md->length += md->curlen * UINT64_C(8);
+    md->length += md->curlen * UINT64_C(8);
 
     /* append the '1' bit */
- md->buf[md->curlen++] = (unsigned char)0x80;
+    md->buf[md->curlen++] = (unsigned char)0x80;
 
-    /* if the length is currently above 112 bytes we append zeros
-     * then compress.  Then we can fall back to padding zeros and length
-     * encoding like normal.
+    /* If there is no room left for the length field, pad this block with
+     * zeros and compress it; the length then goes in a block of its own.
      */
-     if (md->curlen > 112) {
-        while (md->curlen < 128) {
+    if (md->curlen > SHA512_LENGTH_OFFSET) {
+        while (md->curlen < SHA512_BLOCK_SIZE) {
             md->buf[md->curlen++] = (unsigned char)0;
         }
         sha512_compress(md, md->buf);
         md->curlen = 0;
     }
 
-    /* pad upto 120 bytes of zeroes 
-     * note: that from 112 to 120 is the 64 MSB of the length.  We assume that you won't hash
-     * > 2^64 bits of data... :-)
+    /* Pad with zeros up to the low half of the length field. Bytes 112..119
+     * are the high 64 bits of the length, which are zero: we assume that you
+     * won't hash > 2^64 bits of data... :-)
      */
-while (md->curlen < 120) {
-    md->buf[md->curlen++] = (unsigned char)0;
-}
+    while (md->curlen < SHA512_LENGTH_LOW) {
+        md->buf[md->curlen++] = (unsigned char)0;
+    }
 
     /* store length */
-STORE64H(md->length, md->buf+120);
-sha512_compress(md, md->buf);
+    STORE64H(md->length, md->buf + SHA512_LENGTH_LOW);
+    sha512_compress(md, md->buf);
 
     /* copy output */
-for (i = 0; i < 8; i++) {
-    STORE64H(md->state[i], out+(8*i));
-}
+    for (i = 0; i < 8; i++) {
+        STORE64H(md->state[i], out+(8*i));
+    }
 
-return 0;
+    return 0;
 }
 
 int sha512(const unsigned char *message, size_t message_len, unsigned char *out)
