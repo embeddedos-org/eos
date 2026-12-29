@@ -512,9 +512,10 @@ static int posix_mutex_delete(uint8_t handle)
  * ============================================================ */
 
 typedef struct {
-    bool         in_use;
-    compat_sem_t sem;
-    uint32_t     max;
+    bool            in_use;
+    compat_sem_t    sem;
+    uint32_t        max;
+    pthread_mutex_t post_lock;   /* makes "below max?" and the post one step */
 } posix_sem_t;
 
 static posix_sem_t     g_sems[POSIX_MAX_SEMS];
@@ -527,6 +528,11 @@ static int posix_sem_create(uint8_t *out, uint32_t initial, uint32_t max)
     for (int i = 0; i < POSIX_MAX_SEMS; i++) {
         if (!g_sems[i].in_use) {
             if (compat_sem_init(&g_sems[i].sem, (unsigned)initial) != 0) {
+                pthread_mutex_unlock(&g_sems_lock);
+                return -1;
+            }
+            if (pthread_mutex_init(&g_sems[i].post_lock, NULL) != 0) {
+                compat_sem_destroy(&g_sems[i].sem);
                 pthread_mutex_unlock(&g_sems_lock);
                 return -1;
             }
@@ -564,19 +570,27 @@ static int posix_sem_post(uint8_t handle)
 
     /* Enforce the ceiling the caller asked for. POSIX semaphores have no
      * maximum, so without this the counting invariant the EoS semaphore
-     * guarantees would silently not hold on this backend. */
+     * guarantees would silently not hold on this backend.
+     *
+     * One post at a time: two tasks that both read a count below the maximum
+     * would both post, and the count would end above it. A waiter needs no
+     * lock here, because it can only lower the count. */
+    posix_sem_t *s = &g_sems[handle];
+    int rc = -1;
     int value = 0;
-    if (compat_sem_getvalue(&g_sems[handle].sem, &value) == 0 &&
-        (uint32_t)value >= g_sems[handle].max) {
-        return -1;
+    pthread_mutex_lock(&s->post_lock);
+    if (compat_sem_getvalue(&s->sem, &value) != 0 || (uint32_t)value < s->max) {
+        rc = compat_sem_post(&s->sem) == 0 ? 0 : -1;
     }
-    return compat_sem_post(&g_sems[handle].sem) == 0 ? 0 : -1;
+    pthread_mutex_unlock(&s->post_lock);
+    return rc;
 }
 
 static int posix_sem_delete(uint8_t handle)
 {
     if (handle >= POSIX_MAX_SEMS || !g_sems[handle].in_use) return -1;
     pthread_mutex_lock(&g_sems_lock);
+    pthread_mutex_destroy(&g_sems[handle].post_lock);
     compat_sem_destroy(&g_sems[handle].sem);
     g_sems[handle].in_use = false;
     pthread_mutex_unlock(&g_sems_lock);
