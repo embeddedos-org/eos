@@ -6,6 +6,7 @@
 #include "eos/log.h"
 #include <stdio.h>
 #include <string.h>
+#include <stddef.h>
 #include <ctype.h>
 
 static char *tc_trim(char *s) {
@@ -27,6 +28,39 @@ static EosArch arch_from_target(const char *target) {
     return EOS_ARCH_HOST;
 }
 
+/* The toolchain YAML keys and the EosToolchain field each one fills. */
+typedef struct {
+    const char *key;
+    size_t offset;
+    size_t size;
+} TcField;
+
+#define TC_FIELD(key, member) \
+    { key, offsetof(EosToolchain, member), sizeof(((EosToolchain *)0)->member) }
+
+static const TcField tc_fields[] = {
+    TC_FIELD("name",    name),
+    TC_FIELD("target",  target_triple),
+    TC_FIELD("cc",      cc),
+    TC_FIELD("cxx",     cxx),
+    TC_FIELD("ar",      ar),
+    TC_FIELD("ld",      ld),
+    TC_FIELD("sysroot", sysroot),
+    TC_FIELD("cflags",  cflags),
+    TC_FIELD("ldflags", ldflags),
+};
+
+/* Copies val into the field named by key, truncated to fit. An unknown key
+ * is ignored. */
+static void tc_set_field(EosToolchain *tc, const char *key, const char *val) {
+    for (size_t i = 0; i < sizeof(tc_fields) / sizeof(tc_fields[0]); i++) {
+        if (strcmp(key, tc_fields[i].key) == 0) {
+            strncpy((char *)tc + tc_fields[i].offset, val, tc_fields[i].size - 1);
+            return;
+        }
+    }
+}
+
 EosResult eos_toolchain_load(EosToolchain *tc, const char *yaml_path) {
     FILE *fp = fopen(yaml_path, "r");
     if (!fp) {
@@ -38,10 +72,7 @@ EosResult eos_toolchain_load(EosToolchain *tc, const char *yaml_path) {
     char line[1024];
 
     while (fgets(line, sizeof(line), fp)) {
-        char *nl = strchr(line, '\n');
-        if (nl) *nl = '\0';
-        nl = strchr(line, '\r');
-        if (nl) *nl = '\0';
+        line[strcspn(line, "\r\n")] = '\0';
 
         char *trimmed = tc_trim(line);
         if (trimmed[0] == '\0' || trimmed[0] == '#') continue;
@@ -52,16 +83,7 @@ EosResult eos_toolchain_load(EosToolchain *tc, const char *yaml_path) {
         *colon = '\0';
         char *key = tc_trim(trimmed);
         char *val = tc_trim(colon + 1);
-
-        if (strcmp(key, "name") == 0)           strncpy(tc->name, val, EOS_MAX_NAME - 1);
-        else if (strcmp(key, "target") == 0)    strncpy(tc->target_triple, val, EOS_MAX_NAME - 1);
-        else if (strcmp(key, "cc") == 0)        strncpy(tc->cc, val, EOS_MAX_PATH - 1);
-        else if (strcmp(key, "cxx") == 0)       strncpy(tc->cxx, val, EOS_MAX_PATH - 1);
-        else if (strcmp(key, "ar") == 0)        strncpy(tc->ar, val, EOS_MAX_PATH - 1);
-        else if (strcmp(key, "ld") == 0)        strncpy(tc->ld, val, EOS_MAX_PATH - 1);
-        else if (strcmp(key, "sysroot") == 0)   strncpy(tc->sysroot, val, EOS_MAX_PATH - 1);
-        else if (strcmp(key, "cflags") == 0)    strncpy(tc->cflags, val, EOS_MAX_PATH - 1);
-        else if (strcmp(key, "ldflags") == 0)   strncpy(tc->ldflags, val, EOS_MAX_PATH - 1);
+        tc_set_field(tc, key, val);
     }
 
     fclose(fp);
