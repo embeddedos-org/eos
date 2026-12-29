@@ -110,6 +110,13 @@ add_executable(test_scheduler_cache_key test_scheduler_cache_key.c)
 target_link_libraries(test_scheduler_cache_key PRIVATE eos_backends eos_core)
 add_test(NAME test_scheduler_cache_key COMMAND test_scheduler_cache_key)
 
+# --- test_scheduler_execute: eos_scheduler_execute() with a fake backend ---
+# Also #includes core/src/scheduler.c, for compute_cache_key(); linked the
+# same way as test_scheduler_cache_key above.
+add_executable(test_scheduler_execute test_scheduler_execute.c)
+target_link_libraries(test_scheduler_execute PRIVATE eos_backends eos_core)
+add_test(NAME test_scheduler_execute COMMAND test_scheduler_execute)
+
 # --- test_log: a truncated log line keeps its newline ---
 add_executable(test_log test_log.c)
 target_link_libraries(test_log PRIVATE eos_core)
