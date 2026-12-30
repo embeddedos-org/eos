@@ -6,7 +6,7 @@
  * @file gps_nmea.h
  * @brief EoS GPS Service — NMEA 0183 sentence parsing
  *
- * Provides parsing of standard NMEA GPRMC sentences into a
+ * Provides parsing of NMEA RMC sentences into a
  * structured position/velocity fix usable by higher-level location
  * services.
  *
@@ -28,14 +28,19 @@ extern "C" {
 #endif
 
 /**
- * Parse a standard NMEA $GPRMC sentence.
+ * Parse an NMEA RMC sentence from any talker ($GPRMC, $GNRMC, $GLRMC, ...).
+ *
+ * The checksum is mandatory and is verified before any field is used; see
+ * eos_nmea_frame() in eos/nmea0183.h. On a non-zero return @p data is left
+ * untouched, including a fix_valid set by an earlier sentence.
  *
  * @param nmea NUL-terminated NMEA sentence, e.g.
- *             "$GPRMC,092750.000,A,3746.4949,N,12225.1644,W,0.00,0.00,270526,,,A*7B"
+ *             "$GPRMC,092750.000,A,3746.4949,N,12225.1644,W,0.00,0.00,270526,,,A*76"
  * @param data Output struct populated on success.
  * @return 0 on success (data->fix_valid indicates whether the fix is valid),
  *         -1 on invalid arguments or sentence type, -2 if the sentence has
- *         too few fields to parse.
+ *         too few fields to parse, -3 if the checksum is missing or wrong, or
+ *         the sentence is longer than 127 characters between '$' and '*'.
  */
 int eos_gps_parse_gprmc(const char *nmea, eos_gps_data_t *data);
 
