@@ -45,7 +45,7 @@ trap 'rm -rf "$work" "$staged"' EXIT
 $espsecure sign_data --version 2 --keyfile "$sign_key" --output "$work/signed.bin" "$in"
 $espsecure verify_signature --version 2 --keyfile "$sign_key" "$work/signed.bin"
 # The ROM looks for the signature block on the 4 KB boundary after the image.
-size=$(stat -c %s "$work/signed.bin")
+size=$(($(wc -c <"$work/signed.bin")))   # `stat -c` is GNU only
 if [ $((size % 4096)) -ne 0 ]; then
     echo "secure_image: signed image is $size bytes, not a multiple of 4096" >&2
     exit 1

@@ -33,7 +33,10 @@ espsecure=${ESPSECURE:-espsecure}
 for f in "$sign_key" "$flash_key"; do
     [ -r "$f" ] || { echo "secure_burn: cannot read $f" >&2; exit 1; }
 done
-if [ "$(stat -c %s "$flash_key")" -ne 32 ]; then
+# wc, not stat: `stat -c` is GNU only. On macOS it failed, the comparison
+# failed with it, and `if` took that as "size is fine" and went on to burn.
+key_size=$(wc -c <"$flash_key")
+if [ "$key_size" -ne 32 ]; then
     echo "secure_burn: $flash_key is not a 256-bit key" >&2
     exit 1
 fi
