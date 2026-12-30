@@ -73,6 +73,16 @@ add_executable(test_os_adapter test_os_adapter.c)
 target_link_libraries(test_os_adapter PRIVATE eos_compat)
 add_test(NAME test_os_adapter COMMAND test_os_adapter)
 
+# --- test_touch_evdev: Linux evdev touch backend (needs <linux/input.h>) ---
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(test_touch_evdev test_touch_evdev.c)
+    target_include_directories(test_touch_evdev PRIVATE
+        ${EoS_SOURCE_DIR}/hal/include)
+    # hal_extended.h declares the touch types only with this on.
+    target_compile_definitions(test_touch_evdev PRIVATE EOS_ENABLE_TOUCH=1)
+    add_test(NAME test_touch_evdev COMMAND test_touch_evdev)
+endif()
+
 # --- test_config: OS configuration ---
 add_executable(test_config test_config.c)
 target_link_libraries(test_config PRIVATE eos_core)
