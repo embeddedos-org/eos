@@ -189,6 +189,14 @@ static void test_checksum_is_verified(void) {
         assert(data.speed_knots == 3.0f && data.fix_valid);
     }
 
+    /* A line cut off before its '*' must not borrow the next line's, even
+     * when the checksum over both happens to match. */
+    data = before;
+    assert(eos_gps_parse_gga(
+        seal("$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,5\r\n45.4,M,,M,,*"),
+        &data) == -4);
+    assert(data.latitude == 12.5 && data.fix_valid);
+
     /* Line endings, and lower-case hex digits, are not damage. */
     data = before;
     assert(eos_gps_parse_gga(
