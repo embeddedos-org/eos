@@ -624,6 +624,17 @@ target_include_directories(test_vxworks_task PRIVATE
     ${EoS_SOURCE_DIR}/include)
 add_test(NAME test_vxworks_task COMMAND test_vxworks_task)
 
+# --- test_vxworks_int: VxWorks interrupt layer over the EoS HAL ---
+# #includes services/vxworks/src/vxworks_int.c with the HAL interrupt calls
+# stubbed in the suite, for the same reason as test_vxworks_task above.
+add_executable(test_vxworks_int test_vxworks_int.c)
+target_include_directories(test_vxworks_int PRIVATE
+    ${EoS_SOURCE_DIR}/services/vxworks/include
+    ${EoS_SOURCE_DIR}/kernel/include
+    ${EoS_SOURCE_DIR}/hal/include
+    ${EoS_SOURCE_DIR}/include)
+add_test(NAME test_vxworks_int COMMAND test_vxworks_int)
+
 # --- test_posix_threads: pthread attributes, create/join error paths (#270) ---
 # #includes services/posix/src/posix_threads.c with its POSIX names renamed
 # (it defines pthread_create/join/exit/self and the pthread_attr_* set, which
