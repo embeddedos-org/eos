@@ -706,3 +706,11 @@ if(NOT MSVC)
             "-DSOURCES=${EoS_SOURCE_DIR}/sim/qemu_arm64/eos_entry.c;${EoS_SOURCE_DIR}/sim/rpi4/eos_entry_rpi4.c;${EoS_SOURCE_DIR}/sim/stm32mp1/eos_entry_stm32mp1.c;${EoS_SOURCE_DIR}/sim/stm32mp1/eos_entry_stm32mp1_qemu.c"
             -P ${CMAKE_CURRENT_SOURCE_DIR}/check_sim_banner_version.cmake)
 endif()
+
+# --- test_posix_mq_close: mq_close invalidates the descriptor ---
+add_executable(test_posix_mq_close test_posix_mq_close.c)
+target_include_directories(test_posix_mq_close PRIVATE
+    ${EoS_SOURCE_DIR}/services/posix/include
+    ${EoS_SOURCE_DIR}/kernel/include
+    ${EoS_SOURCE_DIR}/hal/include)
+add_test(NAME test_posix_mq_close COMMAND test_posix_mq_close)

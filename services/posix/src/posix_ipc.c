@@ -25,6 +25,7 @@
 
 typedef struct {
     bool                active;
+    bool                closed;
     char                name[EOS_POSIX_MQ_NAME_MAX];
     eos_queue_handle_t  handle;
     size_t              msg_size;
@@ -74,8 +75,9 @@ mqd_t mq_open(const char *name, int oflag, ...) {
     int idx = mq_find_by_name(name);
 
     if (idx >= 0) {
-        /* Already exists — return existing descriptor */
+        /* Already exists — reopen a closed descriptor or return existing descriptor */
         mq_registry[idx].flags = oflag;
+        mq_registry[idx].closed = false;
         return (mqd_t)idx;
     }
 
@@ -102,6 +104,7 @@ mqd_t mq_open(const char *name, int oflag, ...) {
 
     posix_mq_entry_t *e = &mq_registry[slot];
     e->active   = true;
+    e->closed   = false;
     e->handle   = qh;
     e->msg_size = (size_t)attr->mq_msgsize;
     e->capacity = (uint32_t)attr->mq_maxmsg;
@@ -113,9 +116,11 @@ mqd_t mq_open(const char *name, int oflag, ...) {
 }
 
 int mq_close(mqd_t mqdes) {
-    /* Close does not destroy — just mark flags as closed */
+    /* Closing a descriptor invalidates that descriptor; the named queue
+     * remains available for other descriptors until mq_unlink(). */
     if (mqdes < 0 || mqdes >= EOS_POSIX_MQ_MAX) return -1;
-    if (!mq_registry[mqdes].active) return -1;
+    if (!mq_registry[mqdes].active || mq_registry[mqdes].closed) return -1;
+    mq_registry[mqdes].closed = true;
     return 0;
 }
 
@@ -124,7 +129,7 @@ int mq_send(mqd_t mqdes, const char *msg_ptr, size_t msg_len,
     (void)msg_prio;
     if (mqdes < 0 || mqdes >= EOS_POSIX_MQ_MAX) return -1;
     posix_mq_entry_t *e = &mq_registry[mqdes];
-    if (!e->active) return -1;
+    if (!e->active || e->closed) return -1;
     if (msg_len > e->msg_size) return -1;
 
     uint32_t timeout = (e->flags & EOS_O_NONBLOCK) ? EOS_NO_WAIT
@@ -140,7 +145,7 @@ ssize_t mq_receive(mqd_t mqdes, char *msg_ptr, size_t msg_len,
     if (msg_prio) *msg_prio = 0;
     if (mqdes < 0 || mqdes >= EOS_POSIX_MQ_MAX) return -1;
     posix_mq_entry_t *e = &mq_registry[mqdes];
-    if (!e->active) return -1;
+    if (!e->active || e->closed) return -1;
     if (msg_len < e->msg_size) return -1;
 
     uint32_t timeout = (e->flags & EOS_O_NONBLOCK) ? EOS_NO_WAIT
@@ -159,6 +164,7 @@ int mq_unlink(const char *name) {
 
     eos_queue_delete(mq_registry[idx].handle);
     mq_registry[idx].active = false;
+    mq_registry[idx].closed = false;
     return 0;
 }
 
@@ -182,6 +188,7 @@ int pipe(int pipefd[2]) {
 
     posix_mq_entry_t *e = &mq_registry[slot];
     e->active   = true;
+    e->closed   = false;
     e->handle   = qh;
     e->msg_size = 1;
     e->capacity = 64;
