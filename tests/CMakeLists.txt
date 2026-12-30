@@ -68,6 +68,10 @@ set_tests_properties(test_board_configs PROPERTIES
     WORKING_DIRECTORY ${EoS_SOURCE_DIR}
 )
 
+# --- test_stm32f4_uart_timer_args: STM32F4 UART/timer drivers, fake registers ---
+add_executable(test_stm32f4_uart_timer_args test_stm32f4_uart_timer_args.c)
+add_test(NAME test_stm32f4_uart_timer_args COMMAND test_stm32f4_uart_timer_args)
+
 # --- test_os_adapter: OS abstraction layer and its adapters ---
 add_executable(test_os_adapter test_os_adapter.c)
 target_link_libraries(test_os_adapter PRIVATE eos_compat)
