@@ -61,6 +61,10 @@ target_include_directories(test_esp32_adc_cal PRIVATE
     ${EoS_SOURCE_DIR}/hal/include)
 add_test(NAME test_esp32_adc_cal COMMAND test_esp32_adc_cal)
 
+# --- test_stm32f4_gpio_bounds: STM32F4 GPIO driver against fake registers ---
+add_executable(test_stm32f4_gpio_bounds test_stm32f4_gpio_bounds.c)
+add_test(NAME test_stm32f4_gpio_bounds COMMAND test_stm32f4_gpio_bounds)
+
 # --- test_board_configs: Board YAML schema shape ---
 add_executable(test_board_configs test_board_configs.c)
 add_test(NAME test_board_configs COMMAND test_board_configs boards)
