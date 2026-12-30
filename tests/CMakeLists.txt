@@ -524,6 +524,13 @@ add_executable(test_driver_recovery test_driver_recovery.c)
 target_link_libraries(test_driver_recovery PRIVATE eos_drivers)
 add_test(NAME test_driver_recovery COMMAND test_driver_recovery)
 
+# --- test_driver_registry: registration order in the EosDrvRegistry API ---
+# #includes drivers/src/driver.c, which no library target builds.
+add_executable(test_driver_registry test_driver_registry.c)
+target_include_directories(test_driver_registry PRIVATE
+    ${EoS_SOURCE_DIR}/drivers/include)
+add_test(NAME test_driver_registry COMMAND test_driver_registry)
+
 # test_net_integration.c is deliberately NOT registered. It hangs.
 #
 # test_accept_no_client() asserts that eos_net_accept() returns
