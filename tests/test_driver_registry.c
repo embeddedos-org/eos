@@ -102,6 +102,24 @@ static void test_unregister_last_and_only(void)
     assert(g_reg.drivers[0] == NULL);
 }
 
+static void on_remove_unregisters_a(EosDriver *drv)
+{
+    (void)drv;
+    assert(eos_drv_unregister(&g_reg, "a") == 0);
+}
+
+/* remove() may unregister another driver, which moves the entries. */
+static void test_unregister_from_remove_callback(void)
+{
+    setup("abcd");
+    g_drv[1].remove = on_remove_unregisters_a;
+    assert(eos_drv_unregister(&g_reg, "b") == 0);
+    assert(eos_drv_count(&g_reg) == 2);
+    assert(g_reg.drivers[0] == &g_drv[2]);
+    assert(g_reg.drivers[1] == &g_drv[3]);
+    assert(g_drv[1].state == EOS_DRV_UNLOADED);
+}
+
 /* A full table: the shift must stay inside drivers[], and the freed slot
  * must be usable again, at the end of the order. */
 static void test_unregister_from_full_registry(void)
@@ -127,6 +145,7 @@ int main(void)
     test_shutdown_order_after_unregister();
     test_class_index_after_unregister();
     test_unregister_last_and_only();
+    test_unregister_from_remove_callback();
     test_unregister_from_full_registry();
     printf("test_driver_registry: all tests passed\n");
     return 0;
