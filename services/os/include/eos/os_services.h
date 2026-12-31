@@ -118,7 +118,7 @@ typedef struct {
     uint32_t next_seq;
     char log_path[512];
     int persist;
-    int unread; /* the file holds something that is not in entries[] */
+    int unread; /* the file may hold lines that load has not read */
 } EosAuditLog;
 
 /* Start: init, then load, then record. Without load the sequence starts at 0
@@ -130,8 +130,9 @@ int  eos_audit_record(EosAuditLog *log, EosAuditLevel level,
                       const char *source, const char *message);
 
 /* Replaces the file with the entries in memory, at most the newest
- * EOS_AUDIT_MAX_ENTRIES. Returns -1 and leaves the file alone when it holds
- * something load has not read. */
+ * EOS_AUDIT_MAX_ENTRIES; older ones are dropped. Returns -1 and leaves the file
+ * alone when it holds lines load has not read or the new one cannot be written.
+ * Uses "<path>.tmp" on the way. */
 int  eos_audit_save(const EosAuditLog *log);
 
 /* Reads the newest entries back and continues the sequence. Call it once,

@@ -5,7 +5,6 @@
 #include "eos/os_services.h"
 #include "eos/crypto.h"
 #include <errno.h>
-#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -395,11 +394,36 @@ static const char *const s_audit_levels[] = {
  * message and the separators, below 400 characters. */
 #define AUDIT_LINE_LEN 512
 
+/* fopen() would create the log writable by everyone when the umask allows it.
+ * `mode` is "ab+" or "wb". */
+static FILE *audit_open_for_writing(const char *path, const char *mode) {
+#ifdef _WIN32
+    return fopen(path, mode);
+#else
+    int flags = mode[0] == 'a' ? O_RDWR | O_APPEND : O_WRONLY | O_TRUNC;
+    int fd = open(path, flags | O_CREAT, 0644);
+    if (fd < 0) return NULL;
+    FILE *fp = fdopen(fd, mode);
+    if (!fp) close(fd);
+    return fp;
+#endif
+}
+
 /* The one line format of the log file; audit_parse_line() reads it back:
- *   [sequence] milliseconds LEVEL [source] message */
+ *   [sequence] milliseconds LEVEL [source] message
+ * The time is turned into digits here because the printf() of newlib-nano,
+ * which the Arm toolchain files link, has no 64-bit conversions. */
 static void audit_write_line(FILE *fp, const EosAuditEntry *e) {
-    fprintf(fp, "[%" PRIu32 "] %" PRIu64 " %s [%s] %s\n",
-            e->sequence, e->timestamp, s_audit_levels[e->level],
+    char digits[21]; /* UINT64_MAX has 20 */
+    char *ms = &digits[sizeof(digits) - 1];
+    uint64_t v = e->timestamp;
+    *ms = '\0';
+    do {
+        *--ms = (char)('0' + (int)(v % 10));
+        v /= 10;
+    } while (v != 0);
+    fprintf(fp, "[%lu] %s %s [%s] %s\n",
+            (unsigned long)e->sequence, ms, s_audit_levels[e->level],
             e->source, e->message);
 }
 
@@ -504,7 +528,7 @@ int eos_audit_record(EosAuditLog *log, EosAuditLevel level,
     strncpy(e->message, message, sizeof(e->message) - 1);
 
     if (log->persist && log->log_path[0]) {
-        FILE *fp = fopen(log->log_path, "ab+");
+        FILE *fp = audit_open_for_writing(log->log_path, "ab+");
         if (fp) {
             /* A write that was cut off left no newline; start a line of our
              * own, or this entry becomes the tail of that one. */
@@ -519,15 +543,34 @@ int eos_audit_record(EosAuditLog *log, EosAuditLevel level,
 }
 
 int eos_audit_save(const EosAuditLog *log) {
+    char tmp_path[sizeof(log->log_path) + 4];
+    int failed;
+
     if (!log->log_path[0]) return -1;
     if (log->unread) return -1;
-    FILE *fp = fopen(log->log_path, "wb");
+
+    /* Written next to the log and then put in its place: a full disk or a
+     * power cut in the middle must not cost the entries already there. */
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", log->log_path);
+    FILE *fp = audit_open_for_writing(tmp_path, "wb");
     if (!fp) return -1;
     for (int i = 0; i < log->count; i++) {
         int idx = (log->head + i) % EOS_AUDIT_MAX_ENTRIES;
         audit_write_line(fp, &log->entries[idx]);
     }
-    fclose(fp);
+    failed = ferror(fp);
+    if (fclose(fp) != 0) failed = 1;
+    if (!failed) {
+#ifdef _WIN32
+        failed = !MoveFileExA(tmp_path, log->log_path, MOVEFILE_REPLACE_EXISTING);
+#else
+        failed = rename(tmp_path, log->log_path) != 0;
+#endif
+    }
+    if (failed) {
+        remove(tmp_path);
+        return -1;
+    }
     return 0;
 }
 

@@ -17,6 +17,8 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <signal.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -280,7 +282,13 @@ TEST(test_audit_save_preserves_order_after_wrap) {
 
 /* Files for the audit load tests. */
 static void audit_write_file(const char *path, const char *text) {
+#ifdef _WIN32
     FILE *fp = fopen(path, "wb");
+#else
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    ASSERT(fd >= 0);
+    FILE *fp = fdopen(fd, "wb");
+#endif
     ASSERT(fp != NULL);
     ASSERT(fputs(text, fp) >= 0);
     fclose(fp);
@@ -355,6 +363,69 @@ TEST(test_audit_save_refuses_a_file_that_was_not_loaded) {
     ASSERT(eos_audit_save(&log) == -1);
     remove(path);
 }
+
+TEST(test_audit_line_holds_the_whole_time) {
+    const char *path = "test_audit_time.log";
+    static EosAuditLog log;
+    static char text[64];
+    static const char *const times[] = { "0", "1798750000000", "18446744073709551615" };
+    for (size_t i = 0; i < sizeof(times) / sizeof(times[0]); i++) {
+        snprintf(text, sizeof(text), "[4294967294] %s INFO [a] b\n", times[i]);
+        audit_write_file(path, text);
+        eos_audit_init(&log, path);
+        ASSERT(eos_audit_load(&log) == 0);
+        ASSERT(eos_audit_save(&log) == 0);
+        static char saved[64];
+        audit_read_file(path, saved, sizeof(saved));
+        ASSERT(strcmp(saved, text) == 0);
+    }
+    remove(path);
+}
+
+#ifndef _WIN32
+TEST(test_audit_save_that_cannot_write_keeps_the_file) {
+    const char *path = "test_audit_full.log";
+    static EosAuditLog log;
+    struct rlimit saved_limit, none;
+    remove(path);
+    eos_audit_init(&log, path);
+    for (int i = 0; i < 200; i++)
+        ASSERT(eos_audit_record(&log, EOS_AUDIT_UPDATE, "ota", "kept") == 0);
+
+    /* A file size limit of 0 stands for a full disk. */
+    ASSERT(getrlimit(RLIMIT_FSIZE, &saved_limit) == 0);
+    none = saved_limit;
+    none.rlim_cur = 0;
+    void (*old_handler)(int) = signal(SIGXFSZ, SIG_IGN);
+    ASSERT(setrlimit(RLIMIT_FSIZE, &none) == 0);
+    int rc = eos_audit_save(&log);
+    ASSERT(setrlimit(RLIMIT_FSIZE, &saved_limit) == 0);
+    signal(SIGXFSZ, old_handler);
+
+    ASSERT(rc == -1);
+    ASSERT(audit_count_lines(path) == 200);
+    ASSERT(fopen("test_audit_full.log.tmp", "rb") == NULL);
+    ASSERT(eos_audit_save(&log) == 0);
+    ASSERT(audit_count_lines(path) == 200);
+    remove(path);
+}
+
+TEST(test_audit_log_is_not_writable_by_everyone) {
+    const char *path = "test_audit_mode.log";
+    static EosAuditLog log;
+    struct stat st;
+    remove(path);
+    mode_t old_mask = umask(0);
+    eos_audit_init(&log, path);
+    eos_audit_record(&log, EOS_AUDIT_INFO, "a", "b");
+    int appended = stat(path, &st) == 0 && (st.st_mode & 022) == 0;
+    int rc = eos_audit_save(&log);
+    int replaced = stat(path, &st) == 0 && (st.st_mode & 022) == 0;
+    umask(old_mask);
+    ASSERT(appended && rc == 0 && replaced);
+    remove(path);
+}
+#endif
 
 TEST(test_audit_load_keeps_the_newest_entries) {
     const char *path = "test_audit_newest.log";
@@ -996,6 +1067,11 @@ int main(void) {
     run_test_audit_save_preserves_order_after_wrap();
     run_test_audit_survives_a_restart();
     run_test_audit_save_refuses_a_file_that_was_not_loaded();
+    run_test_audit_line_holds_the_whole_time();
+#ifndef _WIN32
+    run_test_audit_save_that_cannot_write_keeps_the_file();
+    run_test_audit_log_is_not_writable_by_everyone();
+#endif
     run_test_audit_load_keeps_the_newest_entries();
     run_test_audit_load_reports_a_line_it_cannot_read();
     run_test_audit_load_refuses_fields_that_do_not_fit();
