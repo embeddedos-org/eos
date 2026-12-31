@@ -253,7 +253,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libsdl2-2.0-0 libslirp0 libpixman-1-0 libgcrypt20 libglib2.0-0 ninja-build
-          python3 -m pip install --quiet pyyaml esptool==5.6.0
+          python3 -m pip install --quiet pyyaml esptool==5.7.0
           mkdir -p "$RUNNER_TEMP/esp"
           cd "$RUNNER_TEMP/esp"
           curl -fsSL -o xtensa.tar.xz "$XTENSA_URL"
