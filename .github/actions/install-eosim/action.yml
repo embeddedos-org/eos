@@ -23,12 +23,21 @@ inputs:
 runs:
   using: composite
   steps:
+    # Inputs reach the scripts below as environment variables. A ${{ }}
+    # expansion is pasted into the script text before the shell or Python
+    # parses it, so a quote in the value would become code.
     - name: Clone and install EoSim at the pinned commit
       shell: bash
+      env:
+        EOSIM_COMMIT: ${{ inputs.commit }}
       run: |
         set -euo pipefail
+        if [[ ! "$EOSIM_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::error::commit must be a full 40-character SHA, got '$EOSIM_COMMIT'"
+          exit 1
+        fi
         git clone --filter=blob:none https://github.com/embeddedos-org/EoSim.git "${RUNNER_TEMP}/EoSim"
-        git -C "${RUNNER_TEMP}/EoSim" checkout --detach "${{ inputs.commit }}"
+        git -C "${RUNNER_TEMP}/EoSim" checkout --detach "$EOSIM_COMMIT"
         pip install "${RUNNER_TEMP}/EoSim"
 
     - name: Stage platform data
@@ -49,13 +58,16 @@ runs:
 
     - name: Assert the installed dist version
       shell: bash
+      env:
+        EXPECTED_DIST: ${{ inputs.expected-dist }}
       run: |
         set -euo pipefail
         python - <<'PYEOF'
         import importlib.metadata as m
+        import os
         import sys
         got = m.version("eosim")
-        want = "${{ inputs.expected-dist }}"
+        want = os.environ["EXPECTED_DIST"]
         print(f"eosim dist version: {got}")
         sys.exit(0 if got == want else f"expected {want}, got {got}")
         PYEOF

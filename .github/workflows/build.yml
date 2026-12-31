@@ -13,6 +13,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Every job sets timeout-minutes. GitHub's default is 6 hours, so one hung
+# apt-get or test holds a runner, and the gate waiting on it, for that long.
+# 60 is about twice the slowest healthy run seen (33 min, a slow apt mirror).
 jobs:
   # ──────────────────────────────────────────────
   # Host build — compile + run ALL tests on x86_64
@@ -20,6 +23,7 @@ jobs:
   test-host:
     name: Host Tests (x86_64)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -97,6 +101,7 @@ jobs:
   build-arm:
     name: Cross-compile ARM Cortex-M4
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -137,7 +142,7 @@ jobs:
           echo "✓ ARM Cortex-M4 build complete"
 
       - name: Upload firmware artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: eos-stm32f4-firmware
           path: |
@@ -150,6 +155,7 @@ jobs:
   test-qemu:
     name: QEMU Boot Test
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -228,6 +234,7 @@ jobs:
   test-qemu-esp32:
     name: QEMU ESP32 Boot Test
     runs-on: ubuntu-22.04
+    timeout-minutes: 60
     env:
       XTENSA_URL: https://github.com/espressif/crosstool-NG/releases/download/esp-14.2.0_20241119/xtensa-esp-elf-14.2.0_20241119-x86_64-linux-gnu.tar.xz
       XTENSA_SHA256: e3e6dcf3d275c3c9ab0e4c8a9d93fd10e7efc035d435460576c9d95b4140c676
@@ -238,7 +245,7 @@ jobs:
 
       # Ubuntu 22.04's own pip mis-builds esptool 5.6.0's metadata ("project
       # name unknown") and then refuses it; a current Python and pip do not.
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -246,7 +253,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libsdl2-2.0-0 libslirp0 libpixman-1-0 libgcrypt20 libglib2.0-0 ninja-build
-          python3 -m pip install --quiet pyyaml esptool==5.6.0
+          python3 -m pip install --quiet pyyaml esptool==5.7.0
           mkdir -p "$RUNNER_TEMP/esp"
           cd "$RUNNER_TEMP/esp"
           curl -fsSL -o xtensa.tar.xz "$XTENSA_URL"
@@ -355,6 +362,7 @@ jobs:
   build-gate:
     name: Build Gate
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     needs: [test-host, build-arm, test-qemu, test-qemu-esp32]
     if: always()
     steps:

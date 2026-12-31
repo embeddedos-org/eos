@@ -160,6 +160,28 @@ static void test_independent_nodes(void) {
     ASSERT(g.sorted_count == 3, "all 3 independent nodes sorted");
 }
 
+static void test_duplicate_node_name(void) {
+    printf("test_duplicate_node_name:\n");
+    EosGraph g;
+    eos_graph_init(&g);
+
+    int id1, id2;
+    EosResult r;
+
+    r = eos_graph_add_node(&g, "zlib", EOS_NODE_PACKAGE, EOS_BUILD_CMAKE, &id1);
+    ASSERT(r == EOS_OK, "first zlib succeeds");
+    ASSERT(id1 == 0, "first zlib gets id 0");
+
+    r = eos_graph_add_node(&g, "zlib", EOS_NODE_PACKAGE, EOS_BUILD_CMAKE, &id2);
+    ASSERT(r == EOS_ERR_INVALID, "duplicate zlib is rejected");
+    ASSERT(g.node_count == 1, "node count stays at 1 after duplicate");
+
+    /* A different name still succeeds */
+    r = eos_graph_add_node(&g, "busybox", EOS_NODE_PACKAGE, EOS_BUILD_KBUILD, &id2);
+    ASSERT(r == EOS_OK, "different name succeeds after duplicate rejection");
+    ASSERT(id2 == 1, "next id is 1");
+}
+
 static void test_invalid_inputs(void) {
     printf("test_invalid_inputs:\n");
     EosGraph g;
@@ -208,6 +230,7 @@ int main(void) {
     test_topological_sort_diamond();
     test_cycle_detection();
     test_independent_nodes();
+    test_duplicate_node_name();
     test_invalid_inputs();
 
     printf("\n=== Results: %d/%d passed ===\n", tests_passed, tests_run);

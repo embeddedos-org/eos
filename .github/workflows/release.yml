@@ -75,7 +75,7 @@ jobs:
           cp -r kernel/include/* staging/include/ 2>/dev/null || true
           cp -r hal/include/* staging/include/ 2>/dev/null || true
           tar czf eos-${{ steps.version.outputs.version }}-${{ matrix.arch }}.tar.gz -C staging .
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: eos-${{ matrix.arch }}
           path: "*.tar.gz"
@@ -107,7 +107,7 @@ jobs:
           cp -r kernel/include/* staging/include/ 2>/dev/null || true
           cp -r hal/include/* staging/include/ 2>/dev/null || true
           tar czf eos-${{ steps.version.outputs.version }}-linux-x86_64.tar.gz -C staging .
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: eos-linux-x86_64
           path: "*.tar.gz"
@@ -176,7 +176,7 @@ jobs:
           # Notarize
           xcrun notarytool submit eos-${{ steps.version.outputs.version }}-macos-${{ matrix.arch }}.tar.gz \
             --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait || true
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: eos-macos-${{ matrix.arch }}
           path: "*.tar.gz"
@@ -233,7 +233,7 @@ jobs:
           Get-ChildItem staging/lib/*.lib -ErrorAction SilentlyContinue | ForEach-Object {
             & signtool sign /f cert.pfx /p "$env:WINDOWS_CERT_PASSWORD" /tr $TS /td sha256 /fd sha256 $_.FullName
           }
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: eos-windows-${{ matrix.arch }}
           path: |
@@ -269,7 +269,7 @@ jobs:
           mkdir -p staging
           find build -name "*.a" -exec cp {} staging/ \;
           tar czf eos-${{ steps.version.outputs.version }}-product-${{ matrix.product }}.tar.gz -C staging .
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: eos-product-${{ matrix.product }}
           path: "*.tar.gz"

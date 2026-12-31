@@ -45,13 +45,21 @@ int eos_drv_register(EosDrvRegistry *reg, EosDriver *drv) {
 }
 
 int eos_drv_unregister(EosDrvRegistry *reg, const char *name) {
-    if (!reg || !name) return -1;
+    EosDriver *drv = eos_drv_find(reg, name);
+    if (!drv) return -1;
+    if (drv->state == EOS_DRV_BOUND)
+        eos_drv_unbind(reg, name);
+
+    /* Look up the index only now: remove() may have unregistered others. */
     for (int i = 0; i < reg->count; i++) {
-        if (reg->drivers[i] && strcmp(reg->drivers[i]->name, name) == 0) {
-            if (reg->drivers[i]->state == EOS_DRV_BOUND)
-                eos_drv_unbind(reg, name);
-            reg->drivers[i]->state = EOS_DRV_UNLOADED;
-            reg->drivers[i] = reg->drivers[--reg->count];
+        if (reg->drivers[i] == drv) {
+            drv->state = EOS_DRV_UNLOADED;
+            /* Shift rather than swap in the last entry: suspend, resume and
+             * shutdown rely on the registration order. */
+            for (int j = i; j < reg->count - 1; j++) {
+                reg->drivers[j] = reg->drivers[j + 1];
+            }
+            reg->drivers[--reg->count] = NULL;
             return 0;
         }
     }
