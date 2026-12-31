@@ -476,7 +476,6 @@ TEST(test_audit_respects_the_owner_and_permissions_of_the_log) {
 TEST(test_audit_save_does_not_replace_a_link) {
     const char *path = "test_audit_link.log", *target = "test_audit_target.log";
     static EosAuditLog log;
-    struct stat st;
     remove(path);
     remove(target);
     audit_write_file(target, "[0] 5 INFO [a] b\n");
@@ -486,8 +485,7 @@ TEST(test_audit_save_does_not_replace_a_link) {
     ASSERT(eos_audit_record(&log, EOS_AUDIT_INFO, "a", "c") == 0);
     ASSERT(eos_audit_save(&log) == -1);
     ASSERT(audit_count_lines(target) == 2);
-    int rc = lstat(path, &st);
-    ASSERT(rc == 0 && S_ISLNK(st.st_mode));
+    ASSERT(open(path, O_RDONLY | O_NOFOLLOW) == -1);   /* still a link */
     remove(path);
     remove(target);
 }
