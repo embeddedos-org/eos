@@ -92,26 +92,24 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake build-essential valgrind
 
+      # `ctest -T memcheck` needs the DartConfiguration.tcl that include(CTest)
+      # writes, and this project only calls enable_testing(), so it stopped
+      # with "Cannot find file" and checked nothing. CMake prefixes every test
+      # that runs a built executable with the emulator instead, so plain ctest
+      # runs each one under Valgrind with its own arguments and directory.
       - name: Build (Debug)
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Debug -DEOS_BUILD_TESTS=ON
+          cmake -B build -DCMAKE_BUILD_TYPE=Debug -DEOS_BUILD_TESTS=ON \
+            "-DCMAKE_CROSSCOMPILING_EMULATOR=valgrind;--quiet;--leak-check=full;--track-origins=yes;--error-exitcode=99"
           cmake --build build -j$(nproc)
 
+      # No `|| true`: a Valgrind error makes the test exit 99, and that has to
+      # fail this job or the report below says success over it.
       - name: Run tests under Valgrind
         run: |
-          ctest --test-dir build --output-on-failure \
-            -T memcheck \
-            --overwrite MemoryCheckCommand=valgrind \
-            --overwrite "MemoryCheckCommandOptions=--leak-check=full --show-leak-kinds=all --error-exitcode=1 --track-origins=yes" \
-            || true
-
-      - name: Run Valgrind directly on test binaries
-        run: |
-          for test in $(find build -name "eos_test_*" -o -name "test_*" -type f -executable 2>/dev/null); do
-            echo "=== Valgrind: $(basename $test) ==="
-            valgrind --leak-check=full --show-leak-kinds=all --error-exitcode=1 \
-              --track-origins=yes "$test" || true
-          done
+          grep -rq valgrind build --include=CTestTestfile.cmake
+          ctest --test-dir build --output-on-failure --no-tests=error \
+            --timeout 600 --parallel "$(nproc)"
 
   report:
     name: Weekly Report

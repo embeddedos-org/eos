@@ -17,6 +17,10 @@ EosResult eos_graph_add_node(EosGraph *g, const char *name, EosNodeType type,
     if (!g || !name || name[0] == '\0' || strlen(name) >= EOS_MAX_NAME) {
         return EOS_ERR_INVALID;
     }
+    if (eos_graph_find_node(g, name) >= 0) {
+        EOS_ERROR("Graph: duplicate node name '%s'", name);
+        return EOS_ERR_INVALID;
+    }
     if (g->node_count >= EOS_MAX_NODES) {
         EOS_ERROR("Graph node overflow (max %d)", EOS_MAX_NODES);
         return EOS_ERR_OVERFLOW;

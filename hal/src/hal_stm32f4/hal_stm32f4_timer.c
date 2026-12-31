@@ -8,10 +8,12 @@
 
 #include <stdint.h>
 
+#ifndef TIM2_BASE               /* the host test points these at memory */
 #define TIM2_BASE 0x40000000UL
 #define TIM3_BASE 0x40000400UL
 #define TIM4_BASE 0x40000800UL
 #define TIM5_BASE 0x40000C00UL
+#endif
 
 typedef struct {
     volatile uint32_t CR1;
@@ -52,6 +54,10 @@ extern void eos_stm32f4_rcc_enable_apb1(uint32_t periph_mask);
 int eos_stm32f4_timer_init(uint8_t timer_idx, uint32_t prescaler, uint32_t period)
 {
     if (timer_idx > 3) return -1;
+    /* PSC and ARR hold the value minus one, so 0 would wrap to the longest
+     * setting. PSC is 16 bits; so is ARR on TIM3 and TIM4 (TIM2/TIM5: 32). */
+    if (prescaler == 0U || prescaler > 0x10000U || period == 0U) return -1;
+    if ((timer_idx == 1U || timer_idx == 2U) && period > 0x10000U) return -1;
 
     uint32_t rcc_bit = (1U << timer_idx); /* TIM2=bit0, TIM3=bit1, etc. */
     eos_stm32f4_rcc_enable_apb1(rcc_bit);

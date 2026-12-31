@@ -1,0 +1,37 @@
+# Keep the build context to the sources. The Dockerfile runs `COPY . .` and
+# then `cmake -B build`: a host build/ copied in carries a CMakeCache.txt that
+# names the host's source path, and CMake refuses to configure over it.
+
+# Version control and editor state
+.git
+.idea
+.vscode
+.DS_Store
+**/.DS_Store
+
+# Build trees (same names as .gitignore)
+build
+build-*
+build_test
+build_coverage
+build_qemu_arm64
+build_sim
+_build*
+bsan*
+dist
+target
+.eos
+
+# Python environments and caches
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+
+# Secrets that must not end up in an image layer
+.env
+.env.*
+**/*.pem
+**/*.key
+**/*.pfx
+**/*.p12

@@ -1,9 +1,8 @@
 site_name: EoS Documentation
-site_description: Next-generation embedded OS build system
-site_url: https://eos.dev
+site_description: Multi-platform embedded OS framework with runtime services
 
 repo_name: eos
-repo_url: https://github.com/example/eos
+repo_url: https://github.com/embeddedos-org/eos
 
 theme:
   name: material
@@ -33,30 +32,24 @@ theme:
     repo: fontawesome/brands/github
 
 nav:
-  - Home: index.md
-  - Getting Started: getting-started.md
+  - Home: wiki/Home.md
+  - Getting Started:
+    - Overview: getting-started.md
+    - Host: quickstart-host.md
+    - STM32: quickstart-stm32.md
+    - nRF52: quickstart-nrf52.md
+    - Raspberry Pi 4: quickstart-rpi4.md
+    - Choosing a Product Profile: choosing-a-product-profile.md
+    - Troubleshooting: troubleshooting.md
   - Architecture: architecture.md
-  - User Guide:
-    - Build: guide/build.md
-    - System: guide/system.md
-    - Firmware: guide/firmware.md
-    - Hybrid: guide/hybrid.md
-    - Layers: guide/layers.md
-  - Configuration:
-    - eos.yaml Schema: config/schema.md
-    - Toolchains: config/toolchains.md
-    - Boards: config/boards.md
-  - API Reference:
-    - Core Types: api/types.md
-    - Config: api/config.md
-    - Graph: api/graph.md
-    - Backends: api/backends.md
-    - System: api/system.md
-    - Firmware: api/firmware.md
-  - Examples:
-    - Linux Image: examples/linux.md
-    - RTOS Firmware: examples/rtos.md
-    - Hybrid System: examples/hybrid.md
+  - Guides:
+    - Integration: integration-guide.md
+    - Adding Hardware: adding-hardware.md
+    - UI: ui-guide.md
+    - Security Hardening: security-hardening-guide.md
+  - API:
+    - Reference: api-reference.md
+    - Versioning Policy: api-versioning-policy.md
 
 markdown_extensions:
   - admonition
@@ -85,4 +78,4 @@ plugins:
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/example/eos
+      link: https://github.com/embeddedos-org/eos
