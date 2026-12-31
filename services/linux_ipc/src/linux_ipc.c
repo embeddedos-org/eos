@@ -113,8 +113,14 @@ int eos_epoll_ctl(int epfd, int op, int fd, eos_epoll_event_t *event) {
     switch (op) {
         case EOS_EPOLL_CTL_ADD: eop = EPOLL_CTL_ADD; break;
         case EOS_EPOLL_CTL_MOD: eop = EPOLL_CTL_MOD; break;
-        case EOS_EPOLL_CTL_DEL: eop = EPOLL_CTL_DEL; break;
-        default: return -1;
+        case EOS_EPOLL_CTL_DEL: {
+        int at = epoll_find(set, fd);
+        if (at < 0) return -1;
+        epoll_remove_at(set, at);
+        return 0;
+    }
+
+    default: return -1;
     }
     return epoll_ctl(epfd, eop, fd, event ? &ev : NULL);
 }
@@ -257,8 +263,38 @@ static int alloc_bind_entry(void) {
     return -1;
 }
 
+static int epoll_find(const eos_epoll_set_t *set, int fd) {
+    for (int i = 0; i < set->count; i++) {
+        if (set->tracked_fds[i] == (uint16_t)fd) return i;
+    }
+    return -1;
+}
+
+static void epoll_remove_at(eos_epoll_set_t *set, int i) {
+    for (int j = i; j < set->count - 1; j++) {
+        set->tracked_fds[j]    = set->tracked_fds[j + 1];
+        set->tracked_events[j] = set->tracked_events[j + 1];
+        set->tracked_data[j]   = set->tracked_data[j + 1];
+    }
+    set->count--;
+}
+
+/* Closing a descriptor takes it out of every epoll set, as on Linux. Left
+ * there, its number was soon reused, and the new owner's events were reported
+ * with the closed descriptor's data pointer. */
+static void epoll_forget_fd(int fd) {
+    for (int i = 0; i < EOS_LINUX_IPC_MAX_FDS; i++) {
+        eos_epoll_set_t *set = fd_table[i].epoll_set;
+        if (!set) continue;
+        int at = epoll_find(set, fd);
+        if (at >= 0) epoll_remove_at(set, at);
+    }
+}
+
 static void release_fd(int fd) {
     if (!valid_fd(fd)) return;
+
+    epoll_forget_fd(fd);
 
     linux_ipc_fd_entry_t *e = &fd_table[fd];
     if (e->queue_valid) {
@@ -635,6 +671,7 @@ int eos_epoll_ctl(int epfd, int op, int fd, eos_epoll_event_t *event) {
     case EOS_EPOLL_CTL_ADD:
         if (set->count >= EOS_EPOLL_MAX_EVENTS) return -1;
         if (!event) return -1;
+        if (epoll_find(set, fd) >= 0) return -1;   /* EEXIST */
         set->tracked_fds[set->count]    = (uint16_t)fd;
         set->tracked_events[set->count] = event->events;
         set->tracked_data[set->count]   = event->data;
