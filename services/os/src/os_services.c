@@ -425,7 +425,8 @@ static FILE *audit_open_to_append(const char *path) {
 
 /* Creates the file that will take the place of the log at `path`, with the
  * same owner, group and permissions. NULL if the caller may not write to that
- * log or cannot give the new file its owner and group. */
+ * log or cannot give the new file its owner and group, and if the log is a
+ * link or a device: the rename would replace that and not what is behind it. */
 static FILE *audit_open_replacement(const char *tmp_path, const char *path) {
     remove(tmp_path); /* left by a save that was cut off */
 #ifdef _WIN32
@@ -434,9 +435,9 @@ static FILE *audit_open_replacement(const char *tmp_path, const char *path) {
 #else
     struct stat st, made;
     int exists = 0;
-    int fd = open(path, O_WRONLY);
+    int fd = open(path, O_WRONLY | O_NOFOLLOW);
     if (fd >= 0) {
-        exists = fstat(fd, &st) == 0;
+        exists = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
         close(fd);
         if (!exists) return NULL;
     } else if (errno != ENOENT) {

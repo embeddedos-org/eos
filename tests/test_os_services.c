@@ -473,6 +473,25 @@ TEST(test_audit_respects_the_owner_and_permissions_of_the_log) {
     remove(path);
 }
 
+TEST(test_audit_save_does_not_replace_a_link) {
+    const char *path = "test_audit_link.log", *target = "test_audit_target.log";
+    static EosAuditLog log;
+    struct stat st;
+    remove(path);
+    remove(target);
+    audit_write_file(target, "[0] 5 INFO [a] b\n");
+    ASSERT(symlink(target, path) == 0);
+    eos_audit_init(&log, path);
+    ASSERT(eos_audit_load(&log) == 0);
+    ASSERT(eos_audit_record(&log, EOS_AUDIT_INFO, "a", "c") == 0);
+    ASSERT(eos_audit_save(&log) == -1);
+    ASSERT(audit_count_lines(target) == 2);
+    int rc = lstat(path, &st);
+    ASSERT(rc == 0 && S_ISLNK(st.st_mode));
+    remove(path);
+    remove(target);
+}
+
 TEST(test_audit_log_is_not_writable_by_everyone) {
     const char *path = "test_audit_mode.log";
     static EosAuditLog log;
@@ -1133,6 +1152,7 @@ int main(void) {
     run_test_audit_line_holds_the_whole_time();
 #ifndef _WIN32
     run_test_audit_save_that_cannot_write_keeps_the_file();
+    run_test_audit_save_does_not_replace_a_link();
     run_test_audit_log_is_not_writable_by_everyone();
     run_test_audit_save_keeps_the_permissions_of_the_log();
     run_test_audit_respects_the_owner_and_permissions_of_the_log();
