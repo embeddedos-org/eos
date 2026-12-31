@@ -410,19 +410,28 @@ TEST(test_audit_save_that_cannot_write_keeps_the_file) {
     remove(path);
 }
 
+/* Asks the open file, not the name, so nothing can change in between. */
+static int audit_others_can_write(const char *path) {
+    struct stat st;
+    int fd = open(path, O_RDONLY);
+    ASSERT(fd >= 0);
+    ASSERT(fstat(fd, &st) == 0);
+    close(fd);
+    return (st.st_mode & 022) != 0;
+}
+
 TEST(test_audit_log_is_not_writable_by_everyone) {
     const char *path = "test_audit_mode.log";
     static EosAuditLog log;
-    struct stat st;
     remove(path);
     mode_t old_mask = umask(0);
     eos_audit_init(&log, path);
     eos_audit_record(&log, EOS_AUDIT_INFO, "a", "b");
-    int appended = stat(path, &st) == 0 && (st.st_mode & 022) == 0;
+    int after_record = audit_others_can_write(path);
     int rc = eos_audit_save(&log);
-    int replaced = stat(path, &st) == 0 && (st.st_mode & 022) == 0;
+    int after_save = audit_others_can_write(path);
     umask(old_mask);
-    ASSERT(appended && rc == 0 && replaced);
+    ASSERT(!after_record && rc == 0 && !after_save);
     remove(path);
 }
 #endif
