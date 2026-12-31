@@ -114,7 +114,10 @@ typedef struct eos_os_adapter {
 /**
  * Register an OS adapter. Up to EOS_MAX_OS_ADAPTERS can be registered.
  * The first adapter registered becomes the active adapter automatically.
- * @return 0 on success, -1 if registry full.
+ * An adapter already registered, or one whose name is already registered,
+ * is refused: eos_os_adapter_set_active() could never select it.
+ * @return 0 on success, -1 if adapter is NULL, already registered, its
+ *         name is taken, or the registry is full.
  */
 int eos_os_adapter_register(const eos_os_adapter_t *adapter);
 
