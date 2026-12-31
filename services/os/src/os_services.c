@@ -10,6 +10,7 @@
 #include <string.h>
 #include <time.h>
 #ifdef _WIN32
+#include <io.h>
 #include <process.h>
 #include <windows.h>
 #else
@@ -394,18 +395,73 @@ static const char *const s_audit_levels[] = {
  * message and the separators, below 400 characters. */
 #define AUDIT_LINE_LEN 512
 
+/* A write that was cut off leaves a last line without its newline. A file that
+ * cannot be read says nothing about that and counts as whole. */
+static int audit_last_line_is_cut(const char *path) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return 0;
+    int cut = 0;
+    if (fseek(fp, -1, SEEK_END) == 0) {
+        int c = fgetc(fp);
+        cut = c != EOF && c != '\n';
+    }
+    fclose(fp);
+    return cut;
+}
+
 /* fopen() would create the log writable by everyone when the umask allows it.
- * `mode` is "ab+" or "wb". */
-static FILE *audit_open_for_writing(const char *path, const char *mode) {
+ * Write-only, so a caller that may add to the log but not read it still can. */
+static FILE *audit_open_to_append(const char *path) {
 #ifdef _WIN32
-    return fopen(path, mode);
+    return fopen(path, "ab");
 #else
-    int flags = mode[0] == 'a' ? O_RDWR | O_APPEND : O_WRONLY | O_TRUNC;
-    int fd = open(path, flags | O_CREAT, 0644);
+    int fd = open(path, O_WRONLY | O_APPEND | O_CREAT, 0644);
     if (fd < 0) return NULL;
-    FILE *fp = fdopen(fd, mode);
+    FILE *fp = fdopen(fd, "ab");
     if (!fp) close(fd);
     return fp;
+#endif
+}
+
+/* Creates the file that will take the place of the log at `path`, with the
+ * same permissions. NULL if the caller may not write to that log. */
+static FILE *audit_open_replacement(const char *tmp_path, const char *path) {
+    remove(tmp_path); /* left by a save that was cut off */
+#ifdef _WIN32
+    (void)path;
+    return fopen(tmp_path, "wb");
+#else
+    struct stat st;
+    int exists = 0;
+    int fd = open(path, O_WRONLY);
+    if (fd >= 0) {
+        exists = fstat(fd, &st) == 0;
+        close(fd);
+        if (!exists) return NULL;
+    } else if (errno != ENOENT) {
+        return NULL;
+    }
+
+    fd = open(tmp_path, O_WRONLY | O_CREAT | O_EXCL, exists ? 0600 : 0644);
+    if (fd < 0) return NULL;
+    FILE *fp = NULL;
+    if (!exists || fchmod(fd, st.st_mode & 0777) == 0) fp = fdopen(fd, "wb");
+    if (!fp) {
+        close(fd);
+        remove(tmp_path);
+    }
+    return fp;
+#endif
+}
+
+/* Hands the file's content to the storage device. Without this the rename in
+ * eos_audit_save() could reach it first, and a power cut leave an empty log. */
+static int audit_sync(FILE *fp) {
+    if (fflush(fp) != 0) return -1;
+#ifdef _WIN32
+    return _commit(_fileno(fp));
+#else
+    return fsync(fileno(fp));
 #endif
 }
 
@@ -449,7 +505,8 @@ static int audit_parse_line(const char *line, EosAuditEntry *e) {
     memset(e, 0, sizeof(*e));
 
     if (*line++ != '[') return -1;
-    line = audit_parse_number(line, "] ", UINT32_MAX, &sequence);
+    /* The last number is refused: no sequence could follow it. */
+    line = audit_parse_number(line, "] ", UINT32_MAX - 1, &sequence);
     if (!line) return -1;
     line = audit_parse_number(line, " ", UINT64_MAX, &timestamp);
     if (!line) return -1;
@@ -528,13 +585,12 @@ int eos_audit_record(EosAuditLog *log, EosAuditLevel level,
     strncpy(e->message, message, sizeof(e->message) - 1);
 
     if (log->persist && log->log_path[0]) {
-        FILE *fp = audit_open_for_writing(log->log_path, "ab+");
+        /* After a cut-off line, start one of our own, or this entry becomes
+         * the tail of that one. */
+        int cut = audit_last_line_is_cut(log->log_path);
+        FILE *fp = audit_open_to_append(log->log_path);
         if (fp) {
-            /* A write that was cut off left no newline; start a line of our
-             * own, or this entry becomes the tail of that one. */
-            int torn = fseek(fp, -1, SEEK_END) == 0 && fgetc(fp) != '\n';
-            fseek(fp, 0, SEEK_END);
-            if (torn) fputc('\n', fp);
+            if (cut) fputc('\n', fp);
             audit_write_line(fp, e);
             fclose(fp);
         }
@@ -552,17 +608,18 @@ int eos_audit_save(const EosAuditLog *log) {
     /* Written next to the log and then put in its place: a full disk or a
      * power cut in the middle must not cost the entries already there. */
     snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", log->log_path);
-    FILE *fp = audit_open_for_writing(tmp_path, "wb");
+    FILE *fp = audit_open_replacement(tmp_path, log->log_path);
     if (!fp) return -1;
     for (int i = 0; i < log->count; i++) {
         int idx = (log->head + i) % EOS_AUDIT_MAX_ENTRIES;
         audit_write_line(fp, &log->entries[idx]);
     }
-    failed = ferror(fp);
+    failed = ferror(fp) || audit_sync(fp) != 0;
     if (fclose(fp) != 0) failed = 1;
     if (!failed) {
 #ifdef _WIN32
-        failed = !MoveFileExA(tmp_path, log->log_path, MOVEFILE_REPLACE_EXISTING);
+        failed = !MoveFileExA(tmp_path, log->log_path, 
+                              MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 #else
         failed = rename(tmp_path, log->log_path) != 0;
 #endif

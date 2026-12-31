@@ -411,13 +411,53 @@ TEST(test_audit_save_that_cannot_write_keeps_the_file) {
 }
 
 /* Asks the open file, not the name, so nothing can change in between. */
-static int audit_others_can_write(const char *path) {
+static int audit_mode(const char *path) {
     struct stat st;
-    int fd = open(path, O_RDONLY);
+    int fd = open(path, O_WRONLY);
     ASSERT(fd >= 0);
     ASSERT(fstat(fd, &st) == 0);
     close(fd);
-    return (st.st_mode & 022) != 0;
+    return (int)(st.st_mode & 0777);
+}
+
+/* Runs save under a umask that would hide a missing fchmod() either way. */
+TEST(test_audit_save_keeps_the_permissions_of_the_log) {
+    static const mode_t modes[] = { 0600, 0640, 0660 };
+    const char *path = "test_audit_perm.log";
+    static EosAuditLog log;
+    for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+        remove(path);
+        eos_audit_init(&log, path);
+        ASSERT(eos_audit_record(&log, EOS_AUDIT_SECURITY, "a", "b") == 0);
+        ASSERT(chmod(path, modes[i]) == 0);
+        audit_write_file("test_audit_perm.log.tmp", "left by a save that was cut off");
+        mode_t old_mask = umask(022);
+        int rc = eos_audit_save(&log);
+        umask(old_mask);
+        ASSERT(rc == 0);
+        ASSERT(audit_mode(path) == (int)modes[i]);
+        ASSERT(audit_count_lines(path) == 1);
+    }
+    remove(path);
+}
+
+/* The super-user passes every permission check, so the two halves of this
+ * test say nothing there. */
+TEST(test_audit_respects_the_permissions_of_the_log) {
+    const char *path = "test_audit_wonly.log";
+    static EosAuditLog log;
+    remove(path);
+    if (geteuid() != 0) {
+        eos_audit_init(&log, path);
+        ASSERT(eos_audit_record(&log, EOS_AUDIT_INFO, "a", "one") == 0);
+        ASSERT(chmod(path, 0200) == 0);          /* may add, may not read */
+        ASSERT(eos_audit_record(&log, EOS_AUDIT_INFO, "a", "two") == 0);
+        ASSERT(chmod(path, 0400) == 0);          /* may read, may not write */
+        ASSERT(audit_count_lines(path) == 2);
+        ASSERT(eos_audit_save(&log) == -1);
+        ASSERT(audit_count_lines(path) == 2);
+        remove(path);
+    }
 }
 
 TEST(test_audit_log_is_not_writable_by_everyone) {
@@ -427,9 +467,9 @@ TEST(test_audit_log_is_not_writable_by_everyone) {
     mode_t old_mask = umask(0);
     eos_audit_init(&log, path);
     eos_audit_record(&log, EOS_AUDIT_INFO, "a", "b");
-    int after_record = audit_others_can_write(path);
+    int after_record = audit_mode(path) & 022;
     int rc = eos_audit_save(&log);
-    int after_save = audit_others_can_write(path);
+    int after_save = audit_mode(path) & 022;
     umask(old_mask);
     ASSERT(!after_record && rc == 0 && !after_save);
     remove(path);
@@ -469,6 +509,7 @@ TEST(test_audit_load_reports_a_line_it_cannot_read) {
         "[1] 5 INFO ota no brackets",
         "[1] 5 INFO [ota]",
         "[4294967296] 5 INFO [ota] sequence out of range",
+        "[4294967295] 5 INFO [ota] nothing can follow this sequence",
         "[1] 18446744073709551616 INFO [ota] time out of range",
         "[-1] 5 INFO [ota] sign",
         "[ 1] 5 INFO [ota] blank",
@@ -1080,6 +1121,8 @@ int main(void) {
 #ifndef _WIN32
     run_test_audit_save_that_cannot_write_keeps_the_file();
     run_test_audit_log_is_not_writable_by_everyone();
+    run_test_audit_save_keeps_the_permissions_of_the_log();
+    run_test_audit_respects_the_permissions_of_the_log();
 #endif
     run_test_audit_load_keeps_the_newest_entries();
     run_test_audit_load_reports_a_line_it_cannot_read();
