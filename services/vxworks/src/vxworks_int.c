@@ -102,6 +102,8 @@ STATUS intConnect(int vector, VOIDFUNCPTR routine, int parameter)
     if (vector < 0 || vector >= EOS_VXWORKS_MAX_VECTORS) return ERROR;
     if (routine == NULL) return ERROR;
 
+    /* Filled in before registering: the interrupt may fire straight away. */
+    vxw_isr_entry_t previous = s_isr_table[vector];
     s_isr_table[vector].routine   = routine;
     s_isr_table[vector].parameter = parameter;
     s_isr_table[vector].connected = true;
@@ -109,7 +111,12 @@ STATUS intConnect(int vector, VOIDFUNCPTR routine, int parameter)
     int rc = eos_irq_register((uint16_t)vector,
                               s_trampoline_lut[vector],
                               EOS_VXWORKS_DEFAULT_IRQ_PRIO);
-    return (rc == 0) ? OK : ERROR;
+    if (rc != 0) {
+        /* An ISR connected earlier is still registered; keep it working. */
+        s_isr_table[vector] = previous;
+        return ERROR;
+    }
+    return OK;
 }
 
 int intLock(void)
