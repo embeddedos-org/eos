@@ -37,6 +37,8 @@ typedef struct {
 } EosLayerSet;
 
 EosResult eos_layer_load(EosLayer *layer, const char *yaml_path);
+/* Loads one layer per path. More than EOS_MAX_LAYERS paths is refused with
+ * EOS_ERR_OVERFLOW, and the set is left empty. */
 EosResult eos_layer_set_load(EosLayerSet *set, const char (*paths)[EOS_MAX_PATH],
                              int path_count);
 const EosLayer *eos_layer_find_by_type(const EosLayerSet *set, EosLayerType type);

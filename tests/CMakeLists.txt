@@ -115,6 +115,11 @@ add_executable(test_log test_log.c)
 target_link_libraries(test_log PRIVATE eos_core)
 add_test(NAME test_log COMMAND test_log)
 
+# --- test_layer: layer set loading ---
+add_executable(test_layer test_layer.c)
+target_link_libraries(test_layer PRIVATE eos_core)
+add_test(NAME test_layer COMMAND test_layer)
+
 # --- test_graph: Dependency graph ---
 add_executable(test_graph test_graph.c)
 target_link_libraries(test_graph PRIVATE eos_core)
