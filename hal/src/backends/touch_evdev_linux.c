@@ -119,13 +119,17 @@ int evdev_touch_read(uint8_t id, eos_touch_point_t *points,
 
     while (read(t->fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
         if (ev.type == EV_ABS) {
+            /* Before the range check: a panel with more slots than we track
+             * selects one we skip, and the next ABS_MT_SLOT has to be able to
+             * select a tracked one again. */
+            if (ev.code == ABS_MT_SLOT) {
+                t->current_slot = ev.value;
+                continue;
+            }
             int slot = t->current_slot;
             if (slot < 0 || slot >= EOS_EVDEV_MAX_SLOTS) continue;
 
             switch (ev.code) {
-            case ABS_MT_SLOT:
-                t->current_slot = ev.value;
-                break;
             case ABS_MT_TRACKING_ID:
                 t->slots[slot].tracking_id = ev.value;
                 t->slots[slot].active = (ev.value >= 0);
