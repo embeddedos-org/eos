@@ -618,7 +618,7 @@ int eos_audit_save(const EosAuditLog *log) {
     if (fclose(fp) != 0) failed = 1;
     if (!failed) {
 #ifdef _WIN32
-        failed = !MoveFileExA(tmp_path, log->log_path, 
+        failed = !MoveFileExA(tmp_path, log->log_path,
                               MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 #else
         failed = rename(tmp_path, log->log_path) != 0;
