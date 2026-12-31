@@ -9,7 +9,9 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#ifndef USART2_BASE             /* the host test points this at memory */
 #define USART2_BASE 0x40004400UL
+#endif
 
 typedef struct {
     volatile uint32_t SR;
@@ -40,6 +42,14 @@ extern uint32_t eos_stm32f4_rcc_get_apb1clk(void);
 
 int eos_stm32f4_uart_init(uint32_t baud)
 {
+    /* BRR = f_APB1 / baud, a 16-bit field whose integer part must be at least
+     * 1 (so 16 and up, oversampling by 16). Checked before any register is
+     * written: a refused call leaves a working UART as it was. */
+    uint32_t apb1_clk = eos_stm32f4_rcc_get_apb1clk();
+    if (baud == 0U || baud > apb1_clk / 16U) return -1;
+    uint32_t brr = (apb1_clk + baud / 2U) / baud;
+    if (brr > 0xFFFFU) return -1;
+
     /* Enable USART2 clock */
     eos_stm32f4_rcc_enable_apb1(RCC_APB1ENR_USART2EN);
 
@@ -52,9 +62,7 @@ int eos_stm32f4_uart_init(uint32_t baud)
     /* Disable USART during configuration */
     USART2->CR1 = 0;
 
-    /* Set baud rate: BRR = f_APB1 / baud */
-    uint32_t apb1_clk = eos_stm32f4_rcc_get_apb1clk();
-    USART2->BRR = (apb1_clk + baud / 2) / baud;
+    USART2->BRR = brr;
 
     /* 8N1, enable TX + RX + USART */
     USART2->CR2 = 0;
