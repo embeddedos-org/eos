@@ -1,6 +1,9 @@
 [run]
 branch = True
 source = .
+# pytest-cov 7 no longer measures child processes by itself. Without this,
+# scripts the tests run through subprocess are reported as uncovered.
+patch = subprocess
 omit =
     *tests*
     *setup.py
