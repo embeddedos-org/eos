@@ -329,9 +329,12 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
         case SEC_SYSTEM_KERNEL:
             if (strcmp(key, "provider") == 0)  strncpy(cfg->system.kernel.provider, val, EOS_MAX_NAME - 1);
             if (strcmp(key, "defconfig") == 0) strncpy(cfg->system.kernel.defconfig, val, EOS_MAX_PATH - 1);
-            if (indent <= 1 && strcmp(key, "rootfs") == 0) { section = SEC_SYSTEM_ROOTFS; continue; }
+            /* Its sibling under system.linux; at system's own level the
+             * pop-back above has already left this section. */
+            if (strcmp(key, "rootfs") == 0)    { section = SEC_SYSTEM_ROOTFS; continue; }
             break;
         case SEC_SYSTEM_ROOTFS:
+            if (strcmp(key, "kernel") == 0)    { section = SEC_SYSTEM_KERNEL; continue; }
             if (strcmp(key, "provider") == 0)  strncpy(cfg->system.rootfs.provider, val, EOS_MAX_NAME - 1);
             if (strcmp(key, "hostname") == 0)  strncpy(cfg->system.rootfs.hostname, val, EOS_MAX_NAME - 1);
             if (strcmp(key, "init") == 0) {

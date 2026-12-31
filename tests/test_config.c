@@ -193,6 +193,31 @@ static void test_config_load_package_overflow(void) {
 
     remove("test_eos_overflow.yaml");
 }
+/* system.linux may hold both sub-blocks, in either order. */
+static void check_linux_sub_blocks(const char *first, const char *second) {
+    static EosConfig cfg;
+    FILE *fp = create_test_config_file("test_eos_linux.yaml");
+    if (!fp) {
+        printf("  SKIP: cannot create test config file\n");
+        return;
+    }
+    fprintf(fp, "system:\n  kind: hybrid\n  linux:\n%s%s", first, second);
+    fclose(fp);
+    ASSERT(eos_config_load(&cfg, "test_eos_linux.yaml") == EOS_OK, "config loads");
+    ASSERT(strcmp(cfg.system.kernel.provider, "kbuild") == 0, "kernel provider is the kernel's");
+    ASSERT(strcmp(cfg.system.rootfs.provider, "eos") == 0, "rootfs provider is the rootfs's");
+    ASSERT(strcmp(cfg.system.rootfs.hostname, "gw") == 0, "rootfs hostname parsed");
+    remove("test_eos_linux.yaml");
+}
+
+static void test_system_linux_kernel_and_rootfs(void) {
+    const char *kernel = "    kernel:\n      provider: kbuild\n";
+    const char *rootfs = "    rootfs:\n      provider: eos\n      hostname: gw\n";
+    printf("test_system_linux_kernel_and_rootfs:\n");
+    check_linux_sub_blocks(kernel, rootfs);
+    check_linux_sub_blocks(rootfs, kernel);
+}
+
 static void test_lockfile_freshness(void) {
     printf("test_lockfile_freshness:\n");
     static EosConfig cfg;
@@ -577,6 +602,7 @@ int main(void) {
     test_config_load_package_overflow();
     test_package_option_accessors();
     test_config_load_option_overflow();
+    test_system_linux_kernel_and_rootfs();
     test_lockfile_freshness();
 
     printf("\n=== Results: %d/%d passed ===\n", tests_passed, tests_run);
