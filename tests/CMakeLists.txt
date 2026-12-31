@@ -651,6 +651,13 @@ add_library(example_secure_ota OBJECT
 target_link_libraries(example_secure_ota PRIVATE
     eos_hal eos_kernel eos_ota eos_crypto eos_os_services)
 
+# --- example_multicore_amp: examples/multicore-amp must keep compiling ---
+# It uses the EOS_ENABLE_MULTICORE API, which the test build turns on.
+# Compiled, not linked, for the same reason as example_secure_ota.
+add_library(example_multicore_amp OBJECT
+    ${EoS_SOURCE_DIR}/examples/multicore-amp/main.c)
+target_link_libraries(example_multicore_amp PRIVATE eos_hal eos_kernel)
+
 # --- Fuzz targets ---
 # Opt-in (-DEOS_ENABLE_FUZZING=ON, Clang only); the subdirectory guards itself.
 add_subdirectory(fuzz)
