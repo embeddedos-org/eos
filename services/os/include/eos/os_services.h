@@ -132,7 +132,8 @@ int  eos_audit_record(EosAuditLog *log, EosAuditLevel level,
 /* Replaces the file with the entries in memory, at most the newest
  * EOS_AUDIT_MAX_ENTRIES; older ones are dropped. Returns -1 and leaves the file
  * alone when it holds lines load has not read or the new one cannot be written.
- * Uses "<path>.tmp" on the way. */
+ * Uses "<path>.tmp" on the way, and refuses too if that cannot be given the
+ * owner and group of the log. */
 int  eos_audit_save(const EosAuditLog *log);
 
 /* Reads the newest entries back and continues the sequence. Call it once,

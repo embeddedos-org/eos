@@ -429,7 +429,9 @@ TEST(test_audit_save_keeps_the_permissions_of_the_log) {
         remove(path);
         eos_audit_init(&log, path);
         ASSERT(eos_audit_record(&log, EOS_AUDIT_SECURITY, "a", "b") == 0);
-        ASSERT(chmod(path, modes[i]) == 0);
+        int fd = open(path, O_WRONLY);
+        ASSERT(fd >= 0 && fchmod(fd, modes[i]) == 0);
+        close(fd);
         audit_write_file("test_audit_perm.log.tmp", "left by a save that was cut off");
         mode_t old_mask = umask(022);
         int rc = eos_audit_save(&log);
@@ -441,23 +443,34 @@ TEST(test_audit_save_keeps_the_permissions_of_the_log) {
     remove(path);
 }
 
-/* The super-user passes every permission check, so the two halves of this
- * test say nothing there. */
-TEST(test_audit_respects_the_permissions_of_the_log) {
-    const char *path = "test_audit_wonly.log";
+/* The super-user passes every permission check but may change the owner of a
+ * file, and other users the reverse, so each gets the part that can fail. */
+TEST(test_audit_respects_the_owner_and_permissions_of_the_log) {
+    const char *path = "test_audit_owner.log";
     static EosAuditLog log;
     remove(path);
-    if (geteuid() != 0) {
-        eos_audit_init(&log, path);
-        ASSERT(eos_audit_record(&log, EOS_AUDIT_INFO, "a", "one") == 0);
-        ASSERT(chmod(path, 0200) == 0);          /* may add, may not read */
+    eos_audit_init(&log, path);
+    ASSERT(eos_audit_record(&log, EOS_AUDIT_INFO, "a", "one") == 0);
+    int fd = open(path, O_RDWR);
+    ASSERT(fd >= 0);
+    if (geteuid() == 0) {
+        struct stat st;
+        ASSERT(fchown(fd, 12345, 54321) == 0);
+        ASSERT(eos_audit_save(&log) == 0);
+        close(fd);
+        fd = open(path, O_WRONLY);
+        ASSERT(fd >= 0 && fstat(fd, &st) == 0);
+        ASSERT(st.st_uid == 12345 && st.st_gid == 54321);
+    } else {
+        ASSERT(fchmod(fd, 0200) == 0);           /* may add, may not read */
         ASSERT(eos_audit_record(&log, EOS_AUDIT_INFO, "a", "two") == 0);
-        ASSERT(chmod(path, 0400) == 0);          /* may read, may not write */
+        ASSERT(fchmod(fd, 0400) == 0);           /* may read, may not write */
         ASSERT(audit_count_lines(path) == 2);
         ASSERT(eos_audit_save(&log) == -1);
         ASSERT(audit_count_lines(path) == 2);
-        remove(path);
     }
+    close(fd);
+    remove(path);
 }
 
 TEST(test_audit_log_is_not_writable_by_everyone) {
@@ -1122,7 +1135,7 @@ int main(void) {
     run_test_audit_save_that_cannot_write_keeps_the_file();
     run_test_audit_log_is_not_writable_by_everyone();
     run_test_audit_save_keeps_the_permissions_of_the_log();
-    run_test_audit_respects_the_permissions_of_the_log();
+    run_test_audit_respects_the_owner_and_permissions_of_the_log();
 #endif
     run_test_audit_load_keeps_the_newest_entries();
     run_test_audit_load_reports_a_line_it_cannot_read();

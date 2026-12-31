@@ -424,14 +424,15 @@ static FILE *audit_open_to_append(const char *path) {
 }
 
 /* Creates the file that will take the place of the log at `path`, with the
- * same permissions. NULL if the caller may not write to that log. */
+ * same owner, group and permissions. NULL if the caller may not write to that
+ * log or cannot give the new file its owner and group. */
 static FILE *audit_open_replacement(const char *tmp_path, const char *path) {
     remove(tmp_path); /* left by a save that was cut off */
 #ifdef _WIN32
     (void)path;
     return fopen(tmp_path, "wb");
 #else
-    struct stat st;
+    struct stat st, made;
     int exists = 0;
     int fd = open(path, O_WRONLY);
     if (fd >= 0) {
@@ -445,7 +446,12 @@ static FILE *audit_open_replacement(const char *tmp_path, const char *path) {
     fd = open(tmp_path, O_WRONLY | O_CREAT | O_EXCL, exists ? 0600 : 0644);
     if (fd < 0) return NULL;
     FILE *fp = NULL;
-    if (!exists || fchmod(fd, st.st_mode & 0777) == 0) fp = fdopen(fd, "wb");
+    if (!exists ||
+        (fstat(fd, &made) == 0 &&
+         ((made.st_uid == st.st_uid && made.st_gid == st.st_gid) ||
+          fchown(fd, st.st_uid, st.st_gid) == 0) &&
+         fchmod(fd, st.st_mode & 0777) == 0))
+        fp = fdopen(fd, "wb");
     if (!fp) {
         close(fd);
         remove(tmp_path);
