@@ -22,11 +22,15 @@ concurrency:
 env:
   BUILD_TYPE: Release
 
+# Every job sets timeout-minutes. GitHub's default is 6 hours, so one hung
+# apt-get or test holds a runner, and the gate waiting on it, for that long.
+# 60 is about twice the slowest healthy run seen (33 min, a slow apt mirror).
 jobs:
   # ── Unit & Integration Tests ──────────────────────────────────────────────
   test:
     name: Build & Test (Linux x86_64)
     runs-on: ubuntu-22.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,6 +90,7 @@ jobs:
   windows-test:
     name: Build & Test (Windows MSVC)
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -117,6 +122,7 @@ jobs:
   default-config:
     name: Default configuration (no tests, no product)
     runs-on: ubuntu-22.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -173,6 +179,7 @@ jobs:
   optional-features:
     name: Optional features (EOS_ENABLE_POSIX=ON)
     runs-on: ubuntu-22.04
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -211,6 +218,7 @@ jobs:
   build-arm:
     name: Cross-compile ARM Cortex-M4
     runs-on: ubuntu-22.04
+    timeout-minutes: 60
     needs: test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -249,6 +257,7 @@ jobs:
   static-analysis:
     name: Static Analysis (cppcheck + clang-tidy)
     runs-on: ubuntu-22.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install tools
@@ -280,6 +289,7 @@ jobs:
   release:
     name: Create GitHub Release
     runs-on: ubuntu-22.04
+    timeout-minutes: 60
     needs: [test, build-arm]
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
@@ -334,6 +344,7 @@ jobs:
   ci-gate:
     name: CI Gate
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     needs: [test, windows-test, default-config, optional-features, build-arm, static-analysis]
     if: always()
     steps:
