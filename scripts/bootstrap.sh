@@ -15,7 +15,7 @@
 #   --deps-dir <path>  Override dependency cache directory
 #   --shallow          Use shallow clones (default)
 #   --full             Use full clones (for development)
-#   --update           Update existing repos (git pull)
+#   --update           Move existing repos to the pinned commits
 #   --clean            Remove cached repos and re-clone
 #   --help             Show this help
 
@@ -24,10 +24,13 @@ set -euo pipefail
 # ====================================================================
 # Configuration
 # ====================================================================
-EBOOT_REPO="https://github.com/AethOS-EoS/eBoot.git"
-EBOOT_BRANCH="main"
-EBUILD_REPO="https://github.com/AethOS-EoS/ebuild.git"
-EBUILD_BRANCH="main"
+# Pinned to full commit SHAs: ebuild is pip-installed below, which runs its
+# build code, so it must be a reviewed commit and not whatever a branch tip
+# holds today. Move a pin by editing it here, in a reviewed change.
+EBOOT_REPO="https://github.com/embeddedos-org/eBoot.git"
+EBOOT_COMMIT="d82a7a7bc4e2809c279fcd12691674148f86fab2"
+EBUILD_REPO="https://github.com/embeddedos-org/ebuild.git"
+EBUILD_COMMIT="dde99576bc9b7aff6e4b3c0380111ba0ef962612"
 
 # Default cache directory
 if [ -n "${HOME:-}" ]; then
@@ -39,6 +42,7 @@ else
 fi
 
 INSTALL_CLI=true
+OFF_PIN=""
 SHALLOW=true
 UPDATE=false
 CLEAN=false
@@ -122,27 +126,52 @@ fi
 clone_or_update() {
     local name="$1"
     local repo="$2"
-    local branch="$3"
+    local commit="$3"
     local dest="${DEPS_DIR}/${name}"
 
     if [ -d "${dest}/.git" ]; then
         if [ "$UPDATE" = true ]; then
-            info "Updating ${name}..."
-            (cd "${dest}" && git fetch origin && git checkout "${branch}" && git pull origin "${branch}")
+            info "Updating ${name} to ${commit}..."
+            # A checkout made by an earlier version of this script points at
+            # a repository that does not exist; fetch from the pinned one.
+            git -C "${dest}" remote set-url origin "${repo}"
+            fetch_pinned "${dest}" "${commit}"
             ok "${name} updated"
         else
-            ok "${name} already cloned: ${dest}"
+            local head
+            head="$(git -C "${dest}" rev-parse HEAD 2>/dev/null || true)"
+            if [ "${head}" = "${commit}" ]; then
+                ok "${name} already cloned: ${dest}"
+            else
+                OFF_PIN="${OFF_PIN} ${name}"
+                warn "${name} at ${dest} is at ${head:-an unknown commit}, not the pinned ${commit}"
+                warn "  run with --update to move it to the pin, or --clean to re-clone"
+            fi
         fi
     else
-        info "Cloning ${name}..."
-        mkdir -p "${DEPS_DIR}"
-        local clone_args=("clone")
-        if [ "$SHALLOW" = true ]; then
-            clone_args+=("--depth" "1")
-        fi
-        clone_args+=("-b" "${branch}" "${repo}" "${dest}")
-        git "${clone_args[@]}"
+        info "Cloning ${name} at ${commit}..."
+        mkdir -p "${dest}"
+        git -C "${dest}" init -q
+        git -C "${dest}" remote add origin "${repo}"
+        fetch_pinned "${dest}" "${commit}"
         ok "${name} cloned: ${dest}"
+    fi
+}
+
+# Fetch exactly the pinned commit and check it out detached; refuse anything
+# else. --shallow/--full decide only how much history comes with it.
+fetch_pinned() {
+    local dest="$1"
+    local commit="$2"
+    local fetch_args=("fetch" "-q" "origin" "${commit}")
+    if [ "$SHALLOW" = true ]; then
+        fetch_args=("fetch" "-q" "--depth" "1" "origin" "${commit}")
+    fi
+    git -C "${dest}" "${fetch_args[@]}"
+    git -C "${dest}" checkout -q --detach "${commit}"
+    if [ "$(git -C "${dest}" rev-parse HEAD)" != "${commit}" ]; then
+        err "${dest} is not at the pinned commit ${commit}"
+        exit 1
     fi
 }
 
@@ -150,8 +179,8 @@ clone_or_update() {
 # Clone dependencies
 # ====================================================================
 info "--- Cloning dependencies ---"
-clone_or_update "eboot"  "${EBOOT_REPO}"  "${EBOOT_BRANCH}"
-clone_or_update "ebuild" "${EBUILD_REPO}" "${EBUILD_BRANCH}"
+clone_or_update "eboot"  "${EBOOT_REPO}"  "${EBOOT_COMMIT}"
+clone_or_update "ebuild" "${EBUILD_REPO}" "${EBUILD_COMMIT}"
 echo ""
 
 # ====================================================================
@@ -159,7 +188,10 @@ echo ""
 # ====================================================================
 if [ "$INSTALL_CLI" = true ]; then
     info "--- Installing ebuild CLI ---"
-    if command -v pip3 &>/dev/null; then
+    if [[ " ${OFF_PIN} " == *" ebuild "* ]]; then
+        # pip runs the package's build code: only ever the pinned commit.
+        warn "ebuild is not at the pinned commit — skipping ebuild CLI install"
+    elif command -v pip3 &>/dev/null; then
         pip3 install -e "${DEPS_DIR}/ebuild" --quiet 2>/dev/null && \
             ok "ebuild CLI installed (pip3 install -e)" || \
             warn "ebuild CLI install failed (non-fatal, pip3 error)"
