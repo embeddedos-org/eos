@@ -99,11 +99,46 @@ static void test_ima_paths_that_do_not_fit_are_refused(void) {
     CHECK(strcmp(ima.key_file, path) == 0);
 }
 
+/* The BusyBox setters stored a cut version or applet name, and the applet
+ * sets dropped the applets that did not fit, all while returning 0. */
+static void test_busybox_values_that_do_not_fit_are_refused(void) {
+    static EosBusybox bb;
+    char longv[sizeof(bb.version) + 1];
+
+    printf("  test_busybox_values_that_do_not_fit_are_refused\n");
+    memset(longv, '1', sizeof(bb.version));
+    longv[sizeof(bb.version)] = '\0';
+
+    eos_busybox_init(&bb);
+    CHECK(eos_busybox_set_version(&bb, longv) == -1);
+    CHECK(strcmp(bb.version, "1.36.1") == 0);
+    CHECK(eos_busybox_add_applet(&bb, longv) == -1);
+    CHECK(bb.applet_count == 0);
+
+    /* One character shorter fits, and is stored whole. */
+    eos_busybox_init(&bb);
+    longv[sizeof(bb.version) - 1] = '\0';
+    CHECK(eos_busybox_set_version(&bb, longv) == 0);
+    CHECK(strcmp(bb.version, longv) == 0);
+    CHECK(eos_busybox_add_applet(&bb, longv) == 0);
+    CHECK(strcmp(bb.applets[0], longv) == 0);
+
+    bb.applet_count = EOS_BUSYBOX_MAX_APPLETS - 1;
+    CHECK(eos_busybox_add_minimal_set(&bb) == -1);
+    bb.applet_count = EOS_BUSYBOX_MAX_APPLETS - 1;
+    CHECK(eos_busybox_add_network_set(&bb) == -1);
+
+    eos_busybox_init(&bb);
+    CHECK(eos_busybox_add_minimal_set(&bb) == 0);
+    CHECK(eos_busybox_add_network_set(&bb) == 0);
+}
+
 int main(void) {
     printf("test_linux_security_fit\n");
     test_selinux_policy_that_does_not_fit_is_refused();
     test_selinux_policy_that_fits_is_stored();
     test_ima_paths_that_do_not_fit_are_refused();
+    test_busybox_values_that_do_not_fit_are_refused();
     if (failures) {
         printf("test_linux_security_fit: %d check(s) failed\n", failures);
         return 1;

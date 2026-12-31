@@ -536,6 +536,7 @@ int eos_busybox_set_version(EosBusybox *bb, const char *version) {
      * source_dir itself. Refuse at the boundary rather than relying on the
      * check further down, which the caller can reach around. */
     if (!bb || !is_word_safe(version)) return -1;
+    if (strlen(version) >= sizeof(bb->version)) return -1;
     strncpy(bb->version, version, sizeof(bb->version) - 1);
     bb->version[sizeof(bb->version) - 1] = '\0';
     return 0;
@@ -543,6 +544,7 @@ int eos_busybox_set_version(EosBusybox *bb, const char *version) {
 
 int eos_busybox_add_applet(EosBusybox *bb, const char *applet) {
     if (bb->applet_count >= EOS_BUSYBOX_MAX_APPLETS) return -1;
+    if (strlen(applet) >= sizeof(bb->applets[0])) return -1;
     strncpy(bb->applets[bb->applet_count], applet, 63);
     bb->applet_count++;
     return 0;
@@ -559,7 +561,7 @@ int eos_busybox_add_minimal_set(EosBusybox *bb) {
         "sort", "uniq", "tr", "cut", "tee", "test", "true", "false"
     };
     for (size_t i = 0; i < sizeof(applets) / sizeof(applets[0]); i++)
-        eos_busybox_add_applet(bb, applets[i]);
+        if (eos_busybox_add_applet(bb, applets[i]) != 0) return -1;
     return 0;
 }
 
@@ -571,7 +573,7 @@ int eos_busybox_add_network_set(EosBusybox *bb) {
         "iptables", "netstat", "ss"
     };
     for (size_t i = 0; i < sizeof(applets) / sizeof(applets[0]); i++)
-        eos_busybox_add_applet(bb, applets[i]);
+        if (eos_busybox_add_applet(bb, applets[i]) != 0) return -1;
     return 0;
 }
 
