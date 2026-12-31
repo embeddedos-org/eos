@@ -253,6 +253,7 @@ TEST(test_audit_multiple) {
 TEST(test_audit_save_preserves_order_after_wrap) {
     const char *path = "test_audit_wrap.log";
     EosAuditLog log;
+    remove(path);
     eos_audit_init(&log, path);
 
     for (uint32_t i = 0; i < EOS_AUDIT_MAX_ENTRIES + 1; i++) {
@@ -274,6 +275,182 @@ TEST(test_audit_save_preserves_order_after_wrap) {
     }
     ASSERT(fgets(line, sizeof(line), fp) == NULL);
     fclose(fp);
+    remove(path);
+}
+
+/* Files for the audit load tests. */
+static void audit_write_file(const char *path, const char *text) {
+    FILE *fp = fopen(path, "wb");
+    ASSERT(fp != NULL);
+    ASSERT(fputs(text, fp) >= 0);
+    fclose(fp);
+}
+
+static size_t audit_read_file(const char *path, char *buf, size_t size) {
+    FILE *fp = fopen(path, "rb");
+    ASSERT(fp != NULL);
+    size_t n = fread(buf, 1, size - 1, fp);
+    fclose(fp);
+    buf[n] = '\0';
+    return n;
+}
+
+static int audit_count_lines(const char *path) {
+    FILE *fp = fopen(path, "rb");
+    ASSERT(fp != NULL);
+    int c, lines = 0;
+    while ((c = fgetc(fp)) != EOF) lines += c == '\n';
+    fclose(fp);
+    return lines;
+}
+
+TEST(test_audit_survives_a_restart) {
+    const char *path = "test_audit_restart.log";
+    static EosAuditLog before, after;
+    remove(path);
+
+    eos_audit_init(&before, path);
+    ASSERT(eos_audit_load(&before) == 0);        /* first start: no file yet */
+    ASSERT(eos_audit_record(&before, EOS_AUDIT_UPDATE, "ota", "1.0 to 1.1") == 0);
+    ASSERT(eos_audit_record(&before, EOS_AUDIT_SECURITY, "auth", "") == 0);
+
+    eos_audit_init(&after, path);
+    ASSERT(eos_audit_load(&after) == 0);
+    ASSERT(after.count == 2);
+    ASSERT(after.next_seq == 2);
+    for (int i = 0; i < 2; i++) {
+        ASSERT(after.entries[i].sequence == before.entries[i].sequence);
+        ASSERT(after.entries[i].timestamp == before.entries[i].timestamp);
+        ASSERT(after.entries[i].level == before.entries[i].level);
+        ASSERT(strcmp(after.entries[i].source, before.entries[i].source) == 0);
+        ASSERT(strcmp(after.entries[i].message, before.entries[i].message) == 0);
+    }
+
+    ASSERT(eos_audit_record(&after, EOS_AUDIT_BOOT, "sys", "up") == 0);
+    ASSERT(after.entries[2].sequence == 2);
+    ASSERT(audit_count_lines(path) == 3);
+
+    /* save() writes what record() appended, byte for byte. */
+    static char appended[2048], saved[2048];
+    audit_read_file(path, appended, sizeof(appended));
+    ASSERT(eos_audit_save(&after) == 0);
+    audit_read_file(path, saved, sizeof(saved));
+    ASSERT(strcmp(appended, saved) == 0);
+    remove(path);
+}
+
+TEST(test_audit_save_refuses_a_file_that_was_not_loaded) {
+    const char *path = "test_audit_unloaded.log";
+    static EosAuditLog log;
+    remove(path);
+    eos_audit_init(&log, path);
+    ASSERT(eos_audit_record(&log, EOS_AUDIT_UPDATE, "ota", "kept") == 0);
+
+    eos_audit_init(&log, path);
+    ASSERT(eos_audit_record(&log, EOS_AUDIT_INFO, "sys", "new") == 0);
+    ASSERT(eos_audit_save(&log) == -1);
+    ASSERT(audit_count_lines(path) == 2);
+    ASSERT(eos_audit_load(&log) == -1);          /* too late: it has entries */
+    ASSERT(log.count == 1);
+    ASSERT(eos_audit_save(&log) == -1);
+    remove(path);
+}
+
+TEST(test_audit_load_keeps_the_newest_entries) {
+    const char *path = "test_audit_newest.log";
+    static EosAuditLog log;
+    const uint32_t total = EOS_AUDIT_MAX_ENTRIES + 44;
+    remove(path);
+    eos_audit_init(&log, path);
+    for (uint32_t i = 0; i < total; i++)
+        ASSERT(eos_audit_record(&log, EOS_AUDIT_INFO, "test", "x") == 0);
+
+    eos_audit_init(&log, path);
+    ASSERT(eos_audit_load(&log) == 0);
+    ASSERT(log.count == EOS_AUDIT_MAX_ENTRIES);
+    ASSERT(log.next_seq == total);
+    ASSERT(eos_audit_record(&log, EOS_AUDIT_INFO, "test", "x") == 0);
+    for (uint32_t i = 0; i < EOS_AUDIT_MAX_ENTRIES; i++) {
+        uint32_t idx = ((uint32_t)log.head + i) % EOS_AUDIT_MAX_ENTRIES;
+        ASSERT(log.entries[idx].sequence == total + 1 - EOS_AUDIT_MAX_ENTRIES + i);
+    }
+    remove(path);
+}
+
+TEST(test_audit_load_reports_a_line_it_cannot_read) {
+    const char *path = "test_audit_bad.log";
+    static EosAuditLog log;
+    static char text[1200];
+    static const char *const bad[] = {
+        "[1] (timestamp) [UPDATE] ota: written by an older version",
+        "[1] UPDATE [ota] saved by an older version",
+        "[1] 5 NOTICE [ota] no such level",
+        "[1] 5 INFOX [ota] no such level",
+        "[1] 5 INFO ota no brackets",
+        "[1] 5 INFO [ota]",
+        "[4294967296] 5 INFO [ota] sequence out of range",
+        "[1] 18446744073709551616 INFO [ota] time out of range",
+        "[-1] 5 INFO [ota] sign",
+        "[ 1] 5 INFO [ota] blank",
+        "[] 5 INFO [ota] no number",
+        "",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        snprintf(text, sizeof(text),
+                 "[7] 5 BOOT [sys] first\n%s\n[3] 6 WARN [net] last\n", bad[i]);
+        audit_write_file(path, text);
+        eos_audit_init(&log, path);
+        ASSERT(eos_audit_load(&log) == -1);
+        ASSERT(log.count == 2);                  /* the readable ones are there */
+        ASSERT(strcmp(log.entries[1].message, "last") == 0);
+        ASSERT(log.next_seq == 8);               /* after the highest, not the last */
+        ASSERT(eos_audit_save(&log) == -1);      /* and the odd line is kept */
+        ASSERT(audit_count_lines(path) == 3);
+    }
+    remove(path);
+}
+
+TEST(test_audit_load_refuses_fields_that_do_not_fit) {
+    const char *path = "test_audit_long.log";
+    static EosAuditLog log;
+    static char text[1200], field[700];
+
+    /* The longest source and message that fit, then one character more. */
+    for (int extra = 0; extra < 3; extra++) {
+        int source_len = 63 + (extra == 1);
+        int message_len = EOS_AUDIT_MSG_LEN - 1 + (extra == 2);
+        memset(field, 'a', sizeof(field));
+        snprintf(text, sizeof(text), "[0] 5 INFO [%.*s] %.*s\n",
+                 source_len, field, message_len, field);
+        audit_write_file(path, text);
+        eos_audit_init(&log, path);
+        ASSERT(eos_audit_load(&log) == (extra ? -1 : 0));
+        ASSERT(log.count == (extra ? 0 : 1));
+    }
+
+    /* Longer than the line buffer: refused, and the next line is still read. */
+    snprintf(text, sizeof(text), "[0] 5 INFO [a] %.*s\n[1] 6 INFO [a] b\n", 699, field);
+    audit_write_file(path, text);
+    eos_audit_init(&log, path);
+    ASSERT(eos_audit_load(&log) == -1);
+    ASSERT(log.count == 1 && log.entries[0].sequence == 1);
+    remove(path);
+}
+
+TEST(test_audit_entry_after_an_interrupted_write_is_readable) {
+    const char *path = "test_audit_torn.log";
+    static EosAuditLog log;
+    audit_write_file(path, "[0] 5 INFO [a] whole\n[1] 6 INFO [a] cut o");
+
+    eos_audit_init(&log, path);
+    ASSERT(eos_audit_load(&log) == -1);
+    ASSERT(log.count == 1);
+    ASSERT(eos_audit_record(&log, EOS_AUDIT_INFO, "b", "next") == 0);
+
+    static char text[512];
+    audit_read_file(path, text, sizeof(text));
+    ASSERT(strstr(text, "cut o\n[1] ") != NULL);
+    ASSERT(strstr(text, " INFO [b] next\n") != NULL);
     remove(path);
 }
 
@@ -817,6 +994,12 @@ int main(void) {
     run_test_audit_record();
     run_test_audit_multiple();
     run_test_audit_save_preserves_order_after_wrap();
+    run_test_audit_survives_a_restart();
+    run_test_audit_save_refuses_a_file_that_was_not_loaded();
+    run_test_audit_load_keeps_the_newest_entries();
+    run_test_audit_load_reports_a_line_it_cannot_read();
+    run_test_audit_load_refuses_fields_that_do_not_fit();
+    run_test_audit_entry_after_an_interrupted_write_is_readable();
     run_test_storage_set_get();
     run_test_storage_overwrite();
     run_test_storage_delete();
