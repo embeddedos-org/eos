@@ -11,7 +11,7 @@ Build and test EoS on your development machine — Linux, macOS, or Windows. No 
 - **Develop application logic** before targeting real hardware
 - **CI/CD** — run automated tests on any build server
 
-The host build uses the **Linux HAL backend** which simulates GPIO, UART, and other peripherals via printf/stdin.
+The host build uses the HAL backend for your operating system. Delays and the tick counter work. There is no simulated board: UART, SPI and I2C calls succeed but transfer nothing (see [How the host build works](#how-the-host-build-works)).
 
 ## Prerequisites
 
@@ -57,8 +57,10 @@ Press `Ctrl+C` to stop.
 
 ## Step 3: Run the full test suite
 
+From `examples/blink-gpio`, go back to the `eos` folder first:
+
 ```bash
-cd eos
+cd ../..
 cmake -B build -DEOS_BUILD_TESTS=ON
 cmake --build build
 ctest --test-dir build --output-on-failure
@@ -66,31 +68,36 @@ ctest --test-dir build --output-on-failure
 
 ---
 
-## Try all examples
+## Try the other examples
+
+These examples build on a host. Run this from the `eos` folder:
 
 ```bash
-cd eos/examples
-
-# Each example builds the same way:
-for example in blink-gpio uart-echo multitask-rtos posix-app multicore-amp; do
+for example in blink-gpio uart-echo ble-sensor; do
   echo "=== Building $example ==="
-  cd $example
-  cmake -B build -DEOS_PRODUCT=iot
-  cmake --build build
-  cd ..
+  cmake -S examples/$example -B examples/$example/build
+  cmake --build examples/$example/build
 done
 ```
 
+- `blink-gpio` runs as shown in Step 2.
+- `uart-echo` starts and waits for input, but never prints an `Echoed` line, because the host has no UART. Press `Ctrl+C` to stop.
+- `ble-sensor` is only compiled. It needs the kernel, which has no host port, so there is no program to run.
+
+Not every example builds on a host: `multitask-rtos` and `posix-app`, for instance, do not. The [example list](wiki/Examples.md) gives the status of each, and the reason if it fails.
+
 ## How the host build works
 
-| HAL Function | Host Behavior |
-|-------------|--------------|
-| `eos_gpio_write(pin, val)` | Prints `GPIO <pin>: HIGH/LOW` |
-| `eos_gpio_read(pin)` | Returns simulated value |
-| `eos_uart_write(port, data, len)` | Writes to stdout |
-| `eos_uart_read(port, buf, len, timeout)` | Reads from stdin (with timeout) |
-| `eos_delay_ms(ms)` | Calls `usleep()` / `Sleep()` |
-| `eos_get_tick_ms()` | Uses `clock_gettime()` / `QueryPerformanceCounter()` |
+| HAL Function | Linux and macOS | Windows |
+|-------------|--------------|--------------|
+| `eos_gpio_write(pin, val)` | Writes to `/sys/class/gpio` if `eos_gpio_init()` could open the pin there, else does nothing | Does nothing |
+| `eos_gpio_read(pin)` | Reads from `/sys/class/gpio` if `eos_gpio_init()` could open the pin there, else returns `false` | Returns `false` |
+| `eos_uart_write(port, data, len)` | Returns 0, sends nothing | Same |
+| `eos_uart_read(port, buf, len, timeout)` | Returns 0 at once, reads nothing | Same |
+| `eos_delay_ms(ms)` | Calls `nanosleep()` | Calls `Sleep()` |
+| `eos_get_tick_ms()` | Uses `clock_gettime()` | Uses `GetTickCount64()` |
+
+The lines that `blink-gpio` prints come from `printf()` in its `main.c`, not from the HAL.
 
 ## Moving to real hardware
 
