@@ -15,7 +15,7 @@ A useful report includes:
 - The build configuration: host or target, compiler, product profile
 - Any mitigation you know of
 
-`SECURITY.md` lists `0.1.x` as the supported version, while the project version is 0.5.0. If you are unsure whether a version is covered, report anyway.
+`SECURITY.md` lists `0.5.x`, the current project version, as supported. If you are unsure whether a version is covered, report anyway.
 
 ## Know the security posture before you build on EoS
 

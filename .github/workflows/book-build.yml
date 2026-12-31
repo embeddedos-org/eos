@@ -18,8 +18,9 @@ concurrency:
   group: book-${{ github.ref }}
   cancel-in-progress: true
 
+# Read-only by default. Only the two jobs that publish a release may write.
 permissions:
-  contents: write
+  contents: read
 
 env:
   PANDOC_VERSION: "3.1.11"
@@ -110,18 +111,25 @@ jobs:
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "Building: $TITLE ($VERSION)"
 
+      # The title comes from book.md and the version from the tag name, so both
+      # reach the shell as variables. Expanded into the script text, a quote or
+      # $( ) in either would run as shell code.
       - name: Generate PDF
+        env:
+          PDF_NAME: ${{ steps.meta.outputs.pdf_name }}
+          TITLE: ${{ steps.meta.outputs.title }}
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
           pandoc \
             docs/book/book.md \
-            -o "docs/book/${{ steps.meta.outputs.pdf_name }}" \
+            -o "docs/book/${PDF_NAME}" \
             --pdf-engine=xelatex \
             --from=markdown+smart \
             -V geometry:margin=1in \
             -V fontsize=11pt \
             -V documentclass=report \
-            -V "title=${{ steps.meta.outputs.title }}" \
-            -V "subtitle=Version ${{ steps.meta.outputs.version }}" \
+            -V "title=${TITLE}" \
+            -V "subtitle=Version ${VERSION}" \
             -V "author=Srikanth Patchava \\& EmbeddedOS Contributors" \
             -V "date=$(date +'%B %Y')" \
             -V toc=true \
@@ -129,7 +137,7 @@ jobs:
             -V colorlinks=true \
             -V linkcolor=blue \
             -V urlcolor=blue \
-            -V "header-includes=\\usepackage{fancyhdr}\\pagestyle{fancy}\\fancyhead[R]{\\small ${{ steps.meta.outputs.version }}}" \
+            -V "header-includes=\\usepackage{fancyhdr}\\pagestyle{fancy}\\fancyhead[R]{\\small ${VERSION}}" \
             --highlight-style=tango \
             --number-sections
 
@@ -151,7 +159,7 @@ jobs:
           fi
 
       - name: Upload PDF artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.meta.outputs.pdf_name }}
           path: docs/book/${{ steps.meta.outputs.pdf_name }}
@@ -163,6 +171,8 @@ jobs:
   attach-to-release:
     name: Attach PDF to Release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     needs: [validate, build-pdf]
     if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/')
     steps:
@@ -174,9 +184,11 @@ jobs:
 
       - name: Determine release tag
         id: tag
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          if [ "${{ github.event_name }}" = "release" ]; then
-            echo "tag=${{ github.event.release.tag_name }}" >> $GITHUB_OUTPUT
+          if [ "$GITHUB_EVENT_NAME" = "release" ]; then
+            echo "tag=${RELEASE_TAG}" >> $GITHUB_OUTPUT
           else
             echo "tag=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
           fi
@@ -191,10 +203,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Summary
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           echo "## Book PDF Attached to Release"
           echo ""
-          echo "- **Tag:** ${{ steps.tag.outputs.tag }}"
+          echo "- **Tag:** ${TAG}"
           echo "- **PDF:** ${{ needs.build-pdf.outputs.pdf_name }} (${{ needs.build-pdf.outputs.pdf_size }})"
           echo "- **Source:** ${{ needs.validate.outputs.lines }} lines"
 
@@ -204,6 +218,8 @@ jobs:
   dev-release:
     name: Update Dev PDF
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     needs: build-pdf
     if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
     steps:

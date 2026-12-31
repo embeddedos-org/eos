@@ -114,7 +114,7 @@ jobs:
         python-version: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install EoSim (pinned)
@@ -159,7 +159,7 @@ jobs:
           - nrf52
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Install EoSim (pinned)
@@ -188,7 +188,7 @@ jobs:
             platform: riscv64-linux
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Install EoSim (pinned)
@@ -208,7 +208,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Install EoSim (pinned)
@@ -245,7 +245,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Install EoSim (pinned)
@@ -277,36 +277,12 @@ jobs:
             nested-guest-install, windows-sanity, macos-sanity]
     runs-on: ubuntu-latest
     steps:
-      # Iterates toJSON(needs) rather than naming one dependency. The previous
-      # body tested install-validate alone and then printed "All EoSim sanity
-      # checks passed" -- which it would do with the other four jobs red. This
-      # workflow has never had a green run, so the gate is about to start
-      # mattering for the first time; a summary that asserts more than it
-      # checked is the wrong thing to start with. This form cannot fall out of
-      # step with `needs:`.
+      # The same rule script every other gate in this repository runs, so the
+      # gates cannot disagree. It reads toJSON(needs), so it cannot fall out of
+      # step with `needs:`, and it refuses a result set with no job in it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Every job in this workflow must have succeeded
         env:
           RESULTS: ${{ toJSON(needs) }}
-        run: |
-          set -euo pipefail
-          # Refuse to conclude anything from nothing. An empty or null
-          # RESULTS previously printed "all succeeded" and exited 0 here,
-          # where eos#121's extracted ci-gate-check.sh refuses -- measured
-          # side by side. Once #121's script is on master this body should
-          # become a call to it; until then the guards are replicated inline
-          # so the two cannot disagree on the inputs that matter.
-          if [ -z "${RESULTS:-}" ] || [ "$RESULTS" = "null" ]; then
-            echo "::error::gate received no results to check"
-            exit 1
-          fi
-          printf '%s\n' "$RESULTS"
-          bad=$(printf '%s' "$RESULTS" | jq -r '
-            to_entries[]
-            | select(.value.result != "success")
-            | "  \(.key): \(.value.result)"')
-          if [ -n "$bad" ]; then
-            echo "::error::EoSim Sanity Gate failed. These jobs did not succeed:"
-            printf '%s\n' "$bad"
-            exit 1
-          fi
-          echo "All EoSim sanity jobs succeeded."
+          GATE_NAME: "EoSim Sanity Gate"
+        run: printf '%s' "$RESULTS" | .github/scripts/ci-gate-check.sh

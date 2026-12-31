@@ -44,8 +44,7 @@ static int tests_passed = 0;
 
 /** Fill option `i` with a key of `k` characters and a value of `v`.
  * #148 Step 2b: options are interned through eos_pkg_option_add();
- * the package owns the table (never disposed in these short-lived
- * fixtures \u2014 one bounded table per package, freed at exit). */
+ * the package owns the table, and each test disposes of its packages. */
 static void set_option(EosPackage *pkg, int i, int k, int v)
 {
     char key[EOS_MAX_NAME];
@@ -111,6 +110,8 @@ static int test_hash_still_separates_packages_when_options_overflow(void)
 
     compute_cache_key(&a, "host", key_a, sizeof(key_a));
     compute_cache_key(&b, "host", key_b, sizeof(key_b));
+    eos_pkg_options_dispose(&a);
+    eos_pkg_options_dispose(&b);
 
     ASSERT(strcmp(key_a, key_b) != 0);
     return 0;
@@ -130,6 +131,8 @@ static int test_hash_still_separates_packages_at_the_reserve_boundary(void)
 
     compute_cache_key(&a, "host", key_a, sizeof(key_a));
     compute_cache_key(&b, "host", key_b, sizeof(key_b));
+    eos_pkg_options_dispose(&a);
+    eos_pkg_options_dispose(&b);
 
     ASSERT(strcmp(key_a, key_b) != 0);
     return 0;
@@ -148,6 +151,7 @@ static int test_key_is_produced_and_stable_for_every_option_count(void)
         make_pkg(&p, "5555555555555555555555555555555555555555555555555555555555555555", n, n % 2);
         compute_cache_key(&p, "arm-none-eabi", first, sizeof(first));
         compute_cache_key(&p, "arm-none-eabi", again, sizeof(again));
+        eos_pkg_options_dispose(&p);
 
         ASSERT(first[0] != '\0');
         ASSERT(strcmp(first, again) == 0);
@@ -166,6 +170,7 @@ static int test_no_hash_still_keys_and_toolchain_separates(void)
     make_pkg(&p, "", 9, 1);
     compute_cache_key(&p, "host", host_key, sizeof(host_key));
     compute_cache_key(&p, "arm-none-eabi", cross_key, sizeof(cross_key));
+    eos_pkg_options_dispose(&p);
 
     ASSERT(host_key[0] != '\0');
     ASSERT(strcmp(host_key, cross_key) != 0);

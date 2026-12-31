@@ -61,6 +61,10 @@ target_include_directories(test_esp32_adc_cal PRIVATE
     ${EoS_SOURCE_DIR}/hal/include)
 add_test(NAME test_esp32_adc_cal COMMAND test_esp32_adc_cal)
 
+# --- test_stm32f4_gpio_bounds: STM32F4 GPIO driver against fake registers ---
+add_executable(test_stm32f4_gpio_bounds test_stm32f4_gpio_bounds.c)
+add_test(NAME test_stm32f4_gpio_bounds COMMAND test_stm32f4_gpio_bounds)
+
 # --- test_board_configs: Board YAML schema shape ---
 add_executable(test_board_configs test_board_configs.c)
 add_test(NAME test_board_configs COMMAND test_board_configs boards)
@@ -68,10 +72,24 @@ set_tests_properties(test_board_configs PROPERTIES
     WORKING_DIRECTORY ${EoS_SOURCE_DIR}
 )
 
+# --- test_stm32f4_uart_timer_args: STM32F4 UART/timer drivers, fake registers ---
+add_executable(test_stm32f4_uart_timer_args test_stm32f4_uart_timer_args.c)
+add_test(NAME test_stm32f4_uart_timer_args COMMAND test_stm32f4_uart_timer_args)
+
 # --- test_os_adapter: OS abstraction layer and its adapters ---
 add_executable(test_os_adapter test_os_adapter.c)
 target_link_libraries(test_os_adapter PRIVATE eos_compat)
 add_test(NAME test_os_adapter COMMAND test_os_adapter)
+
+# --- test_touch_evdev: Linux evdev touch backend (needs <linux/input.h>) ---
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(test_touch_evdev test_touch_evdev.c)
+    target_include_directories(test_touch_evdev PRIVATE
+        ${EoS_SOURCE_DIR}/hal/include)
+    # hal_extended.h declares the touch types only with this on.
+    target_compile_definitions(test_touch_evdev PRIVATE EOS_ENABLE_TOUCH=1)
+    add_test(NAME test_touch_evdev COMMAND test_touch_evdev)
+endif()
 
 # --- test_config: OS configuration ---
 add_executable(test_config test_config.c)
@@ -523,6 +541,13 @@ add_test(NAME test_datacenter_vm COMMAND test_datacenter_vm)
 add_executable(test_driver_recovery test_driver_recovery.c)
 target_link_libraries(test_driver_recovery PRIVATE eos_drivers)
 add_test(NAME test_driver_recovery COMMAND test_driver_recovery)
+
+# --- test_driver_registry: registration order in the EosDrvRegistry API ---
+# #includes drivers/src/driver.c, which no library target builds.
+add_executable(test_driver_registry test_driver_registry.c)
+target_include_directories(test_driver_registry PRIVATE
+    ${EoS_SOURCE_DIR}/drivers/include)
+add_test(NAME test_driver_registry COMMAND test_driver_registry)
 
 # test_net_integration.c is deliberately NOT registered. It hangs.
 #
