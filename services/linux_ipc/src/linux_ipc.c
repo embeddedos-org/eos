@@ -239,6 +239,12 @@ static bool valid_fd(int fd) {
            fd_table[fd].type != FD_TYPE_FREE;
 }
 
+/* A usable socket name: not empty, and terminated within sun_path. */
+static bool valid_name(const eos_sockaddr_un_t *addr) {
+    return addr->sun_path[0] != '\0' &&
+           memchr(addr->sun_path, '\0', sizeof(addr->sun_path)) != NULL;
+}
+
 static int find_bind_entry(const char *name) {
     for (int i = 0; i < EOS_UNIX_BIND_TABLE_MAX; i++) {
         if (bind_table[i].fd >= 0 && strcmp(bind_table[i].name, name) == 0) {
@@ -359,6 +365,11 @@ int eos_unix_bind(int fd, const eos_sockaddr_un_t *addr) {
     if (!valid_fd(fd) || !addr) return -1;
     if (fd_table[fd].type != FD_TYPE_UNIX_SOCK) return -1;
 
+    /* Bind once. A second bind left the first table entry behind when the
+     * socket closed, naming whatever later got the same descriptor. */
+    if (fd_table[fd].state != SOCK_STATE_INIT) return -1;
+    if (!valid_name(addr)) return -1;
+
     if (find_bind_entry(addr->sun_path) >= 0) return -1;
 
     int bi = alloc_bind_entry();
@@ -455,6 +466,8 @@ int eos_unix_accept(int fd, eos_sockaddr_un_t *addr) {
 int eos_unix_connect(int fd, const eos_sockaddr_un_t *addr) {
     if (!valid_fd(fd) || !addr) return -1;
     if (fd_table[fd].type != FD_TYPE_UNIX_SOCK) return -1;
+
+    if (!valid_name(addr)) return -1;
 
     int bi = find_bind_entry(addr->sun_path);
     if (bi < 0) return -1;
