@@ -16,11 +16,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
-RUN cmake -B build -DCMAKE_BUILD_TYPE=Release -G Ninja 2>/dev/null || true
-RUN cmake --build build --parallel $(nproc) 2>/dev/null || true
+RUN cmake -B build -DCMAKE_BUILD_TYPE=Release -G Ninja
+RUN cmake --build build --parallel "$(nproc)"
 
 FROM builder AS test-runner
-RUN pip3 install --no-cache-dir pytest
+# jq: .github/scripts/ci-gate-check.sh, which tests/unit/test_ci_gate.py runs.
+RUN apt-get update && apt-get install -y --no-install-recommends jq \
+    && rm -rf /var/lib/apt/lists/*
+RUN pip3 install --no-cache-dir -r requirements-dev.txt
 CMD ["python3", "-m", "pytest", "tests/", "-v", "--tb=short"]
 
 FROM ubuntu:22.04 AS production
