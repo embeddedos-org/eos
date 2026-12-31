@@ -137,6 +137,58 @@ static void test_gprmc_rejects_out_of_range_coordinates(void) {
     printf("[PASS] gps gprmc rejects out-of-range coordinates\n");
 }
 
+static void test_coordinate_tokens(void) {
+    /* Checksum-correct sentences. A numeric prefix is not a coordinate. */
+    static const struct {
+        const char *gga;
+        const char *rmc;
+    } bad[] = {
+        {"$GPGGA,092750,bad,N,12225.164,W,1,08,0.9,10.0,M,0.0,M,,*25",
+         "$GPRMC,092750,A,bad,N,12225.164,W,1.5,0.0,270526,,,A*17"},
+        {"$GPGGA,092750,3746.494,N,12225.164x,W,1,08,0.9,10.0,M,0.0,M,,*2B",
+         "$GPRMC,092750,A,3746.494,N,12225.164x,W,1.5,0.0,270526,,,A*19"},
+        {"$GPGGA,092750,3746.49.4,N,12225.164,W,1,08,0.9,10.0,M,0.0,M,,*7D",
+         "$GPRMC,092750,A,3746.49.4,N,12225.164,W,1.5,0.0,270526,,,A*4F"},
+        {"$GPGGA,092750,3746.494,N,1e3,W,1,08,0.9,10.0,M,0.0,M,,*1F",
+         "$GPRMC,092750,A,3746.494,N,1e3,W,1.5,0.0,270526,,,A*2D"},
+        {"$GPGGA,092750,9000.0000000000001,N,12225.164,W,1,08,0.9,10.0,M,0.0,M,,*54",
+         "$GPRMC,092750,A,3746.494,N,18000.0000000000001,W,1.5,0.0,270526,,,A*6C"},
+        {"$GPGGA,092750,1299.9999999999999,N,12225.164,W,1,08,0.9,10.0,M,0.0,M,,*56",
+         "$GPRMC,092750,A,3746.494,N,01299.9999999999999,W,1.5,0.0,270526,,,A*6E"},
+    };
+    eos_gps_data_t data = {0};
+    data.latitude = 12.5;
+    data.longitude = -34.5;
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        data.fix_valid = true;
+        assert(eos_gps_parse_gga(bad[i].gga, &data) == 0);
+        assert(!data.fix_valid);
+        assert(data.latitude == 12.5 && data.longitude == -34.5);
+        data.fix_valid = true;
+        assert(eos_gps_parse_gprmc(bad[i].rmc, &data) == 0);
+        assert(!data.fix_valid);
+        assert(data.latitude == 12.5 && data.longitude == -34.5);
+    }
+
+    assert(eos_gps_parse_gga(
+        "$GPGGA,092750,0000.000,N,00000.000,W,1,08,0.9,10.0,M,0.0,M,,*59", &data) == 0);
+    assert(data.fix_valid && data.latitude == 0.0 && data.longitude == 0.0);
+    assert(eos_gps_parse_gprmc(
+        "$GPRMC,092750,A,9000,N,18000,W,1.5,0.0,270526,,,A*6B", &data) == 0);
+    assert(data.fix_valid && data.latitude == 90.0 && data.longitude == -180.0);
+    /* 59.999... minutes is valid even if the result rounds to 13 degrees. */
+    assert(eos_gps_parse_gga(
+        "$GPGGA,092750,1259.9999999999999,N,12225.000,W,1,08,0.9,10.0,M,0.0,M,,*59", &data) == 0);
+    assert(data.fix_valid && data.latitude > 12.999999 && data.latitude <= 13.0);
+    assert(eos_gps_parse_gprmc(
+        "$GPRMC,092750,A,3746.494,N,01259.9999999999999,W,1.5,0.0,270526,,,A*62", &data) == 0);
+    assert(data.fix_valid && data.longitude < -12.999999 && data.longitude >= -13.0);
+    assert(eos_gps_parse_gga(
+        "$GPGGA,092750,4859.9999999999995,N,12225.000,W,1,08,0.9,10.0,M,0.0,M,,*5A", &data) == 0);
+    assert(data.fix_valid && data.latitude > 48.999999 && data.latitude <= 49.0);
+    printf("[PASS] gps requires complete numeric coordinate fields\n");
+}
+
 int main(void) {
     test_gga_valid_fix();
     test_gga_invalid_fix();
@@ -144,6 +196,7 @@ int main(void) {
     test_gga_rejects_null_args();
     test_gga_rejects_short_sentence();
     test_both_parsers_share_one_struct();
+    test_coordinate_tokens();
     test_gga_rejects_out_of_range_coordinates();
     test_gprmc_rejects_out_of_range_coordinates();
     printf("All GPS NMEA unification tests passed.\n");

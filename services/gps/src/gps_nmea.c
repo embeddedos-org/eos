@@ -41,11 +41,6 @@ int eos_gps_parse_gprmc(const char *nmea, eos_gps_data_t *data) {
         return 0;
     }
 
-    if (tokens[3][0] == '\0' || tokens[5][0] == '\0') {
-        data->fix_valid = false;
-        return 0;
-    }
-    
     /* Parse Latitude DDMM.MMMM / Longitude DDDMM.MMMM. Both fields
      * must be in range (raw latitude 0..9000, longitude 0..18000,
      * minutes < 60, NaN rejected) before either is stored, so an
@@ -54,8 +49,8 @@ int eos_gps_parse_gprmc(const char *nmea, eos_gps_data_t *data) {
      * as the GPGGA parser, so the two range checks cannot diverge. */
     double latitude = 0.0;
     double longitude = 0.0;
-    if (!eos_gps_coord_from_nmea(atof(tokens[3]), 9000.0, &latitude) ||
-        !eos_gps_coord_from_nmea(atof(tokens[5]), 18000.0, &longitude)) {
+    if (!eos_gps_parse_coord(tokens[3], 9000.0, &latitude) ||
+        !eos_gps_parse_coord(tokens[5], 18000.0, &longitude)) {
         data->fix_valid = false;
         return 0;
     }
