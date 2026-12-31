@@ -170,8 +170,12 @@ openocd -f interface/stlink.cfg -f target/stm32h7x.cfg \
 1. Called `eos_kernel_init()` before creating tasks?
 2. Called `eos_kernel_start()` after creating tasks? (This function doesn't return)
 3. Task stack size large enough? Try 1024 or 2048 bytes
-4. Task priority valid? Higher number = higher priority
-5. No infinite loop before `eos_kernel_start()`?
+4. Task priority the right way round? **Lower number = higher priority**: `0` is
+   the highest, and `255` is the lowest and is used by the idle task
+5. Does every higher-priority task block or sleep (for example with
+   `eos_task_delay_ms()`)? One that never does keeps lower-priority tasks from
+   running
+6. No infinite loop before `eos_kernel_start()`?
 
 ---
 
