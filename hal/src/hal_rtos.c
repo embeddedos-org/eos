@@ -8,7 +8,8 @@
  *
  * The peripheral drivers are for the STM32F4 (EOS_MCU_STM32F4). On any other
  * MCU those slots stay NULL, and hal_common.c reports -1 for them rather than
- * pretending to succeed; the tick, the delay and the interrupt mask still work.
+ * pretending to succeed. The tick and the delay still work everywhere, the
+ * interrupt mask on 32-bit ARM only.
  */
 
 #include <eos/hal.h>
