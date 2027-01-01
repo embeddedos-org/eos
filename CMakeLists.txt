@@ -245,13 +245,13 @@ add_library(eos_net STATIC
 
 # ADR-014 point 3 — on a host OS the eNet API maps onto POSIX sockets.
 #
-# Gated on CMAKE_CROSSCOMPILING alone, deliberately not on the
-# `EOS_PLATFORM STREQUAL "linux" OR ...` form used above for hal_linux.c:
-# EOS_PLATFORM defaults to "linux" and a cross toolchain file does not change
-# it, so that condition is true even for a Cortex-M build. hal_linux.c happens
-# to survive that because it uses only portable headers; net_posix.c needs
-# <netdb.h> and <sys/socket.h>, which bare-metal newlib does not have.
-if(NOT CMAKE_CROSSCOMPILING AND UNIX)
+# Gated on UNIX, which CMake derives from the *target* system: it is set for
+# Linux and macOS, natively or through toolchains/*-linux-*.cmake, and unset
+# for the bare-metal toolchains (CMAKE_SYSTEM_NAME Generic), whose newlib has
+# no <netdb.h> or <sys/socket.h>. CMAKE_CROSSCOMPILING is the wrong question:
+# it is also true for a Linux target that has sockets. EOS_PLATFORM is wrong
+# too: it defaults to "linux" and a toolchain file does not change it.
+if(UNIX)
     target_sources(eos_net PRIVATE net/src/net_posix.c)
     target_compile_definitions(eos_net PRIVATE EOS_NET_POSIX=1)
 endif()

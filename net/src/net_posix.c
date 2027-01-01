@@ -23,6 +23,14 @@
  * sockets from.
  */
 
+/* With -std=c11 and no GNU extensions, glibc and musl declare getaddrinfo()
+ * and struct addrinfo only when POSIX.1-2001 or later is asked for. Linux
+ * only: on macOS the same macro hides MSG_DONTWAIT and other names used here,
+ * and nothing needs it there. */
+#if defined(__linux__) && !defined(_POSIX_C_SOURCE) && !defined(_GNU_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "eos/net.h"
 
 #include <errno.h>
