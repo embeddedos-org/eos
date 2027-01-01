@@ -43,6 +43,28 @@ the core GPIO, UART, SPI, I2C, and Timer covered in Chapter 4. Each peripheral i
 | 27 | SDIO | `EOS_ENABLE_SDIO` | Storage |
 | 28 | Haptics | `EOS_ENABLE_HAPTICS` | Actuators |
 
+### Implementation selection
+
+The declared API is backed by two translation units, and the build
+picks one implementation per peripheral — never both:
+
+- `hal/src/hal_extended.c` — register-level STM32F4 implementations
+  of Flash, DMA, WDT, RTC, and ADC. Compiled into `libeos_hal` on
+  STM32F4 builds only (`EOS_MCU_STM32F4`); on any other target the
+  file is an empty translation unit.
+- `hal/src/hal_extended_stubs.c` — honest `-1` stubs for every
+  peripheral, compiled into `libeos_hal` on all targets. On STM32F4
+  builds its Flash/DMA/WDT/RTC/ADC sections are compiled out
+  (`EOS_HAL_EXTENDED_REAL`), so the two files never define the same
+  symbol. Every other peripheral still resolves to a stub until a real
+  backend exists for it.
+
+The vendor-backend vtable (`eos_hal_ext_backend_t`,
+`eos_hal_register_ext_backend()`) is a separate, not-yet-dispatched
+mechanism: registering a backend is accepted, but no stub function
+calls into it yet. Do not rely on registration to change stub
+behaviour until that dispatch exists.
+
 ## 5.2 Analog Peripherals
 
 ### ADC — Analog-to-Digital Converter
