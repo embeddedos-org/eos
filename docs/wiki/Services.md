@@ -89,7 +89,7 @@ The OTA path has **not** been validated end-to-end against eBoot.
 
 `eos_counter_format`, `eos_counter_open`, `eos_counter_get`, `eos_counter_store`. For a total that must not be lost: volume through a meter, energy, hours run. Each store appends a 32-byte record with a sequence number and a CRC; when one sector is full the other is erased and takes over. A device that has lost its total gets an error from `open`, not 0.
 
-`test_counter` cuts the power of a simulated flash at every byte programmed or erased and checks that the counter opens at the last stored value or the one being stored. It has not run on a board: `eos_flash_*()` is a stub that fails on every target the build supports today. On the STM32F4 it needs the driver of #383, because `hal_extended.c` on master erases sector 7 for every address from `0x08080000` up.
+`test_counter` cuts the power of a simulated flash at every byte programmed or erased and checks that the counter opens at the last stored value or the one being stored. `format` is the exception: if it is interrupted, run it again. Flash that reports an error when a half-written record is read (ECC) is not supported. It has not run on a board: `eos_flash_*()` is a stub that fails on every target the build supports today. On the STM32F4 it needs the driver of #383, because `hal_extended.c` on master erases sector 7 for every address from `0x08080000` up.
 
 ## Networking
 

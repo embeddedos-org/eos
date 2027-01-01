@@ -10,14 +10,20 @@
  *
  * Every store appends one 32-byte record to the sector in use. When that
  * sector is full the other one is erased and takes over, so the newest record
- * is never in the sector being erased. Power may fail at any moment: the next
- * eos_counter_open() returns the last value whose store returned 0, or the
- * value of the store that was interrupted. It never returns anything else.
+ * is never in the sector being erased. Power may fail during any store: the
+ * next eos_counter_open() returns the last value whose store returned 0, or a
+ * value whose store was interrupted or failed since. eos_counter_format() is
+ * the exception, see there.
  *
  * What the board has to provide: eos_flash_read(), eos_flash_write() and
- * eos_flash_erase_sector() for two sectors that hold nothing else, where a
- * 32-byte write at a 32-byte boundary into erased flash is allowed and erased
- * flash reads 0xFF. hal_extended_stubs.c provides none: every call fails.
+ * eos_flash_erase_sector(), and two different erase sectors that hold nothing
+ * else. In them
+ *  - a 32-byte write at a 32-byte boundary into erased flash is allowed;
+ *  - erased flash reads 0xFF;
+ *  - reading a record whose write or erase was cut short succeeds, whatever
+ *    it returns. Flash with ECC can report an error there instead; then
+ *    open() fails, and keeps failing, although good records exist.
+ * hal_extended_stubs.c provides no flash: every call fails.
  *
  * Not safe to call from two tasks or from an interrupt without a lock.
  */
@@ -46,7 +52,7 @@ extern "C" {
 
 typedef struct {
     uint8_t  flash_id;     /**< Passed to eos_flash_*(). */
-    uint32_t sector[2];    /**< Start address of each sector. */
+    uint32_t sector[2];    /**< Start address of each erase sector. */
     uint32_t sector_size;  /**< Bytes used in each: a multiple of 32, at most
                                 the size of the smaller sector. */
 } eos_counter_config_t;
@@ -64,8 +70,9 @@ typedef struct {
 
 /**
  * Erase both sectors and store a first value. Do this once, when the device
- * is made: it destroys the total. If power fails during it, open() returns
- * EOS_COUNTER_E_NO_VALUE or finds @p value; format again in the first case.
+ * is made: it destroys the total. If it does not return EOS_COUNTER_OK, or
+ * power fails during it, run it again and do not trust open(): until both
+ * sectors are erased, open() can find any value stored before.
  *
  * @return EOS_COUNTER_OK with the counter open, or an EOS_COUNTER_E_* code.
  */
@@ -102,10 +109,11 @@ int eos_counter_get(const eos_counter_t *c, uint64_t *value);
  * a sector, which can take seconds.
  *
  * After an error eos_counter_get() still gives the previous value, and the
- * store can be tried again. Until one succeeds, a restart can find either
- * the previous value or the one that failed.
+ * store can be tried again. Until one succeeds, a restart can find the
+ * previous value or any of those that failed.
  *
- * @return EOS_COUNTER_OK, EOS_COUNTER_E_ARG or EOS_COUNTER_E_FLASH.
+ * @return EOS_COUNTER_OK, EOS_COUNTER_E_FLASH, or EOS_COUNTER_E_ARG when the
+ *         counter is not open or 2^32 - 1 records have been written.
  */
 int eos_counter_store(eos_counter_t *c, uint64_t value);
 

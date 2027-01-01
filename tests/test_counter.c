@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "eos/counter.h"
+#include "eos/crypto.h"
 #include "eos/hal_extended.h"
 
 #define FLASH_BASE 0x08080000u
@@ -27,13 +28,14 @@ static bool power_off;
 static int  erase_mode;  /* order in which a sector's bytes are erased */
 static int  fail_writes; /* this many writes report an error */
 static bool fail_writes_keep_data;
+static bool fail_writes_do_nothing;
 static bool lose_last_byte;  /* a write reports success but one byte did not take */
 static int  fail_erases;
 static long read_fails_at; /* offset into flash, -1: none */
 static int  erases[2];
 static bool erase_wrong_sector;
 
-static const eos_counter_config_t cfg = {
+static eos_counter_config_t cfg = {
     .flash_id = 3,
     .sector = { FLASH_BASE, FLASH_BASE + SECTOR + GAP },
     .sector_size = SECTOR,
@@ -46,6 +48,8 @@ static void flash_reset(uint8_t fill) {
     erase_mode = 0;
     fail_writes = fail_erases = 0;
     fail_writes_keep_data = false;
+    fail_writes_do_nothing = false;
+    cfg.sector_size = SECTOR;
     lose_last_byte = false;
     read_fails_at = -1;
     erases[0] = erases[1] = 0;
@@ -82,7 +86,7 @@ int eos_flash_write(uint8_t id, uint32_t addr, const void *data, size_t len) {
     assert(addr % EOS_COUNTER_RECORD_SIZE == 0 && len == EOS_COUNTER_RECORD_SIZE);
     if (fail_writes > 0 && !fail_writes_keep_data) {
         fail_writes--;
-        dst[0] &= src[0]; /* the slot is no longer erased */
+        if (!fail_writes_do_nothing) dst[0] &= src[0]; /* no longer erased */
         return -1;
     }
     for (size_t i = 0; i < len; i++) {
@@ -172,12 +176,13 @@ static void test_values_survive_many_sector_changes(void) {
  * go on working. */
 static void test_power_cut_at_every_step(void) {
     long cuts = 0, kept_old = 0, kept_new = 0;
-    for (int mode = 0; mode < 3; mode++) {
+    for (int run = 0; run < 6; run++) { /* three erase orders, two sizes */
         for (long cut = 0; ; cut++) {
             eos_counter_t c;
             uint32_t n = 0;
             flash_reset(0xFF);
-            erase_mode = mode;
+            erase_mode = run % 3;
+            if (run >= 3) cfg.sector_size = EOS_COUNTER_RECORD_SIZE;
             assert(eos_counter_format(&c, &cfg, val(0)) == EOS_COUNTER_OK);
 
             steps_left = cut;
@@ -198,8 +203,9 @@ static void test_power_cut_at_every_step(void) {
             }
         }
     }
-    /* 14 records of 32 bytes and three erases of 128 bytes, in each mode. */
-    assert(cuts == 3 * (14 * 32 + 3 * 128));
+    /* 14 records of 32 bytes, and erases of 128 bytes: three of them with four
+     * records to a sector, 14 with one. In each of three orders. */
+    assert(cuts == 3 * (14 * 32 + 3 * 128) + 3 * (14 * 32 + 14 * 128));
     assert(kept_old > 0);
     printf("[PASS] counter power cut at %ld steps (%ld old, %ld new)\n",
            cuts, kept_old, kept_new);
@@ -232,13 +238,17 @@ static void test_second_power_cut_after_a_restart(void) {
     printf("[PASS] counter second power cut (%ld pairs)\n", pairs);
 }
 
-static void test_power_cut_during_format_never_brings_back_an_old_value(void) {
+/* Afterwards open() may find the new value, none, or one stored before, and
+ * that need not be the last: the sector with the newest record can be erased
+ * first. So the rule is to run format again, and that always works. */
+static void test_format_can_be_repeated_after_a_power_cut(void) {
+    bool saw_older = false;
     for (long cut = 0; cut <= 2 * 128 + 32; cut++) {
         eos_counter_t c;
         flash_reset(0xFF);
-        assert(eos_counter_format(&c, &cfg, 7) == EOS_COUNTER_OK);
-        for (int i = 0; i < 6; i++)
-            assert(eos_counter_store(&c, 7) == EOS_COUNTER_OK);
+        assert(eos_counter_format(&c, &cfg, 0) == EOS_COUNTER_OK);
+        for (uint64_t i = 1; i <= 9; i++) /* the newest is in sector 0 */
+            assert(eos_counter_store(&c, i) == EOS_COUNTER_OK);
 
         steps_left = cut;
         int rc = eos_counter_format(&c, &cfg, 1000);
@@ -248,12 +258,57 @@ static void test_power_cut_during_format_never_brings_back_an_old_value(void) {
         uint64_t v;
         assert(eos_counter_get(&c, &v) == EOS_COUNTER_E_ARG);
         rc = eos_counter_open(&c, &cfg);
-        /* Old, before the last old record is gone; then nothing; then new. */
+        if (rc == EOS_COUNTER_OK && value_of(&c) < 9) saw_older = true;
         assert(rc == EOS_COUNTER_E_NO_VALUE ||
-               (rc == EOS_COUNTER_OK && (value_of(&c) == 1000 ||
-                                         (cut < 2 * 128 && value_of(&c) == 7))));
+               (rc == EOS_COUNTER_OK &&
+                (value_of(&c) == 1000 || (cut < 2 * 128 && value_of(&c) <= 9))));
+        assert(eos_counter_format(&c, &cfg, 1000) == EOS_COUNTER_OK);
+        assert(reopened() == 1000);
     }
-    printf("[PASS] counter power cut during format\n");
+    assert(saw_older); /* what the header warns about */
+    printf("[PASS] counter format can be repeated after a power cut\n");
+}
+
+/* A write that fails without touching flash leaves an erased slot before the
+ * next record. After a restart the log goes on after that record, not in the
+ * hole and then over it. */
+static void test_a_failed_write_that_did_nothing_leaves_a_hole(void) {
+    eos_counter_t c;
+    flash_reset(0xFF);
+    assert(eos_counter_format(&c, &cfg, 0) == EOS_COUNTER_OK);
+    fail_writes = 1;
+    fail_writes_do_nothing = true;
+    assert(eos_counter_store(&c, 1) == EOS_COUNTER_E_FLASH);
+    assert(eos_counter_store(&c, 2) == EOS_COUNTER_OK);
+    assert(eos_counter_open(&c, &cfg) == EOS_COUNTER_OK && value_of(&c) == 2);
+    for (uint64_t v = 3; v < 12; v++) /* the flash refuses a second program */
+        assert(eos_counter_store(&c, v) == EOS_COUNTER_OK && reopened() == v);
+    printf("[PASS] counter failed write that did nothing\n");
+}
+
+/* Put a record with a correct CRC into the first slot. */
+static void plant(uint8_t magic0, uint8_t seq_byte) {
+    flash_reset(0xFF);
+    memset(flash, 0, EOS_COUNTER_RECORD_SIZE);
+    memcpy(flash, "EoSc", 4);
+    flash[0] = magic0;
+    memset(flash + 4, seq_byte, 4);
+    uint32_t crc = eos_crc32(0, flash, 28);
+    for (int i = 0; i < 4; i++) flash[28 + i] = (uint8_t)(crc >> (8 * i));
+}
+
+static void test_records_open_must_refuse(void) {
+    eos_counter_t c;
+    plant('E', 1);
+    assert(eos_counter_open(&c, &cfg) == EOS_COUNTER_OK);
+    plant('X', 1); /* some other component's data */
+    assert(eos_counter_open(&c, &cfg) == EOS_COUNTER_E_NO_VALUE);
+
+    plant('E', 0xFF); /* the last sequence number: readable, not extendable */
+    assert(eos_counter_open(&c, &cfg) == EOS_COUNTER_OK);
+    assert(eos_counter_store(&c, 1) == EOS_COUNTER_E_ARG);
+    assert(reopened() == 0);
+    printf("[PASS] counter foreign record and last sequence number\n");
 }
 
 static void test_no_value_is_reported_not_replaced(void) {
@@ -414,7 +469,9 @@ int main(void) {
     test_values_survive_many_sector_changes();
     test_power_cut_at_every_step();
     test_second_power_cut_after_a_restart();
-    test_power_cut_during_format_never_brings_back_an_old_value();
+    test_format_can_be_repeated_after_a_power_cut();
+    test_a_failed_write_that_did_nothing_leaves_a_hole();
+    test_records_open_must_refuse();
     test_no_value_is_reported_not_replaced();
     test_damaged_record_falls_back();
     test_failed_writes_never_cost_the_value();
