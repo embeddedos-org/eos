@@ -364,6 +364,12 @@ add_executable(test_service test_service.c)
 target_link_libraries(test_service PRIVATE eos_service)
 add_test(NAME test_service COMMAND test_service)
 
+# --- test_counter: a total that survives a power cut; supplies eos_flash_*() ---
+add_executable(test_counter test_counter.c)
+target_compile_definitions(test_counter PRIVATE EOS_ENABLE_FLASH=1)
+target_link_libraries(test_counter PRIVATE eos_counter)
+add_test(NAME test_counter COMMAND test_counter)
+
 # --- test_gps: GPS NMEA sentence parsing ---
 add_executable(test_gps test_gps.c)
 target_link_libraries(test_gps PRIVATE eos_gps)

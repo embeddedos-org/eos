@@ -578,11 +578,12 @@ actually `#include`.
 
 ### 3.1 Runtime services (`services/`)
 
-Eighteen subdirectories exist in the tree; each carries its own
+Nineteen subdirectories exist in the tree; each carries its own
 `CMakeLists.txt` and (with the exceptions in gap G-6) an
 `include/eos/*.h` + `src/` layout:
 
-`compat` (POSIX↔EoS OS adapter, `libeos_compat.a`), `crypto`
+`compat` (POSIX↔EoS OS adapter, `libeos_compat.a`), `counter` (a total
+that survives a power cut, two flash sectors), `crypto`
 (AES, SHA-256/512, CRC, Ed25519; RSA/ECC are fail-closed stubs,
 §7), `datacenter`, `filesystem`, `gps` (NMEA parsing), `init`
 (service manager / daemon lifecycle), `linux` (Linux security

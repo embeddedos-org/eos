@@ -22,7 +22,7 @@ flowchart TB
   end
   subgraph A["Half A — RTOS framework (libraries in the image)"]
     direction TB
-    APP["Application"] --> SVC["services/<br/>18 runtime services"]
+    APP["Application"] --> SVC["services/<br/>19 runtime services"]
     APP --> NP["net/ · power/ · debug/"]
     SVC --> K["kernel/<br/>tasks · sync · IPC · heap · multicore"]
     DRV["drivers/ + devicetree"] --> HAL
