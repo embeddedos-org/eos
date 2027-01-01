@@ -4,11 +4,13 @@
 
 #include "eos/os_services.h"
 #include "eos/crypto.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #ifdef _WIN32
+#include <io.h>
 #include <process.h>
 #include <windows.h>
 #else
@@ -384,11 +386,191 @@ void eos_ota_dump(const EosOtaUpdate *ota) {
 
 /* ---- Audit Trail ---- */
 
+static const char *const s_audit_levels[] = {
+    "INFO", "WARN", "ERROR", "SECURITY", "BOOT", "UPDATE"
+};
+#define AUDIT_LEVEL_COUNT (sizeof(s_audit_levels) / sizeof(s_audit_levels[0]))
+
+/* Longest line audit_write_line() makes: sequence, time, level, source,
+ * message and the separators, below 400 characters. */
+#define AUDIT_LINE_LEN 512
+
+/* A write that was cut off leaves a last line without its newline. A file that
+ * cannot be read says nothing about that and counts as whole. */
+static int audit_last_line_is_cut(const char *path) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return 0;
+    int cut = 0;
+    if (fseek(fp, -1, SEEK_END) == 0) {
+        int c = fgetc(fp);
+        cut = c != EOF && c != '\n';
+    }
+    fclose(fp);
+    return cut;
+}
+
+/* fopen() would create the log writable by everyone when the umask allows it.
+ * Write-only, so a caller that may add to the log but not read it still can. */
+static FILE *audit_open_to_append(const char *path) {
+#ifdef _WIN32
+    return fopen(path, "ab");
+#else
+    int fd = open(path, O_WRONLY | O_APPEND | O_CREAT, 0644);
+    if (fd < 0) return NULL;
+    FILE *fp = fdopen(fd, "ab");
+    if (!fp) close(fd);
+    return fp;
+#endif
+}
+
+/* Creates the file that will take the place of the log at `path`, with the
+ * same owner, group and permissions. NULL if the caller may not write to that
+ * log or cannot give the new file its owner and group, and if the log is a
+ * link or a device: the rename would replace that and not what is behind it. */
+static FILE *audit_open_replacement(const char *tmp_path, const char *path) {
+    remove(tmp_path); /* left by a save that was cut off */
+#ifdef _WIN32
+    (void)path;
+    return fopen(tmp_path, "wb");
+#else
+    struct stat st, made;
+    int exists = 0;
+    int fd = open(path, O_WRONLY | O_NOFOLLOW);
+    if (fd >= 0) {
+        exists = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+        close(fd);
+        if (!exists) return NULL;
+    } else if (errno != ENOENT) {
+        return NULL;
+    }
+
+    fd = open(tmp_path, O_WRONLY | O_CREAT | O_EXCL, exists ? 0600 : 0644);
+    if (fd < 0) return NULL;
+    FILE *fp = NULL;
+    if (!exists ||
+        (fstat(fd, &made) == 0 &&
+         ((made.st_uid == st.st_uid && made.st_gid == st.st_gid) ||
+          fchown(fd, st.st_uid, st.st_gid) == 0) &&
+         fchmod(fd, st.st_mode & 0777) == 0))
+        fp = fdopen(fd, "wb");
+    if (!fp) {
+        close(fd);
+        remove(tmp_path);
+    }
+    return fp;
+#endif
+}
+
+/* Hands the file's content to the storage device. Without this the rename in
+ * eos_audit_save() could reach it first, and a power cut leave an empty log. */
+static int audit_sync(FILE *fp) {
+    if (fflush(fp) != 0) return -1;
+#ifdef _WIN32
+    return _commit(_fileno(fp));
+#else
+    return fsync(fileno(fp));
+#endif
+}
+
+/* The one line format of the log file; audit_parse_line() reads it back:
+ *   [sequence] milliseconds LEVEL [source] message
+ * The time is turned into digits here because the printf() of newlib-nano,
+ * which the Arm toolchain files link, has no 64-bit conversions. */
+static void audit_write_line(FILE *fp, const EosAuditEntry *e) {
+    char digits[21]; /* UINT64_MAX has 20 */
+    char *ms = &digits[sizeof(digits) - 1];
+    uint64_t v = e->timestamp;
+    *ms = '\0';
+    do {
+        *--ms = (char)('0' + (int)(v % 10));
+        v /= 10;
+    } while (v != 0);
+    fprintf(fp, "[%lu] %s %s [%s] %s\n",
+            (unsigned long)e->sequence, ms, s_audit_levels[e->level],
+            e->source, e->message);
+}
+
+/* Reads digits up to `end` into *out and returns the text after `end`, or
+ * NULL. strtoull() would also take blanks, signs and values out of range. */
+static const char *audit_parse_number(const char *s, const char *end,
+                                      uint64_t max, uint64_t *out) {
+    uint64_t v = 0;
+    const char *start = s;
+    for (; *s >= '0' && *s <= '9'; s++) {
+        uint64_t digit = (uint64_t)(*s - '0');
+        if (v > (max - digit) / 10) return NULL;
+        v = v * 10 + digit;
+    }
+    if (s == start || strncmp(s, end, strlen(end)) != 0) return NULL;
+    *out = v;
+    return s + strlen(end);
+}
+
+static int audit_parse_line(const char *line, EosAuditEntry *e) {
+    uint64_t sequence, timestamp;
+    size_t level, len;
+    memset(e, 0, sizeof(*e));
+
+    if (*line++ != '[') return -1;
+    /* The last number is refused: no sequence could follow it. */
+    line = audit_parse_number(line, "] ", UINT32_MAX - 1, &sequence);
+    if (!line) return -1;
+    line = audit_parse_number(line, " ", UINT64_MAX, &timestamp);
+    if (!line) return -1;
+
+    for (level = 0; level < AUDIT_LEVEL_COUNT; level++) {
+        len = strlen(s_audit_levels[level]);
+        if (strncmp(line, s_audit_levels[level], len) == 0 &&
+            strncmp(line + len, " [", 2) == 0) break;
+    }
+    if (level == AUDIT_LEVEL_COUNT) return -1;
+    line += len + 2;
+
+    const char *close = strstr(line, "] ");
+    if (!close || (size_t)(close - line) >= sizeof(e->source)) return -1;
+    memcpy(e->source, line, (size_t)(close - line));
+    line = close + 2;
+
+    len = strlen(line);
+    if (len >= sizeof(e->message)) return -1;
+    memcpy(e->message, line, len);
+
+    e->sequence = (uint32_t)sequence;
+    e->timestamp = timestamp;
+    e->level = (EosAuditLevel)level;
+    return 0;
+}
+
+/* Reads one line without its newline. Returns 1 for a line, 0 at the end of
+ * the file, and -1 for a line that cannot be an entry: too long, holding a
+ * NUL, or cut off by the end of the file (a write that was interrupted). */
+static int audit_read_line(FILE *fp, char *buf, size_t size) {
+    size_t n = 0;
+    int bad = 0;
+    int c;
+    while ((c = fgetc(fp)) != EOF && c != '\n') {
+        if (c == '\0' || n + 1 >= size) bad = 1;
+        else buf[n++] = (char)c;
+    }
+    buf[n] = '\0';
+    if (c == EOF) return (n == 0 && !bad) ? 0 : -1;
+    return bad ? -1 : 1;
+}
+
 void eos_audit_init(EosAuditLog *log, const char *path) {
     memset(log, 0, sizeof(*log));
     if (path) {
         strncpy(log->log_path, path, sizeof(log->log_path) - 1);
         log->persist = 1;
+        /* Whatever the file holds is not in memory yet: save() must not
+         * replace it. A file that cannot be opened counts as holding some. */
+        FILE *fp = fopen(log->log_path, "rb");
+        if (fp) {
+            log->unread = fgetc(fp) != EOF || ferror(fp);
+            fclose(fp);
+        } else {
+            log->unread = errno != ENOENT;
+        }
     }
 }
 
@@ -410,11 +592,13 @@ int eos_audit_record(EosAuditLog *log, EosAuditLevel level,
     strncpy(e->message, message, sizeof(e->message) - 1);
 
     if (log->persist && log->log_path[0]) {
-        FILE *fp = fopen(log->log_path, "a");
+        /* After a cut-off line, start one of our own, or this entry becomes
+         * the tail of that one. */
+        int cut = audit_last_line_is_cut(log->log_path);
+        FILE *fp = audit_open_to_append(log->log_path);
         if (fp) {
-            const char *lvl_str[] = {"INFO","WARN","ERROR","SECURITY","BOOT","UPDATE"};
-            fprintf(fp, "[%u] %s [%s] %s: %s\n",
-                    e->sequence, "(timestamp)", lvl_str[e->level], e->source, e->message);
+            if (cut) fputc('\n', fp);
+            audit_write_line(fp, e);
             fclose(fp);
         }
     }
@@ -422,34 +606,81 @@ int eos_audit_record(EosAuditLog *log, EosAuditLevel level,
 }
 
 int eos_audit_save(const EosAuditLog *log) {
+    char tmp_path[sizeof(log->log_path) + 4];
+    int failed;
+
     if (!log->log_path[0]) return -1;
-    FILE *fp = fopen(log->log_path, "w");
+    if (log->unread) return -1;
+
+    /* Written next to the log and then put in its place: a full disk or a
+     * power cut in the middle must not cost the entries already there. */
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", log->log_path);
+    FILE *fp = audit_open_replacement(tmp_path, log->log_path);
     if (!fp) return -1;
-    const char *lvl_str[] = {"INFO","WARN","ERROR","SECURITY","BOOT","UPDATE"};
     for (int i = 0; i < log->count; i++) {
         int idx = (log->head + i) % EOS_AUDIT_MAX_ENTRIES;
-        const EosAuditEntry *e = &log->entries[idx];
-        fprintf(fp, "[%u] %s [%s] %s\n",
-                e->sequence, lvl_str[e->level], e->source, e->message);
+        audit_write_line(fp, &log->entries[idx]);
     }
-    fclose(fp);
+    failed = ferror(fp) || audit_sync(fp) != 0;
+    if (fclose(fp) != 0) failed = 1;
+    if (!failed) {
+#ifdef _WIN32
+        failed = !MoveFileExA(tmp_path, log->log_path,
+                              MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+#else
+        failed = rename(tmp_path, log->log_path) != 0;
+#endif
+    }
+    if (failed) {
+        remove(tmp_path);
+        return -1;
+    }
     return 0;
 }
 
 int eos_audit_load(EosAuditLog *log) {
-    (void)log;
-    return 0;
+    char line[AUDIT_LINE_LEN];
+    int got, complete = 1;
+    int next = 0; /* where the next entry goes: the oldest once it is full */
+
+    if (!log->log_path[0] || log->count > 0) return -1;
+    FILE *fp = fopen(log->log_path, "rb");
+    if (!fp) {
+        /* No file yet, as on a first start, is an empty log. */
+        if (errno != ENOENT) return -1;
+        log->unread = 0;
+        return 0;
+    }
+
+    while ((got = audit_read_line(fp, line, sizeof(line))) != 0) {
+        EosAuditEntry e;
+        if (got < 0 || audit_parse_line(line, &e) != 0) {
+            complete = 0;
+            continue;
+        }
+        log->entries[next] = e;
+        next = (next + 1) % EOS_AUDIT_MAX_ENTRIES;
+        if (log->count < EOS_AUDIT_MAX_ENTRIES) log->count++;
+        /* Highest, not last: files written before a restart was handled
+         * start again at 0 in the middle. */
+        if (e.sequence >= log->next_seq) log->next_seq = e.sequence + 1;
+    }
+    if (ferror(fp)) complete = 0;
+    fclose(fp);
+
+    if (log->count == EOS_AUDIT_MAX_ENTRIES) log->head = next;
+    log->unread = !complete;
+    return complete ? 0 : -1;
 }
 
 void eos_audit_dump(const EosAuditLog *log, int last_n) {
-    const char *lvl_str[] = {"INFO","WARN","ERROR","SECURITY","BOOT","UPDATE"};
     int start = (last_n > 0 && last_n < log->count) ? log->count - last_n : 0;
     printf("Audit Log (%d entries):\n", log->count);
     for (int i = start; i < log->count; i++) {
         int idx = (log->head + i) % EOS_AUDIT_MAX_ENTRIES;
         const EosAuditEntry *e = &log->entries[idx];
         printf("  [%u] %s [%s] %s\n",
-               e->sequence, lvl_str[e->level], e->source, e->message);
+               e->sequence, s_audit_levels[e->level], e->source, e->message);
     }
 }
 
