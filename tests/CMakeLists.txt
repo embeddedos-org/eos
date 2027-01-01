@@ -306,6 +306,19 @@ target_include_directories(test_hal_stm32f4 PRIVATE
 target_link_libraries(test_hal_stm32f4 PRIVATE eos_hal)
 add_test(NAME test_hal_stm32f4 COMMAND test_hal_stm32f4)
 
+# --- test_hal_no_driver: the RTOS backend on an MCU it has no drivers for ---
+# hal_rtos.c compiles to nothing on a hosted platform, so its own copy here is
+# built without __linux__, which hal.h takes for one, and without
+# EOS_MCU_STM32F4. Only GCC and Clang take -U this way.
+if(NOT MSVC)
+    add_executable(test_hal_no_driver test_hal_no_driver.c
+        ${EoS_SOURCE_DIR}/hal/src/hal_rtos.c)
+    set_source_files_properties(${EoS_SOURCE_DIR}/hal/src/hal_rtos.c PROPERTIES
+        COMPILE_OPTIONS "-U__linux__;-UEOS_MCU_STM32F4")
+    target_link_libraries(test_hal_no_driver PRIVATE eos_hal)
+    add_test(NAME test_hal_no_driver COMMAND test_hal_no_driver)
+endif()
+
 # --- test_shell_cmd: the checked command builder, and every backend through it ---
 add_executable(test_shell_cmd test_shell_cmd.c)
 target_link_libraries(test_shell_cmd PRIVATE eos_backends eos_core)

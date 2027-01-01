@@ -6,8 +6,10 @@
  * @file hal_rtos.c
  * @brief EoS HAL — RTOS platform backend with real register-level drivers
  *
- * STM32F4 implementations behind EOS_MCU_STM32F4 guards.
- * Generic stubs as fallback for other MCUs.
+ * The peripheral drivers are for the STM32F4 (EOS_MCU_STM32F4). On any other
+ * MCU those slots stay NULL, and hal_common.c reports -1 for them rather than
+ * pretending to succeed. The tick and the delay still work everywhere, the
+ * interrupt mask on 32-bit ARM only.
  */
 
 #include <eos/hal.h>
@@ -361,43 +363,6 @@ static int rtos_timer_stop(uint8_t timer_id) {
     return 0;
 }
 
-#else /* Generic stubs for non-STM32F4 targets */
-
-static int rtos_gpio_init(const eos_gpio_config_t *cfg) { (void)cfg; return 0; }
-static void rtos_gpio_deinit(uint16_t pin) { (void)pin; }
-static void rtos_gpio_write(uint16_t pin, bool value) { (void)pin; (void)value; }
-static bool rtos_gpio_read(uint16_t pin) { (void)pin; return false; }
-static void rtos_gpio_toggle(uint16_t pin) { (void)pin; }
-static int rtos_gpio_set_irq(uint16_t pin, eos_gpio_edge_t edge,
-                              eos_gpio_callback_t cb, void *ctx) {
-    (void)pin; (void)edge; (void)cb; (void)ctx; return 0;
-}
-static int rtos_uart_init(const eos_uart_config_t *cfg) { (void)cfg; return 0; }
-static void rtos_uart_deinit(uint8_t port) { (void)port; }
-static int rtos_uart_write(uint8_t port, const uint8_t *data, size_t len) {
-    (void)port; (void)data; (void)len; return 0;
-}
-static int rtos_uart_read(uint8_t port, uint8_t *data, size_t len, uint32_t timeout_ms) {
-    (void)port; (void)data; (void)len; (void)timeout_ms; return 0;
-}
-static int rtos_spi_init(const eos_spi_config_t *cfg) { (void)cfg; return 0; }
-static void rtos_spi_deinit(uint8_t port) { (void)port; }
-static int rtos_spi_transfer(uint8_t port, const uint8_t *tx, uint8_t *rx, size_t len) {
-    (void)port; (void)tx; (void)rx; (void)len; return 0;
-}
-static int rtos_i2c_init(const eos_i2c_config_t *cfg) { (void)cfg; return 0; }
-static void rtos_i2c_deinit(uint8_t port) { (void)port; }
-static int rtos_i2c_write(uint8_t port, uint16_t addr, const uint8_t *data, size_t len) {
-    (void)port; (void)addr; (void)data; (void)len; return 0;
-}
-static int rtos_i2c_read(uint8_t port, uint16_t addr, uint8_t *data, size_t len) {
-    (void)port; (void)addr; (void)data; (void)len; return 0;
-}
-static int rtos_timer_init(const eos_timer_config_t *cfg) { (void)cfg; return 0; }
-static void rtos_timer_deinit(uint8_t timer_id) { (void)timer_id; }
-static int rtos_timer_start(uint8_t timer_id) { (void)timer_id; return 0; }
-static int rtos_timer_stop(uint8_t timer_id) { (void)timer_id; return 0; }
-
 #endif /* EOS_MCU_STM32F4 */
 
 /* ================================================================
@@ -405,13 +370,13 @@ static int rtos_timer_stop(uint8_t timer_id) { (void)timer_id; return 0; }
  * ================================================================ */
 
 static void rtos_irq_disable(void) {
-#if defined(__ARM_ARCH)
+#if defined(__arm__)   /* not AArch64, which has no cpsid */
     __asm volatile ("cpsid i" ::: "memory");
 #endif
 }
 
 static void rtos_irq_enable(void) {
-#if defined(__ARM_ARCH)
+#if defined(__arm__)   /* not AArch64, which has no cpsid */
     __asm volatile ("cpsie i" ::: "memory");
 #endif
 }
@@ -438,6 +403,8 @@ static const eos_hal_backend_t rtos_backend = {
     .name = "rtos",
     .init = rtos_hal_init, .deinit = rtos_hal_deinit,
     .delay_ms = rtos_delay_ms, .get_tick_ms = rtos_get_tick_ms,
+    .irq_disable = rtos_irq_disable, .irq_enable = rtos_irq_enable,
+#if defined(EOS_MCU_STM32F4)
     .gpio_init = rtos_gpio_init, .gpio_deinit = rtos_gpio_deinit,
     .gpio_write = rtos_gpio_write, .gpio_read = rtos_gpio_read,
     .gpio_toggle = rtos_gpio_toggle, .gpio_set_irq = rtos_gpio_set_irq,
@@ -449,7 +416,7 @@ static const eos_hal_backend_t rtos_backend = {
     .i2c_write = rtos_i2c_write, .i2c_read = rtos_i2c_read,
     .timer_init = rtos_timer_init, .timer_deinit = rtos_timer_deinit,
     .timer_start = rtos_timer_start, .timer_stop = rtos_timer_stop,
-    .irq_disable = rtos_irq_disable, .irq_enable = rtos_irq_enable,
+#endif
 };
 
 void eos_hal_rtos_register(void) { eos_hal_register_backend(&rtos_backend); }
