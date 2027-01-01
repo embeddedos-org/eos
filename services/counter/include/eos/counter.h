@@ -23,9 +23,16 @@
  *  - reading a record whose write or erase was cut short succeeds, whatever
  *    it returns. Flash with ECC can report an error there instead; then
  *    open() fails, and keeps failing, although good records exist.
- * hal_extended_stubs.c provides no flash: every call fails.
+ * hal_extended_stubs.c provides no flash: every call fails. Build the HAL with
+ * EOS_ENABLE_FLASH=1, or eos_flash_*() is missing at link time.
  *
- * Not safe to call from two tasks or from an interrupt without a lock.
+ * The CRC finds damage, not tampering: whoever can write the flash can write
+ * any total. If the newest record is damaged later, open() returns the one
+ * before it; it cannot tell that from a store that was cut short.
+ *
+ * Open a pair of sectors once. A second eos_counter_t on the same sectors does
+ * not see the stores of the first and can destroy them, with a lock or without.
+ * Share one between tasks, behind a lock.
  */
 
 #ifndef EOS_COUNTER_H
