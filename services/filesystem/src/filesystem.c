@@ -178,7 +178,9 @@ int eos_fs_truncate(eos_file_t fd, uint32_t size) {
     if (fd < 0 || fd >= EOS_FILE_MAX || !g_fds[fd].in_use) return -1;
     if (!(g_fds[fd].flags & EOS_O_WRITE)) return -1;
     inode_t *n = &g_inodes[g_fds[fd].inode];
-    if (size > n->cap) size = n->cap;
+    /* A size the inode cannot hold is refused, not clamped: clamping
+     * returned 0 for a file that never reached the size asked for. */
+    if (size > n->cap) return -1;
     if (size < n->size) {
         memset(n->data + size, 0, n->size - size);
     } else if (size > n->size) {
