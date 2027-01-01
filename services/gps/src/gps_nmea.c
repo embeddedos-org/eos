@@ -3,6 +3,7 @@
 // ISO/IEC 25000 | ISO/IEC/IEEE 15288:2023
 
 #include <eos/gps_nmea.h>
+#include <eos/nmea0183.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,14 +11,14 @@
 
 #if EOS_ENABLE_GPS
 
-/* Parse standard NMEA $GPRMC sentence */
+/* Parse an RMC NMEA sentence from any talker */
 int eos_gps_parse_gprmc(const char *nmea, eos_gps_data_t *data) {
     if (!nmea || !data) return -1;
-    if (strncmp(nmea, "$GPRMC", 6) != 0) return -1;
-    
+
     char buf[128];
-    strncpy(buf, nmea, sizeof(buf)-1);
-    buf[sizeof(buf)-1] = '\0';
+    int frame = eos_nmea_frame(nmea, "RMC", buf, sizeof(buf));
+    if (frame == EOS_NMEA_OTHER_SENTENCE) return -1;
+    if (frame != EOS_NMEA_OK) return -3; /* Damaged: no field can be trusted */
     
     char *tokens[15];
     int tok_cnt = 0;
@@ -51,7 +52,7 @@ int eos_gps_parse_gprmc(const char *nmea, eos_gps_data_t *data) {
      * minutes < 60, NaN rejected) before either is stored, so an
      * out-of-range field such as 9500.0000 or 1e20 is not a fix and
      * never reaches a float-to-int conversion. Same shared helper
-     * as the GPGGA parser, so the two range checks cannot diverge. */
+     * as the GGA parser, so the two range checks cannot diverge. */
     double latitude = 0.0;
     double longitude = 0.0;
     if (!eos_gps_coord_from_nmea(atof(tokens[3]), 9000.0, &latitude) ||

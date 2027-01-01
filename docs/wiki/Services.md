@@ -16,7 +16,7 @@ Runtime services live under `services/`, one directory and one static library ea
 | `pkg` | `services/pkg/eos_pkg.h` | Host-side `.eapp` package manager with signed envelopes | Experimental |
 | `sensor` | `eos/sensor.h` | Uniform register / read / calibrate interface | Experimental |
 | `motor` | `eos/motor_ctrl.h` | PID loops, trajectory planning, encoder feedback | Experimental |
-| `gps` | `eos/gps_nmea.h` | NMEA GPRMC parsing | Experimental |
+| `gps` | `eos/gps_nmea.h` | NMEA RMC parsing (any talker, checksum required) | Experimental |
 | `ui` | `eos/ui.h` | LVGL bridge to HAL display and touch; gesture recogniser | Experimental |
 | `init` | `eos/service.h` | Service manager and daemon lifecycle | Experimental |
 | `os` | `eos/os_services.h` | Watchdog management, file-based updater and other OS services | Experimental |

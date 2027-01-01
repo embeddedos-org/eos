@@ -5,11 +5,25 @@
 #include <stdio.h>
 #include <math.h>
 #include <assert.h>
+#include <string.h>
 #include "eos/gps_nmea.h"
+
+/* Copy "$...*" and append the checksum computed here, independently of the
+ * code under test, so a test about one field has a sentence that is otherwise
+ * intact. */
+static const char *seal(const char *text) {
+    static char out[256];
+    unsigned sum = 0;
+    size_t n = strlen(text);
+    assert(n + 3 < sizeof(out) && text[0] == '$' && text[n - 1] == '*');
+    for (size_t i = 1; i < n - 1; i++) sum ^= (unsigned char)text[i];
+    snprintf(out, sizeof(out), "%s%02X", text, sum);
+    return out;
+}
 
 static void test_gprmc_valid_fix(void) {
     const char *nmea =
-        "$GPRMC,092750.000,A,3746.4949,N,12225.1644,W,0.00,0.00,270526,,,A*7B";
+        "$GPRMC,092750.000,A,3746.4949,N,12225.1644,W,0.00,0.00,270526,,,A*76";
     eos_gps_data_t data;
 
     assert(eos_gps_parse_gprmc(nmea, &data) == 0);
@@ -21,7 +35,7 @@ static void test_gprmc_valid_fix(void) {
 
 static void test_gprmc_void_fix(void) {
     const char *nmea =
-        "$GPRMC,092750.000,V,3746.4949,N,12225.1644,W,0.00,0.00,270526,,,A*7B";
+        "$GPRMC,092750.000,V,3746.4949,N,12225.1644,W,0.00,0.00,270526,,,A*61";
     eos_gps_data_t data;
 
     assert(eos_gps_parse_gprmc(nmea, &data) == 0);
@@ -30,13 +44,13 @@ static void test_gprmc_void_fix(void) {
 }
 
 static void test_gprmc_active_fix_requires_coordinates(void) {
-    const char *missing_latitude = "$GPRMC,092750.000,A,,N,12225.1644,W,0.00";
-    const char *missing_longitude = "$GPRMC,092750.000,A,3746.4949,N,,W,0.00";
+    const char *missing_latitude = "$GPRMC,092750.000,A,,N,12225.1644,W,0.00*";
+    const char *missing_longitude = "$GPRMC,092750.000,A,3746.4949,N,,W,0.00*";
     eos_gps_data_t data = {0};
 
-    assert(eos_gps_parse_gprmc(missing_latitude, &data) == 0);
+    assert(eos_gps_parse_gprmc(seal(missing_latitude), &data) == 0);
     assert(!data.fix_valid);
-    assert(eos_gps_parse_gprmc(missing_longitude, &data) == 0);
+    assert(eos_gps_parse_gprmc(seal(missing_longitude), &data) == 0);
     assert(!data.fix_valid);
     printf("[PASS] gps gprmc active fix requires coordinates\n");
 }
@@ -56,7 +70,7 @@ static void test_gprmc_rejects_null_args(void) {
 
 static void test_gprmc_rejects_short_sentence(void) {
     eos_gps_data_t data;
-    assert(eos_gps_parse_gprmc("$GPRMC,092750.000,A", &data) == -2);
+    assert(eos_gps_parse_gprmc(seal("$GPRMC,092750.000,A*"), &data) == -2);
     printf("[PASS] gps gprmc rejects short sentence\n");
 }
 

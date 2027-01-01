@@ -120,7 +120,7 @@ An application that registers its own backend keeps it; the platform default app
 |---|---|---|
 | Driver framework | `eos_drivers` (`drivers/src/driver_framework.c`) | Registration framework declared in `drivers/include/eos/drivers.h`. `test_drivers` and `test_driver_recovery` pass |
 | Devicetree parser | `eos_devicetree` (`drivers/devicetree/`) | Flattened-devicetree parser, bounds-checked against untrusted input, with a fuzz target (`tests/fuzz/fuzz_devicetree.c`). Rejects blobs with more than one root node |
-| GPS NMEA (GGA) | built into `eos_drivers` | `eos_gps_parse_gga()`; shares `eos_gps_data_t` with the GPS service through `include/eos/gps_data.h` |
+| GPS NMEA (GGA) | built into `eos_drivers` | `eos_gps_parse_gga()`; any talker, checksum required; shares `eos_gps_data_t` with the GPS service through `include/eos/gps_data.h` |
 
 A second driver framework (`drivers/src/driver.c`, PascalCase `EosDrv*` types) exists in the tree but is not compiled by the root build. Per-driver maturity has not been assessed.
 

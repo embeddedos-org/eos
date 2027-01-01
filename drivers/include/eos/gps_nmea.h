@@ -3,7 +3,7 @@
 
 /**
  * @file gps_nmea.h
- * @brief EoS GPS driver -- NMEA 0183 GPGGA sentence parsing.
+ * @brief EoS GPS driver -- NMEA 0183 GGA sentence parsing.
  *
  * The shared eos_gps_data_t contract lives in include/eos/gps_data.h;
  * this header declares only the driver-tier parser. The service-tier
@@ -22,18 +22,24 @@ extern "C" {
 #endif
 
 /**
- * Parse a standard NMEA $GPGGA sentence.
+ * Parse an NMEA GGA sentence from any talker ($GPGGA, $GNGGA, $GLGGA, ...).
+ *
+ * The checksum is mandatory and is verified before any field is used; see
+ * eos_nmea_frame() in eos/nmea0183.h. On a non-zero return @p data is left
+ * untouched, including a fix_valid set by an earlier sentence.
  *
  * @param nmea NUL-terminated NMEA sentence, e.g.
  *             "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47"
  * @param data Output struct populated on success.
  * @return 0 on success (data->fix_valid indicates whether the fix is
  *         valid: fix quality 1..5 with in-range coordinates),
- *         -1 on invalid arguments, -2 if the sentence is not GPGGA,
- *         -3 if the sentence has too few fields to parse.
+ *         -1 on invalid arguments, -2 if the sentence is not GGA,
+ *         -3 if the sentence has too few fields to parse,
+ *         -4 if the checksum is missing or wrong, or the sentence is
+ *         longer than 127 characters between '$' and '*'.
  *
- * @note GPGGA carries no speed, so data->speed_knots is set to 0.0f.
- *       GPGGA's UTC time field is not kept: the unified struct has no
+ * @note GGA carries no speed, so data->speed_knots is set to 0.0f.
+ *       GGA's UTC time field is not kept: the unified struct has no
  *       timestamp member (the former drivers-only timestamp[16] is
  *       dropped; the fix quality maps to data->fix_valid and the
  *       satellite count to data->satellites).
