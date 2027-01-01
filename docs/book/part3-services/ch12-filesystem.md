@@ -11,6 +11,13 @@ that abstracts over multiple storage backends -- FAT, LittleFS, SPIFFS, and
 RAM disk. Applications use a single set of calls regardless of the
 underlying flash or SD card hardware, gated by EOS_ENABLE_FILESYSTEM.
 
+> **Implementation status:** only the RAMFS backend exists today. It is
+> volatile — files are lost on restart — and `eos_fs_sync()` does not
+> make data permanent. `eos_fs_init()` refuses FAT, LittleFS, SPIFFS,
+> and unknown types (returning -1) until a flash/SD backend lands, so
+> the flash-backed examples below describe the planned API shape, not
+> behaviour available in a current build (#1622).
+
 ```
 +----------------------------------------------------+
 |                 Application                        |

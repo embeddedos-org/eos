@@ -40,7 +40,22 @@ int eos_fs_validate_path(const char *path) {
 }
 
 int eos_fs_init(const eos_fs_config_t *cfg) {
-    (void)cfg;
+    /* The only backend that exists is the RAM table below. A config
+     * naming any other type -- FAT, LittleFS, SPIFFS, or an unknown
+     * value -- asks for storage that would survive a restart, and
+     * there is none: refuse it instead of silently mounting RAM and
+     * reporting success (#1622). The same goes for a RAMFS config
+     * that names a flash device/address or a capacity other than
+     * this volume's fixed size. NULL is the documented default
+     * (RAMFS), which eos_fs_format() relies on. Validation happens
+     * before anything is cleared, so a refused init leaves an
+     * already-mounted volume intact. */
+    if (cfg) {
+        if (cfg->type != EOS_FS_RAMFS) return -1;
+        if (cfg->flash_id != 0 || cfg->base_addr != 0) return -1;
+        if (cfg->size != 0 && cfg->size != (uint32_t)(MAX_INODES * BLOCK_SIZE))
+            return -1;
+    }
     memset(g_inodes, 0, sizeof(g_inodes)); memset(g_fds, 0, sizeof(g_fds)); memset(g_dirs, 0, sizeof(g_dirs));
     g_inodes[0].in_use = 1; g_inodes[0].is_dir = 1; strncpy(g_inodes[0].name, "/", EOS_PATH_MAX - 1);
     g_inodes[0].name[EOS_PATH_MAX - 1] = '\0';
@@ -188,6 +203,9 @@ int eos_fs_truncate(eos_file_t fd, uint32_t size) {
     return 0;
 }
 
+/* RAMFS has no backing store to flush to: sync is a no-op that
+ * succeeds on a valid descriptor and makes nothing permanent. Data
+ * survives only until deinit, re-init, format, or a restart. */
 int eos_fs_sync(eos_file_t fd) { if (fd < 0 || fd >= EOS_FILE_MAX || !g_fds[fd].in_use) return -1; return 0; }
 
 int eos_fs_mkdir(const char *path) {
