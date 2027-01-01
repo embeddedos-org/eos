@@ -69,7 +69,7 @@ reproducible benchmark exists to link to.
 | `net/` | Networking API, POSIX socket backend, MQTT codec — builds `eos_net` |
 | `power/` | Power-management abstraction — builds `eos_power` |
 | `core/` | OS config, logging, layer plumbing |
-| `services/` | Runtime services: `crypto`, `security`, `ota`, `filesystem`, `pkg`, `sensor`, `motor`, `gps`, `ui`, `init`, `os`, `linux`, `linux_ipc`, `posix`, `compat`, `vxworks`, `rtos`, `datacenter` |
+| `services/` | Runtime services: `counter`, `crypto`, `security`, `ota`, `filesystem`, `pkg`, `sensor`, `motor`, `gps`, `ui`, `init`, `os`, `linux`, `linux_ipc`, `posix`, `compat`, `vxworks`, `rtos`, `datacenter` |
 | `systems/` | Rootfs, image and firmware assembly |
 | `cmd/eos/` | The `eos` host command-line tool |
 | `boards/` | 86 board descriptors (`boards/*.yaml`), linker scripts, and board code for ESP32 and STM32F407 Discovery |

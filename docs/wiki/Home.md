@@ -81,7 +81,7 @@ flowchart LR
 | `hal/` | HAL dispatch layer and platform backends |
 | `drivers/` | Driver framework and a bounds-checked devicetree parser |
 | `net/`, `power/` | Socket/MQTT API and power-management abstraction |
-| `services/` | 18 runtime services, from crypto and OTA to POSIX and VxWorks compatibility |
+| `services/` | 19 runtime services, from crypto and OTA to POSIX and VxWorks compatibility |
 | `core/`, `backends/`, `cmd/eos/`, `pkg/`, `systems/` | The `eos` build tool |
 | `boards/`, `products/`, `layers/`, `toolchains/` | 86 board descriptors, 48 product profiles, layer definitions, 7 toolchain files |
 | `sim/` | QEMU targets: Cortex-M3, Cortex-M33, ESP32, AArch64 |
