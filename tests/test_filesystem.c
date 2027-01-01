@@ -471,6 +471,66 @@ static void test_fs_access_flags_enforced(void) {
     printf("[PASS] fs access flags enforced\n");
 }
 
+/*
+ * Regression (#1622): eos_fs_init() discarded its configuration, so a
+ * caller asking for a flash-backed FAT/LittleFS/SPIFFS volume got the
+ * volatile RAM table and a return value of 0 -- and eos_fs_sync()
+ * reported success without storing anything. Files that had to outlive
+ * a restart were lost silently. The only backend that exists is RAMFS,
+ * so every other type (and a RAMFS config naming flash storage or a
+ * capacity this volume does not have) must be refused, and a refused
+ * init must not destroy a volume that is already mounted. NULL is the
+ * documented default: RAMFS (eos_fs_format() relies on it).
+ */
+static void test_fs_flash_backed_types_refused(void) {
+    eos_fs_config_t cfg = { .type = EOS_FS_RAMFS, .flash_id = 0,
+                            .base_addr = 0, .size = 0 };
+    assert(eos_fs_init(&cfg) == 0);
+    eos_file_t fd = eos_fs_open("/total.bin", EOS_O_CREATE | EOS_O_WRITE);
+    assert(fd != EOS_FILE_INVALID);
+    assert(eos_fs_write(fd, "1234", 4) == 4);
+    /* Sync on the RAM volume succeeds but makes nothing permanent. */
+    assert(eos_fs_sync(fd) == 0);
+    assert(eos_fs_sync(EOS_FILE_INVALID) == -1);
+    assert(eos_fs_close(fd) == 0);
+
+    const eos_fs_type_t flash_types[] = { EOS_FS_FAT, EOS_FS_LITTLEFS,
+                                          EOS_FS_SPIFFS };
+    for (size_t i = 0; i < sizeof(flash_types) / sizeof(flash_types[0]); i++) {
+        eos_fs_config_t flash = { .type = flash_types[i], .flash_id = 0,
+                                  .base_addr = 0x08080000u,
+                                  .size = 512u * 1024u };
+        assert(eos_fs_init(&flash) == -1);
+        /* The refused init leaves the mounted RAM volume intact. */
+        assert(eos_fs_exists("/total.bin"));
+    }
+
+    /* Unknown types are refused, not silently treated as RAM. */
+    eos_fs_config_t unknown = { .type = (eos_fs_type_t)99, .flash_id = 0,
+                                .base_addr = 0, .size = 0 };
+    assert(eos_fs_init(&unknown) == -1);
+    assert(eos_fs_exists("/total.bin"));
+
+    /* A RAMFS config that names flash storage, or a capacity larger
+     * than the fixed RAM volume, asks for something that does not
+     * exist here and is refused rather than silently approximated. */
+    eos_fs_config_t ram_on_flash = { .type = EOS_FS_RAMFS, .flash_id = 0,
+                                     .base_addr = 0x08080000u, .size = 0 };
+    assert(eos_fs_init(&ram_on_flash) == -1);
+    eos_fs_config_t ram_too_big = { .type = EOS_FS_RAMFS, .flash_id = 0,
+                                    .base_addr = 0, .size = 512u * 1024u };
+    assert(eos_fs_init(&ram_too_big) == -1);
+    assert(eos_fs_exists("/total.bin"));
+
+    /* NULL remains the RAMFS default and resets the volume. */
+    assert(eos_fs_init(NULL) == 0);
+    assert(!eos_fs_exists("/total.bin"));
+    assert(eos_fs_format() == 0);
+
+    eos_fs_deinit();
+    printf("[PASS] fs flash-backed types refused\n");
+}
+
 int main(void) {
     printf("=== EoS Filesystem Tests ===\n");
     test_fs_init();
@@ -493,6 +553,7 @@ int main(void) {
     test_fs_open_does_not_leak_inode_when_fds_exhausted();
     test_fs_readdir_terminates_longest_name();
     test_fs_access_flags_enforced();
-    printf("=== ALL FS TESTS PASSED (19/19) ===\n");
+    test_fs_flash_backed_types_refused();
+    printf("=== ALL FS TESTS PASSED (20/20) ===\n");
     return 0;
 }

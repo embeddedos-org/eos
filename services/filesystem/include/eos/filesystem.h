@@ -6,7 +6,11 @@
  * @file filesystem.h
  * @brief EoS File System Abstraction
  *
- * Unified file API over flash storage, SD cards, or RAM disks.
+ * Unified file API. The only backend that exists today is a volatile
+ * RAM volume (EOS_FS_RAMFS): files live in a static table and are lost
+ * on deinit, re-init, format, or restart. There is no flash, SD-card,
+ * FAT, LittleFS, or SPIFFS backend yet, and eos_fs_init() refuses
+ * those types rather than silently substituting RAM (#1622).
  */
 
 #ifndef EOS_FILESYSTEM_H
@@ -27,9 +31,11 @@ extern "C" {
 #define EOS_FILE_MAX  8
 
 typedef enum {
+    /* Reserved for future backends; eos_fs_init() refuses these. */
     EOS_FS_FAT    = 0,
     EOS_FS_LITTLEFS = 1,
     EOS_FS_SPIFFS = 2,
+    /* The only implemented backend: volatile RAM. */
     EOS_FS_RAMFS  = 3,
 } eos_fs_type_t;
 
@@ -67,11 +73,17 @@ typedef int eos_dir_t;
 
 typedef struct {
     eos_fs_type_t type;
-    uint8_t       flash_id;     /* for flash-backed FS */
-    uint32_t      base_addr;
-    uint32_t      size;
+    uint8_t       flash_id;     /* flash-backed FS only; must be 0 for RAMFS */
+    uint32_t      base_addr;    /* flash-backed FS only; must be 0 for RAMFS */
+    uint32_t      size;         /* 0, or the RAM volume's fixed capacity */
 } eos_fs_config_t;
 
+/* Mount the filesystem. NULL selects the default RAMFS volume (this is
+ * what eos_fs_format() uses). A non-NULL config must name EOS_FS_RAMFS
+ * with flash_id/base_addr zero and size 0 or the volume's fixed
+ * capacity; anything else -- including FAT, LittleFS, SPIFFS, and
+ * unknown types -- returns -1 and leaves any mounted volume intact.
+ * Returns 0 on success. Mounting (re)initialises an empty volume. */
 int  eos_fs_init(const eos_fs_config_t *cfg);
 void eos_fs_deinit(void);
 int  eos_fs_format(void);
@@ -93,6 +105,9 @@ int  eos_fs_seek(eos_file_t fd, int32_t offset, eos_seek_whence_t whence);
 int  eos_fs_tell(eos_file_t fd, uint32_t *pos);
 /* Shrink or grow a file; bytes added by growth read back as zero. */
 int  eos_fs_truncate(eos_file_t fd, uint32_t size);
+/* No-op on the RAM volume: succeeds on a valid descriptor, but does
+ * NOT make data permanent -- nothing is written to non-volatile
+ * storage, because there is none behind this API yet. */
 int  eos_fs_sync(eos_file_t fd);
 
 /* Directory operations */
