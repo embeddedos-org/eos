@@ -33,6 +33,7 @@ extern "C" {
  *  sentence does not fit the caller's buffer. */
 #define EOS_NMEA_BAD_FRAME        2
 
+/** Value of one hex digit, either case; -1 if @p c is not one. */
 static inline int eos_nmea_hex_digit(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
@@ -40,6 +41,7 @@ static inline int eos_nmea_hex_digit(char c) {
     return -1;
 }
 
+/** True if @p c may stand in a talker: 'A' to 'Z' or '0' to '9'. */
 static inline bool eos_nmea_talker_char(char c) {
     return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
 }
@@ -54,6 +56,15 @@ static inline bool eos_nmea_talker_char(char c) {
  *
  * The checksum is mandatory. A sentence without one is refused, because a
  * line cut off on the wire looks exactly the same.
+ *
+ * Example (run by test_gps_nmea_unified):
+ * @code
+ * char body[12];
+ * if (eos_nmea_frame("$GNGGA,12345*55\r\n", "GGA", body, sizeof(body))
+ *     == EOS_NMEA_OK) {
+ *     // body is "GNGGA,12345"
+ * }
+ * @endcode
  *
  * @param nmea      NUL-terminated text that starts at '$'. The sentence ends
  *                  after the checksum, at the end of the text or at CR or LF;

@@ -152,6 +152,13 @@ static void test_gprmc_rejects_out_of_range_coordinates(void) {
     printf("[PASS] gps gprmc rejects out-of-range coordinates\n");
 }
 
+/* Every field, one by one: memcmp would also compare padding bytes. */
+static bool same_data(const eos_gps_data_t *a, const eos_gps_data_t *b) {
+    return a->latitude == b->latitude && a->longitude == b->longitude &&
+           a->altitude == b->altitude && a->speed_knots == b->speed_knots &&
+           a->satellites == b->satellites && a->fix_valid == b->fix_valid;
+}
+
 static void test_checksum_is_verified(void) {
     /* The good sentences are the ones in the two headers. Each damaged copy
      * would still give an in-range position if the checksum were ignored. */
@@ -179,14 +186,12 @@ static void test_checksum_is_verified(void) {
     for (size_t i = 0; i < sizeof(gga_bad) / sizeof(gga_bad[0]); i++) {
         data = before;
         assert(eos_gps_parse_gga(gga_bad[i], &data) == -4);
-        assert(data.latitude == 12.5 && data.longitude == -34.5);
-        assert(data.satellites == 4 && data.fix_valid);
+        assert(same_data(&data, &before));
     }
     for (size_t i = 0; i < sizeof(rmc_bad) / sizeof(rmc_bad[0]); i++) {
         data = before;
         assert(eos_gps_parse_gprmc(rmc_bad[i], &data) == -3);
-        assert(data.latitude == 12.5 && data.longitude == -34.5);
-        assert(data.speed_knots == 3.0f && data.fix_valid);
+        assert(same_data(&data, &before));
     }
 
     /* A line cut off before its '*' must not borrow the next line's, even
@@ -195,7 +200,7 @@ static void test_checksum_is_verified(void) {
     assert(eos_gps_parse_gga(
         seal("$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,5\r\n45.4,M,,M,,*"),
         &data) == -4);
-    assert(data.latitude == 12.5 && data.fix_valid);
+    assert(same_data(&data, &before));
 
     /* Line endings, and lower-case hex digits, are not damage. */
     data = before;
@@ -245,8 +250,9 @@ static void test_any_talker_is_accepted(void) {
 }
 
 static void test_frame_copies_the_body(void) {
+    /* The example in nmea0183.h. */
     char body[12];
-    const char *s = seal("$GNGGA,12345*");
+    const char *s = "$GNGGA,12345*55\r\n";
 
     /* "GNGGA,12345" is 11 characters: 12 bytes hold it, 11 do not. */
     assert(eos_nmea_frame(s, "GGA", body, sizeof(body)) == EOS_NMEA_OK);
