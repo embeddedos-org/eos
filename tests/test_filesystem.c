@@ -471,6 +471,37 @@ static void test_fs_access_flags_enforced(void) {
     printf("[PASS] fs access flags enforced\n");
 }
 
+/* O_APPEND moves the offset to the end before each write; it does not start
+ * the descriptor there. Opening read-write with O_APPEND put the offset at
+ * the end at open, so the first read returned nothing. */
+static void test_fs_append_open_reads_from_start(void) {
+    eos_fs_init(NULL);
+    eos_file_t fd = eos_fs_open("/log.txt", EOS_O_CREATE | EOS_O_WRITE);
+    assert(fd != EOS_FILE_INVALID);
+    assert(eos_fs_write(fd, "abc", 3) == 3);
+    eos_fs_close(fd);
+
+    fd = eos_fs_open("/log.txt", EOS_O_READ | EOS_O_WRITE | EOS_O_APPEND);
+    assert(fd != EOS_FILE_INVALID);
+    uint32_t pos = 99;
+    assert(eos_fs_tell(fd, &pos) == 0);
+    assert(pos == 0);
+    char buf[16] = {0};
+    assert(eos_fs_read(fd, buf, sizeof(buf)) == 3);
+    assert(memcmp(buf, "abc", 3) == 0);
+
+    /* Writes still go to the end. */
+    assert(eos_fs_seek(fd, 0, EOS_SEEK_SET) == 0);
+    assert(eos_fs_write(fd, "de", 2) == 2);
+    assert(eos_fs_seek(fd, 0, EOS_SEEK_SET) == 0);
+    memset(buf, 0, sizeof(buf));
+    assert(eos_fs_read(fd, buf, sizeof(buf)) == 5);
+    assert(memcmp(buf, "abcde", 5) == 0);
+    eos_fs_close(fd);
+    eos_fs_deinit();
+    printf("[PASS] fs O_APPEND open reads from the start\n");
+}
+
 int main(void) {
     printf("=== EoS Filesystem Tests ===\n");
     test_fs_init();
@@ -493,6 +524,7 @@ int main(void) {
     test_fs_open_does_not_leak_inode_when_fds_exhausted();
     test_fs_readdir_terminates_longest_name();
     test_fs_access_flags_enforced();
-    printf("=== ALL FS TESTS PASSED (19/19) ===\n");
+    test_fs_append_open_reads_from_start();
+    printf("=== ALL FS TESTS PASSED (20/20) ===\n");
     return 0;
 }
