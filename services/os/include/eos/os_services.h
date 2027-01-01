@@ -118,12 +118,30 @@ typedef struct {
     uint32_t next_seq;
     char log_path[512];
     int persist;
+    int unread; /* the file may hold lines that load has not read */
 } EosAuditLog;
 
+/* Start: init, then load, then record. Without load the sequence starts at 0
+ * again and save refuses to replace the file.
+ *
+ * File format, one entry per line: [sequence] milliseconds LEVEL [source] message */
 void eos_audit_init(EosAuditLog *log, const char *path);
 int  eos_audit_record(EosAuditLog *log, EosAuditLevel level,
                       const char *source, const char *message);
+
+/* Replaces the file with the entries in memory, at most the newest
+ * EOS_AUDIT_MAX_ENTRIES; older ones are dropped. Returns -1 and leaves the file
+ * alone when it holds lines load has not read or the new one cannot be written.
+ * Writes "<path>.tmp" and renames it, so the directory must be writable. Also
+ * refuses if the log is not a regular file (a symbolic link, a device), or if
+ * the new file cannot be given its owner and group. */
 int  eos_audit_save(const EosAuditLog *log);
+
+/* Reads the newest entries back and continues the sequence. Call it once,
+ * before the first record. Returns 0 when the whole file was read or there is
+ * no file yet, and -1 when there is no path, the log already has entries, the
+ * file cannot be read, or a line in it is not an entry. In the last case the
+ * other entries are loaded, record keeps appending, and save keeps refusing. */
 int  eos_audit_load(EosAuditLog *log);
 void eos_audit_dump(const EosAuditLog *log, int last_n);
 
