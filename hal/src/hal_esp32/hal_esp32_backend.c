@@ -3,7 +3,7 @@
 
 /**
  * @file hal_esp32_backend.c
- * @brief ESP32 HAL backend: GPIO and UART0-2
+ * @brief ESP32 HAL backend: GPIO, UART0-2 and the millisecond delay
  *
  * Fills the GPIO and UART slots of eos_hal_backend_t; the rest stay NULL, and
  * hal_common.c reports -1 for them rather than pretending to succeed. Register
@@ -408,9 +408,37 @@ static int esp32_hal_backend_init(void)
     return 0;
 }
 
+/*
+ * Busy wait on CCOUNT, so it works before the scheduler starts. Each CPU has
+ * its own CCOUNT, and with EOS_SMP_CORES=2 a task can move between any two
+ * instructions. So the CPU's number and its counter are read with interrupts
+ * masked, which rules out a move between the two, and only the time between
+ * two readings on the same CPU counts. Time spent moving, or preempted for
+ * longer than the 32-bit counter takes to wrap (17.9 s at 240 MHz), is not
+ * counted: the wait can then be longer than asked, never shorter.
+ */
+static void esp32_delay_ms(uint32_t ms)
+{
+    const uint64_t wait = (uint64_t)ms * (EOS_ESP32_CPU_MHZ * 1000U);
+    uint64_t waited = 0;
+    uint32_t last_cpu = UINT32_MAX, last = 0;
+
+    while (waited < wait) {
+        uint32_t cpu;
+        uint32_t ps = eos_esp32_irq_save();
+        __asm volatile ("rsr.prid %0" : "=a" (cpu));
+        uint32_t now = eos_esp32_ccount();
+        eos_esp32_irq_restore(ps);
+        if (cpu == last_cpu) waited += now - last;
+        last_cpu = cpu;
+        last = now;
+    }
+}
+
 static const eos_hal_backend_t s_esp32_backend = {
     .name        = "esp32",
     .init        = esp32_hal_backend_init,
+    .delay_ms    = esp32_delay_ms,
     .gpio_init   = esp32_gpio_init,
     .gpio_write  = esp32_gpio_write,
     .gpio_read   = esp32_gpio_read,
