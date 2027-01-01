@@ -9,8 +9,8 @@
  * a meter, energy delivered, hours run, doors opened.
  *
  * Every store appends one 32-byte record to the sector in use. When that
- * sector is full the other one is erased and takes over, so the newest record
- * is never in the sector being erased. Power may fail during any store: the
+ * sector is full the other one is erased and takes over, so the last value
+ * stored is never in the sector being erased. Power may fail during any store: the
  * next eos_counter_open() returns the last value whose store returned 0, or a
  * value whose store was interrupted or failed since. eos_counter_format() is
  * the exception, see there.
@@ -39,7 +39,7 @@ extern "C" {
 #endif
 
 #define EOS_COUNTER_OK          0
-/** Bad argument, or the counter is not open. */
+/** Bad argument, the counter is not open, or no sequence number is left. */
 #define EOS_COUNTER_E_ARG      (-1)
 /** The flash driver failed, or flash did not read back as written. */
 #define EOS_COUNTER_E_FLASH    (-2)
@@ -113,7 +113,7 @@ int eos_counter_get(const eos_counter_t *c, uint64_t *value);
  * previous value or any of those that failed.
  *
  * @return EOS_COUNTER_OK, EOS_COUNTER_E_FLASH, or EOS_COUNTER_E_ARG when the
- *         counter is not open or 2^32 - 1 records have been written.
+ *         counter is not open or after 2^32 - 1 stores, failed ones included.
  */
 int eos_counter_store(eos_counter_t *c, uint64_t value);
 
