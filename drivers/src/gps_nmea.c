@@ -1,16 +1,17 @@
 #include <eos/gps_nmea.h>
+#include <eos/nmea0183.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-// Parse standard GPGGA NMEA sentence
+// Parse a GGA NMEA sentence from any talker
 int eos_gps_parse_gga(const char *nmea, eos_gps_data_t *out_data) {
     if (!nmea || !out_data) return -1;
-    if (strncmp(nmea, "$GPGGA", 6) != 0) return -2; // Not a GPGGA sentence
 
     char buf[128];
-    strncpy(buf, nmea, sizeof(buf) - 1);
-    buf[sizeof(buf) - 1] = '\0';
+    int frame = eos_nmea_frame(nmea, "GGA", buf, sizeof(buf));
+    if (frame == EOS_NMEA_OTHER_SENTENCE) return -2; // Not a GGA sentence
+    if (frame != EOS_NMEA_OK) return -4; // Damaged: no field can be trusted
 
     /* Split on commas preserving empty fields.  strtok() collapses
      * consecutive delimiters, which shifts field indices when any NMEA
@@ -35,7 +36,7 @@ int eos_gps_parse_gga(const char *nmea, eos_gps_data_t *out_data) {
      * latitude 0..9000, longitude 0..18000, minutes < 60, NaN
      * rejected) before either is stored, so an out-of-range field
      * such as 9500.0000 or 1e20 is not a fix and never reaches a
-     * float-to-int conversion. Same shared helper as the GPRMC
+     * float-to-int conversion. Same shared helper as the RMC
      * parser, so the two range checks cannot diverge. */
     double latitude = 0.0;
     double longitude = 0.0;
@@ -64,7 +65,7 @@ int eos_gps_parse_gga(const char *nmea, eos_gps_data_t *out_data) {
     // Altitude
     out_data->altitude = atof(tokens[9]);
 
-    // GPGGA carries no speed.
+    // GGA carries no speed.
     out_data->speed_knots = 0.0f;
 
     return 0;

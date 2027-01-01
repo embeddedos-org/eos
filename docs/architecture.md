@@ -366,7 +366,11 @@ part of the present architecture until a PR removes them:
   own parser (`eos_gps_parse_gga`, built into `eos_drivers`;
   `eos_gps_parse_gprmc`, built into `eos_gps`), and both
   parsers range-check coordinates through the one
-  `eos_gps_coord_from_nmea()` helper in that header. Residual:
+  `eos_gps_coord_from_nmea()` helper in that header. Which
+  sentences they trust is decided in one place as well:
+  `eos_nmea_frame()` in `include/eos/nmea0183.h` accepts any
+  talker and refuses a missing or wrong checksum (#1118,
+  #1119). Residual:
   the two headers still share the basename `eos/gps_nmea.h`,
   so a target linking both `eos_drivers` and `eos_gps` sees
   whichever directory comes first on its include path — the
