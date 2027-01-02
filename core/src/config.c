@@ -4,6 +4,7 @@
 
 #include "eos/config.h"
 #include "eos/log.h"
+#include "eos/strutil.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,26 +12,19 @@
 
 void eos_config_init(EosConfig *cfg) {
     memset(cfg, 0, sizeof(*cfg));
-    strncpy(cfg->workspace.backend, "ninja", EOS_MAX_NAME - 1);
-    strncpy(cfg->workspace.build_dir, ".eos/build", EOS_MAX_PATH - 1);
-    strncpy(cfg->workspace.cache_dir, ".eos/cache", EOS_MAX_PATH - 1);
+    EOS_STR_COPY(cfg->workspace.backend, "ninja");
+    EOS_STR_COPY(cfg->workspace.build_dir, ".eos/build");
+    EOS_STR_COPY(cfg->workspace.cache_dir, ".eos/cache");
     cfg->system.kind = EOS_SYSTEM_LINUX;
     cfg->system.image_format = EOS_IMG_RAW;
     cfg->system.rootfs.init = EOS_INIT_BUSYBOX;
-    strncpy(cfg->system.rootfs.hostname, "eos", EOS_MAX_NAME - 1);
+    EOS_STR_COPY(cfg->system.rootfs.hostname, "eos");
 
     cfg->docs.enabled = 1;
     cfg->docs.api_docs = 1;
     cfg->docs.user_docs = 1;
-    strncpy(cfg->docs.api_tool, "doxygen", EOS_MAX_NAME - 1);
-    strncpy(cfg->docs.site_tool, "mkdocs", EOS_MAX_NAME - 1);
-}
-
-static char *trim(char *s) {
-    while (*s && isspace((unsigned char)*s)) s++;
-    char *end = s + strlen(s) - 1;
-    while (end > s && isspace((unsigned char)*end)) *end-- = '\0';
-    return s;
+    EOS_STR_COPY(cfg->docs.api_tool, "doxygen");
+    EOS_STR_COPY(cfg->docs.site_tool, "mkdocs");
 }
 
 static int indent_level(const char *line) {
@@ -55,10 +49,9 @@ static int parse_kv(const char *line, char *key, size_t ksz, char *val, size_t v
 
     const char *v = colon + 1;
     while (*v && isspace((unsigned char)*v)) v++;
-    strncpy(val, v, vsz - 1);
-    val[vsz - 1] = '\0';
+    eos_str_copy(val, vsz, v);
 
-    char *t = trim(key);
+    char *t = eos_str_trim(key);
     if (t != key) memmove(key, t, strlen(t) + 1);
     return 0;
 }
@@ -104,6 +97,12 @@ void eos_config_dispose(EosConfig *cfg) {
     }
 }
 
+/* A docs flag is on unless written as "false" or "0"; any other value,
+ * including "no", leaves it on. */
+static int config_flag(const char *val) {
+    return strcmp(val, "false") != 0 && strcmp(val, "0") != 0;
+}
+
 typedef enum {
     SEC_NONE,
     SEC_PROJECT,
@@ -146,12 +145,9 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
     int dropped_options = 0; /* #148 Step 0c: options dropped at the cap */
 
     while (fgets(line, sizeof(line), fp)) {
-        char *nl = strchr(line, '\n');
-        if (nl) *nl = '\0';
-        nl = strchr(line, '\r');
-        if (nl) *nl = '\0';
+        eos_str_strip_eol(line);
 
-        char *trimmed = trim(line);
+        char *trimmed = eos_str_trim(line);
         if (trimmed[0] == '\0' || trimmed[0] == '#') continue;
 
         int indent = indent_level(line);
@@ -160,11 +156,11 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
 
         /* list item: "- something" */
         if (trimmed[0] == '-') {
-            char *item = trim(trimmed + 1);
+            char *item = eos_str_trim(trimmed + 1);
 
             if (section == SEC_LAYERS) {
                 if (cfg->layer_count < EOS_MAX_LAYERS) {
-                    strncpy(cfg->layers[cfg->layer_count], item, EOS_MAX_PATH - 1);
+                    EOS_STR_COPY(cfg->layers[cfg->layer_count], item);
                     cfg->layer_count++;
                 }
             } else if (section == SEC_PACKAGES ||
@@ -177,7 +173,7 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
                     pkg_idx = cfg->package_count;
                     pkg_key_indent = indent + 1;
                     if (pkg_idx < EOS_MAX_PACKAGES) {
-                        strncpy(cfg->packages[pkg_idx].name, val, EOS_MAX_NAME - 1);
+                        EOS_STR_COPY(cfg->packages[pkg_idx].name, val);
                         cfg->package_count++;
                         section = SEC_PKG_ENTRY;
                     } else {
@@ -194,12 +190,11 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
                                    EOS_MAX_PACKAGES, val);
                         section = SEC_PACKAGES;
                     }
-                } else if (section == SEC_PKG_DEPS &&
-                           pkg_idx >= 0 && pkg_idx < EOS_MAX_PACKAGES) {
+                } else if (section == SEC_PKG_DEPS && PKG_IDX_VALID(pkg_idx)) {
                     if (cfg->packages[pkg_idx].dep_count < EOS_MAX_DEPS) {
-                        strncpy(cfg->packages[pkg_idx].deps[cfg->packages[pkg_idx].dep_count],
-                                item, EOS_MAX_NAME - 1);
-                        cfg->packages[pkg_idx].dep_count++;
+                        EosPackageConfig *pkg = &cfg->packages[pkg_idx];
+                        EOS_STR_COPY(pkg->deps[pkg->dep_count], item);
+                        pkg->dep_count++;
                     }
                 }
             } else if (section == SEC_SYSTEM_RTOS || section == SEC_SYSTEM_RTOS_ENTRY) {
@@ -285,24 +280,24 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
         /* sub-sections */
         switch (section) {
         case SEC_PROJECT:
-            if (strcmp(key, "name") == 0)    strncpy(cfg->project.name, val, EOS_MAX_NAME - 1);
-            if (strcmp(key, "version") == 0) strncpy(cfg->project.version, val, EOS_MAX_NAME - 1);
+            if (strcmp(key, "name") == 0)    EOS_STR_COPY(cfg->project.name, val);
+            if (strcmp(key, "version") == 0) EOS_STR_COPY(cfg->project.version, val);
             break;
         case SEC_WORKSPACE:
-            if (strcmp(key, "backend") == 0)   strncpy(cfg->workspace.backend, val, EOS_MAX_NAME - 1);
-            if (strcmp(key, "build_dir") == 0) strncpy(cfg->workspace.build_dir, val, EOS_MAX_PATH - 1);
-            if (strcmp(key, "cache_dir") == 0) strncpy(cfg->workspace.cache_dir, val, EOS_MAX_PATH - 1);
+            if (strcmp(key, "backend") == 0)   EOS_STR_COPY(cfg->workspace.backend, val);
+            if (strcmp(key, "build_dir") == 0) EOS_STR_COPY(cfg->workspace.build_dir, val);
+            if (strcmp(key, "cache_dir") == 0) EOS_STR_COPY(cfg->workspace.cache_dir, val);
             break;
         case SEC_TOOLCHAIN:
-            if (strcmp(key, "target") == 0) strncpy(cfg->toolchain.target, val, EOS_MAX_NAME - 1);
+            if (strcmp(key, "target") == 0) EOS_STR_COPY(cfg->toolchain.target, val);
             if (strcmp(key, "linux") == 0)  { section = SEC_TOOLCHAIN_LINUX; continue; }
             if (strcmp(key, "rtos") == 0)   { section = SEC_TOOLCHAIN_RTOS; continue; }
             break;
         case SEC_TOOLCHAIN_LINUX:
-            if (strcmp(key, "target") == 0) strncpy(cfg->toolchain.target, val, EOS_MAX_NAME - 1);
+            if (strcmp(key, "target") == 0) EOS_STR_COPY(cfg->toolchain.target, val);
             break;
         case SEC_TOOLCHAIN_RTOS:
-            if (strcmp(key, "target") == 0) strncpy(cfg->toolchain.rtos_target, val, EOS_MAX_NAME - 1);
+            if (strcmp(key, "target") == 0) EOS_STR_COPY(cfg->toolchain.rtos_target, val);
             break;
         case SEC_SYSTEM:
             if (strcmp(key, "kind") == 0)     cfg->system.kind = eos_system_kind_from_str(val);
@@ -316,24 +311,24 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
                 else if (strcmp(val, "iso") == 0)   cfg->system.image_format = EOS_IMG_ISO;
                 else if (strcmp(val, "tar") == 0)   cfg->system.image_format = EOS_IMG_TAR;
             }
-            if (strcmp(key, "output") == 0) strncpy(cfg->system.output, val, EOS_MAX_PATH - 1);
+            if (strcmp(key, "output") == 0) EOS_STR_COPY(cfg->system.output, val);
             break;
         case SEC_SYSTEM_LINUX:
             if (strcmp(key, "provider") == 0) {
-                strncpy(cfg->system.kernel.provider, val, EOS_MAX_NAME - 1);
-                strncpy(cfg->system.rootfs.provider, val, EOS_MAX_NAME - 1);
+                EOS_STR_COPY(cfg->system.kernel.provider, val);
+                EOS_STR_COPY(cfg->system.rootfs.provider, val);
             }
             if (strcmp(key, "kernel") == 0)   { section = SEC_SYSTEM_KERNEL; continue; }
             if (strcmp(key, "rootfs") == 0)   { section = SEC_SYSTEM_ROOTFS; continue; }
             break;
         case SEC_SYSTEM_KERNEL:
-            if (strcmp(key, "provider") == 0)  strncpy(cfg->system.kernel.provider, val, EOS_MAX_NAME - 1);
-            if (strcmp(key, "defconfig") == 0) strncpy(cfg->system.kernel.defconfig, val, EOS_MAX_PATH - 1);
+            if (strcmp(key, "provider") == 0)  EOS_STR_COPY(cfg->system.kernel.provider, val);
+            if (strcmp(key, "defconfig") == 0) EOS_STR_COPY(cfg->system.kernel.defconfig, val);
             if (indent <= 1 && strcmp(key, "rootfs") == 0) { section = SEC_SYSTEM_ROOTFS; continue; }
             break;
         case SEC_SYSTEM_ROOTFS:
-            if (strcmp(key, "provider") == 0)  strncpy(cfg->system.rootfs.provider, val, EOS_MAX_NAME - 1);
-            if (strcmp(key, "hostname") == 0)  strncpy(cfg->system.rootfs.hostname, val, EOS_MAX_NAME - 1);
+            if (strcmp(key, "provider") == 0)  EOS_STR_COPY(cfg->system.rootfs.provider, val);
+            if (strcmp(key, "hostname") == 0)  EOS_STR_COPY(cfg->system.rootfs.hostname, val);
             if (strcmp(key, "init") == 0) {
                 if (strcmp(val, "sysvinit") == 0)       cfg->system.rootfs.init = EOS_INIT_SYSVINIT;
                 else if (strcmp(val, "systemd") == 0)    cfg->system.rootfs.init = EOS_INIT_SYSTEMD;
@@ -354,10 +349,10 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
             if (rtos_idx >= 0 && rtos_idx < EOS_MAX_RTOS) {
                 EosRtosConfig *rc = &cfg->system.rtos[rtos_idx];
                 if (strcmp(key, "provider") == 0) rc->provider = eos_rtos_provider_from_str(val);
-                if (strcmp(key, "board") == 0)    strncpy(rc->board, val, EOS_MAX_NAME - 1);
-                if (strcmp(key, "core") == 0)     strncpy(rc->core, val, EOS_MAX_NAME - 1);
-                if (strcmp(key, "entry") == 0)    strncpy(rc->entry, val, EOS_MAX_PATH - 1);
-                if (strcmp(key, "output") == 0)   strncpy(rc->output, val, EOS_MAX_PATH - 1);
+                if (strcmp(key, "board") == 0)    EOS_STR_COPY(rc->board, val);
+                if (strcmp(key, "core") == 0)     EOS_STR_COPY(rc->core, val);
+                if (strcmp(key, "entry") == 0)    EOS_STR_COPY(rc->entry, val);
+                if (strcmp(key, "output") == 0)   EOS_STR_COPY(rc->output, val);
                 if (strcmp(key, "format") == 0)   rc->format = eos_firmware_format_from_str(val);
             }
             break;
@@ -365,22 +360,22 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
             /* Defense in depth: pkg_idx should always be in range here given
              * the SEC_PACKAGES fallback above, but bound it explicitly since
              * this indexes cfg->packages[] directly. */
-            if (pkg_idx < 0 || pkg_idx >= EOS_MAX_PACKAGES) break;
-            if (strcmp(key, "version") == 0) strncpy(cfg->packages[pkg_idx].version, val, EOS_MAX_NAME - 1);
-            if (strcmp(key, "source") == 0)  strncpy(cfg->packages[pkg_idx].source, val, EOS_MAX_URL - 1);
-            if (strcmp(key, "hash") == 0)    strncpy(cfg->packages[pkg_idx].hash, val, EOS_HASH_LEN - 1);
+            if (!PKG_IDX_VALID(pkg_idx)) break;
+            if (strcmp(key, "version") == 0) EOS_STR_COPY(cfg->packages[pkg_idx].version, val);
+            if (strcmp(key, "source") == 0)  EOS_STR_COPY(cfg->packages[pkg_idx].source, val);
+            if (strcmp(key, "hash") == 0)    EOS_STR_COPY(cfg->packages[pkg_idx].hash, val);
             if (strcmp(key, "build") == 0)   { section = SEC_PKG_BUILD; continue; }
             if (strcmp(key, "deps") == 0)    { section = SEC_PKG_DEPS; continue; }
             if (strcmp(key, "options") == 0) { section = SEC_PKG_OPTIONS; continue; }
             break;
         case SEC_PKG_BUILD:
-            if (pkg_idx < 0 || pkg_idx >= EOS_MAX_PACKAGES) break;
+            if (!PKG_IDX_VALID(pkg_idx)) break;
             if (strcmp(key, "type") == 0) {
                 cfg->packages[pkg_idx].build_type = eos_build_type_from_str(val);
             }
             break;
         case SEC_PKG_OPTIONS:
-            if (pkg_idx >= 0 && pkg_idx < EOS_MAX_PACKAGES) {
+            if (PKG_IDX_VALID(pkg_idx)) {
                 if (cfg->packages[pkg_idx].option_count < EOS_MAX_OPTIONS) {
                     /* #148 Step 2a: intern into the config's string table.
                      * Keys/values keep the historical truncation bounds
@@ -388,10 +383,8 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
                      * fixed fields imposed). */
                     char tkey[EOS_MAX_NAME];
                     char tval[EOS_MAX_PATH];
-                    strncpy(tkey, key, EOS_MAX_NAME - 1);
-                    tkey[EOS_MAX_NAME - 1] = '\0';
-                    strncpy(tval, val, EOS_MAX_PATH - 1);
-                    tval[EOS_MAX_PATH - 1] = '\0';
+                    EOS_STR_COPY(tkey, key);
+                    EOS_STR_COPY(tval, val);
                     uint32_t off = 0;
                     if (options_table_intern(cfg, tkey, tval, &off) != 0) {
                         fclose(fp);
@@ -409,16 +402,16 @@ EosResult eos_config_load(EosConfig *cfg, const char *path) {
             }
             break;
         case SEC_DOCS:
-            if (strcmp(key, "enabled") == 0)    cfg->docs.enabled = (strcmp(val, "false") != 0 && strcmp(val, "0") != 0);
-            if (strcmp(key, "api_docs") == 0)   cfg->docs.api_docs = (strcmp(val, "false") != 0 && strcmp(val, "0") != 0);
-            if (strcmp(key, "user_docs") == 0)  cfg->docs.user_docs = (strcmp(val, "false") != 0 && strcmp(val, "0") != 0);
-            if (strcmp(key, "output_dir") == 0) strncpy(cfg->docs.output_dir, val, EOS_MAX_PATH - 1);
-            if (strcmp(key, "api_tool") == 0)   strncpy(cfg->docs.api_tool, val, EOS_MAX_NAME - 1);
-            if (strcmp(key, "api_config") == 0) strncpy(cfg->docs.api_config, val, EOS_MAX_PATH - 1);
-            if (strcmp(key, "site_tool") == 0)  strncpy(cfg->docs.site_tool, val, EOS_MAX_NAME - 1);
-            if (strcmp(key, "site_config") == 0) strncpy(cfg->docs.site_config, val, EOS_MAX_PATH - 1);
-            if (strcmp(key, "title") == 0)      strncpy(cfg->docs.title, val, EOS_MAX_NAME - 1);
-            if (strcmp(key, "logo") == 0)       strncpy(cfg->docs.logo, val, EOS_MAX_PATH - 1);
+            if (strcmp(key, "enabled") == 0)    cfg->docs.enabled = config_flag(val);
+            if (strcmp(key, "api_docs") == 0)   cfg->docs.api_docs = config_flag(val);
+            if (strcmp(key, "user_docs") == 0)  cfg->docs.user_docs = config_flag(val);
+            if (strcmp(key, "output_dir") == 0) EOS_STR_COPY(cfg->docs.output_dir, val);
+            if (strcmp(key, "api_tool") == 0)   EOS_STR_COPY(cfg->docs.api_tool, val);
+            if (strcmp(key, "api_config") == 0) EOS_STR_COPY(cfg->docs.api_config, val);
+            if (strcmp(key, "site_tool") == 0)  EOS_STR_COPY(cfg->docs.site_tool, val);
+            if (strcmp(key, "site_config") == 0) EOS_STR_COPY(cfg->docs.site_config, val);
+            if (strcmp(key, "title") == 0)      EOS_STR_COPY(cfg->docs.title, val);
+            if (strcmp(key, "logo") == 0)       EOS_STR_COPY(cfg->docs.logo, val);
             break;
         default:
             break;
@@ -467,8 +460,8 @@ const EosKeyValue *eos_package_option_at(const EosPackageConfig *pkg, int i) {
     const char *entry = option_entry(pkg, i);
     if (!entry) return NULL;
     memset(&view, 0, sizeof(view));
-    strncpy(view.key, entry, EOS_MAX_NAME - 1);
-    strncpy(view.value, entry + strlen(entry) + 1, EOS_MAX_PATH - 1);
+    EOS_STR_COPY(view.key, entry);
+    EOS_STR_COPY(view.value, entry + strlen(entry) + 1);
     return &view;
 }
 

@@ -5,14 +5,13 @@
 #include "eos/lockfile.h"
 #include "eos/cache.h"
 #include "eos/log.h"
+#include "eos/strutil.h"
 #include <stdio.h>
 #include <string.h>
-#include <ctype.h>
 
 static void package_hash(const EosPackageConfig *pc, char *hash) {
     if (pc->hash[0]) {
-        strncpy(hash, pc->hash, EOS_HASH_LEN - 1);
-        hash[EOS_HASH_LEN - 1] = '\0';
+        eos_str_copy(hash, EOS_HASH_LEN, pc->hash);
         return;
     }
 
@@ -25,17 +24,17 @@ static void package_hash(const EosPackageConfig *pc, char *hash) {
 
 EosResult eos_lockfile_generate(EosLockfile *lock, const EosConfig *cfg) {
     memset(lock, 0, sizeof(*lock));
-    strncpy(lock->project_name, cfg->project.name, EOS_MAX_NAME - 1);
-    strncpy(lock->project_version, cfg->project.version, EOS_MAX_NAME - 1);
+    EOS_STR_COPY(lock->project_name, cfg->project.name);
+    EOS_STR_COPY(lock->project_version, cfg->project.version);
 
     for (int i = 0; i < cfg->package_count && i < EOS_MAX_PACKAGES; i++) {
         const EosPackageConfig *pc = &cfg->packages[i];
         EosLockEntry *entry = &lock->entries[lock->count];
 
-        strncpy(entry->name, pc->name, EOS_MAX_NAME - 1);
-        strncpy(entry->version, pc->version, EOS_MAX_NAME - 1);
-        strncpy(entry->resolved_version, pc->version, EOS_MAX_NAME - 1);
-        strncpy(entry->source, pc->source, EOS_MAX_URL - 1);
+        EOS_STR_COPY(entry->name, pc->name);
+        EOS_STR_COPY(entry->version, pc->version);
+        EOS_STR_COPY(entry->resolved_version, pc->version);
+        EOS_STR_COPY(entry->source, pc->source);
         entry->build_type = pc->build_type;
         package_hash(pc, entry->hash);
 
@@ -77,13 +76,6 @@ EosResult eos_lockfile_save(const EosLockfile *lock, const char *path) {
     return EOS_OK;
 }
 
-static char *lf_trim(char *s) {
-    while (*s && isspace((unsigned char)*s)) s++;
-    char *end = s + strlen(s) - 1;
-    while (end > s && isspace((unsigned char)*end)) *end-- = '\0';
-    return s;
-}
-
 EosResult eos_lockfile_load(EosLockfile *lock, const char *path) {
     FILE *fp = fopen(path, "r");
     if (!fp) return EOS_ERR_NOT_FOUND;
@@ -94,45 +86,42 @@ EosResult eos_lockfile_load(EosLockfile *lock, const char *path) {
     int entry_idx = -1;
 
     while (fgets(line, sizeof(line), fp)) {
-        char *nl = strchr(line, '\n');
-        if (nl) *nl = '\0';
-        nl = strchr(line, '\r');
-        if (nl) *nl = '\0';
+        eos_str_strip_eol(line);
 
-        char *t = lf_trim(line);
+        char *t = eos_str_trim(line);
         if (t[0] == '\0' || t[0] == '#') continue;
 
         char *colon = strchr(t, ':');
         if (!colon) continue;
 
         *colon = '\0';
-        char *key = lf_trim(t);
-        char *val = lf_trim(colon + 1);
+        char *key = eos_str_trim(t);
+        char *val = eos_str_trim(colon + 1);
 
         if (!in_packages) {
-            if (strcmp(key, "project") == 0) strncpy(lock->project_name, val, EOS_MAX_NAME - 1);
-            else if (strcmp(key, "version") == 0) strncpy(lock->project_version, val, EOS_MAX_NAME - 1);
+            if (strcmp(key, "project") == 0) EOS_STR_COPY(lock->project_name, val);
+            else if (strcmp(key, "version") == 0) EOS_STR_COPY(lock->project_version, val);
             else if (strcmp(key, "packages") == 0) in_packages = 1;
             continue;
         }
 
         /* Inside packages section */
         if (key[0] == '-') {
-            key = lf_trim(key + 1);
+            key = eos_str_trim(key + 1);
             if (strcmp(key, "name") == 0 && lock->count < EOS_MAX_PACKAGES) {
                 entry_idx = lock->count++;
-                strncpy(lock->entries[entry_idx].name, val, EOS_MAX_NAME - 1);
+                EOS_STR_COPY(lock->entries[entry_idx].name, val);
             }
             continue;
         }
 
         if (entry_idx >= 0) {
             EosLockEntry *e = &lock->entries[entry_idx];
-            if (strcmp(key, "version") == 0)  strncpy(e->version, val, EOS_MAX_NAME - 1);
-            else if (strcmp(key, "resolved") == 0) strncpy(e->resolved_version, val, EOS_MAX_NAME - 1);
+            if (strcmp(key, "version") == 0)  EOS_STR_COPY(e->version, val);
+            else if (strcmp(key, "resolved") == 0) EOS_STR_COPY(e->resolved_version, val);
             else if (strcmp(key, "build") == 0)    e->build_type = eos_build_type_from_str(val);
-            else if (strcmp(key, "source") == 0)   strncpy(e->source, val, EOS_MAX_URL - 1);
-            else if (strcmp(key, "hash") == 0)     strncpy(e->hash, val, EOS_HASH_LEN - 1);
+            else if (strcmp(key, "source") == 0)   EOS_STR_COPY(e->source, val);
+            else if (strcmp(key, "hash") == 0)     EOS_STR_COPY(e->hash, val);
         }
     }
 
