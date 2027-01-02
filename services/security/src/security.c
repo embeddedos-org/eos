@@ -172,6 +172,23 @@ int eos_firmware_verify_sig(const char *fw_path, const char *sig_path,
 
 /* ---- Key Management ---- */
 
+/* On-disk format (v1, text -- human-auditable, no binary parser):
+ *
+ *   # EoS KeyStore v1
+ *   count: <N>
+ *   key:
+ *     id: <id>
+ *     type: <int>
+ *     len: <n>
+ *     active: <0|1>
+ *     data: <2*n lowercase hex chars>
+ *
+ * ... one block per key, in order, no blank lines. Load parses this
+ * strictly and fails closed: any deviation returns -1 with the store left
+ * empty, never half-loaded. A file written by the old save() -- metadata
+ * only, no data: line -- is rejected as malformed rather than silently
+ * accepted as an empty store, and a torn write is rejected the same way. */
+
 void eos_keystore_init(EosKeyStore *ks, const char *path) {
     memset(ks, 0, sizeof(*ks));
     if (path) strncpy(ks->store_path, path, sizeof(ks->store_path) - 1);
@@ -202,27 +219,165 @@ const EosKeyEntry *eos_keystore_find(const EosKeyStore *ks, const char *id) {
     return NULL;
 }
 
+static void keystore_hex_encode(const uint8_t *data, size_t len, char *out) {
+    static const char digits[] = "0123456789abcdef";
+    for (size_t i = 0; i < len; i++) {
+        out[2 * i] = digits[data[i] >> 4];
+        out[2 * i + 1] = digits[data[i] & 0x0f];
+    }
+    out[2 * len] = '\0';
+}
+
+static int keystore_hex_val(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+/* Decode exactly 2*len hex chars into out; anything else is corrupt. */
+static int keystore_hex_decode(const char *hex, uint8_t *out, size_t len) {
+    for (size_t i = 0; i < len; i++) {
+        int hi = keystore_hex_val(hex[2 * i]);
+        int lo = keystore_hex_val(hex[2 * i + 1]);
+        if (hi < 0 || lo < 0) return -1;
+        out[i] = (uint8_t)((hi << 4) | lo);
+    }
+    return (hex[2 * len] == '\0') ? 0 : -1;
+}
+
 int eos_keystore_save(const EosKeyStore *ks) {
-    if (!ks->store_path[0]) return -1;
+    if (!ks || !ks->store_path[0]) return -1;
     FILE *fp = fopen(ks->store_path, "wb");
     if (!fp) return -1;
-    fprintf(fp, "# EoS KeyStore v1\ncount: %d\n", ks->count);
-    for (int i = 0; i < ks->count; i++) {
+    /* Write errors used to be ignored, so a full disk or a bad path
+     * reported success and the next load found a truncated store. A
+     * failed save now reports -1; a torn file is rejected by load. */
+    int failed = 0;
+    if (fprintf(fp, "# EoS KeyStore v1\ncount: %d\n", ks->count) < 0)
+        failed = 1;
+    for (int i = 0; !failed && i < ks->count; i++) {
         const EosKeyEntry *e = &ks->keys[i];
-        fprintf(fp, "key:\n  id: %s\n  type: %d\n  len: %zu\n  active: %d\n",
-                e->id, e->type, e->data_len, e->active);
+        char hex[2 * sizeof(e->data) + 1];
+        keystore_hex_encode(e->data, e->data_len, hex);
+        if (fprintf(fp, "key:\n  id: %s\n  type: %d\n  len: %zu\n  active: %d\n  data: %s\n",
+                    e->id, (int)e->type, e->data_len, e->active ? 1 : 0,
+                    hex) < 0)
+            failed = 1;
     }
-    fclose(fp);
+    if (fclose(fp) != 0) failed = 1;
+    return failed ? -1 : 0;
+}
+
+/* Longest possible line is the data line: "  data: " + 2*512 hex + "\n". */
+#define EOS_KEYSTORE_LINE_MAX 2048
+
+/* Read one line, stripped of its trailing newline. Returns -1 on EOF, on a
+ * read error, or on a line longer than the buffer (a truncated read must
+ * never parse as a short line). A final line without a newline is accepted;
+ * a carriage return anywhere is not -- this format is LF-only. */
+static int keystore_read_line(FILE *fp, char *buf, size_t cap) {
+    if (!fgets(buf, (int)cap, fp)) return -1;
+    size_t n = strlen(buf);
+    if (n > 0 && buf[n - 1] == '\n') {
+        buf[--n] = '\0';
+    } else if (!feof(fp)) {
+        return -1;
+    }
+    return (strchr(buf, '\r') == NULL) ? 0 : -1;
+}
+
+/* Parse "<prefix><unsigned decimal>" with nothing else on the line.
+ * sscanf() would accept trailing junk ("count: 2x" parses as 2), so the
+ * digits are walked by hand and the value range-checked by the caller. */
+static int keystore_parse_uint(const char *line, const char *prefix,
+                               long *out) {
+    size_t plen = strlen(prefix);
+    if (strncmp(line, prefix, plen) != 0) return -1;
+    const char *p = line + plen;
+    if (!*p) return -1;
+    long v = 0;
+    for (; *p; p++) {
+        if (*p < '0' || *p > '9') return -1;
+        v = v * 10 + (*p - '0');
+        if (v > 1000000) return -1;
+    }
+    *out = v;
     return 0;
 }
 
 int eos_keystore_load(EosKeyStore *ks) {
-    if (!ks->store_path[0]) return -1;
+    if (!ks || !ks->store_path[0]) return -1;
     FILE *fp = fopen(ks->store_path, "rb");
     if (!fp) return -1;
-    fclose(fp);
-    /* Simplified — full implementation would parse the key store file */
-    return 0;
+
+    /* Parse into a scratch store and commit only on a fully clean read.
+     * On any failure the caller's store is left EMPTY -- never half-loaded,
+     * and never holding the keys it had before a failed reload. */
+    EosKeyStore tmp;
+    memset(&tmp, 0, sizeof(tmp));
+    char line[EOS_KEYSTORE_LINE_MAX];
+    int rc = -1;
+
+    if (keystore_read_line(fp, line, sizeof(line)) != 0) goto out;
+    if (strcmp(line, "# EoS KeyStore v1") != 0) goto out;
+
+    long count = -1;
+    if (keystore_read_line(fp, line, sizeof(line)) != 0) goto out;
+    if (keystore_parse_uint(line, "count: ", &count) != 0) goto out;
+    if (count < 0 || count > EOS_KEY_MAX_KEYS) goto out;
+
+    for (long i = 0; i < count; i++) {
+        EosKeyEntry *e = &tmp.keys[i];
+
+        if (keystore_read_line(fp, line, sizeof(line)) != 0) goto out;
+        if (strcmp(line, "key:") != 0) goto out;
+
+        if (keystore_read_line(fp, line, sizeof(line)) != 0) goto out;
+        if (strncmp(line, "  id: ", 6) != 0) goto out;
+        if (line[6] == '\0' || strlen(line + 6) >= EOS_KEY_MAX_ID) goto out;
+        strncpy(e->id, line + 6, EOS_KEY_MAX_ID - 1);
+        for (long j = 0; j < i; j++)
+            if (strcmp(tmp.keys[j].id, e->id) == 0) goto out;
+
+        long v = -1;
+        if (keystore_read_line(fp, line, sizeof(line)) != 0) goto out;
+        if (keystore_parse_uint(line, "  type: ", &v) != 0) goto out;
+        if (v < EOS_KEY_AES128 || v > EOS_KEY_ECC_P384) goto out;
+        e->type = (EosKeyType)v;
+
+        if (keystore_read_line(fp, line, sizeof(line)) != 0) goto out;
+        if (keystore_parse_uint(line, "  len: ", &v) != 0) goto out;
+        if (v < 0 || v > (long)sizeof(e->data)) goto out;
+        e->data_len = (size_t)v;
+
+        if (keystore_read_line(fp, line, sizeof(line)) != 0) goto out;
+        if (keystore_parse_uint(line, "  active: ", &v) != 0) goto out;
+        if (v != 0 && v != 1) goto out;
+        e->active = (int)v;
+
+        if (keystore_read_line(fp, line, sizeof(line)) != 0) goto out;
+        if (strncmp(line, "  data: ", 8) != 0) goto out;
+        if (keystore_hex_decode(line + 8, e->data, e->data_len) != 0) goto out;
+
+        tmp.count++;
+    }
+
+    /* Nothing may follow the last key -- not even a blank line. */
+    if (fgets(line, sizeof(line), fp) != NULL) goto out;
+    if (ferror(fp)) goto out;
+
+    memcpy(ks->keys, tmp.keys, sizeof(ks->keys));
+    ks->count = tmp.count;
+    rc = 0;
+
+out:
+    if (fclose(fp) != 0) rc = -1;
+    if (rc != 0) {
+        memset(ks->keys, 0, sizeof(ks->keys));
+        ks->count = 0;
+    }
+    return rc;
 }
 
 void eos_keystore_dump(const EosKeyStore *ks) {
