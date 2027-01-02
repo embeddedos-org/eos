@@ -11,7 +11,7 @@ Build and test EoS on your development machine — Linux, macOS, or Windows. No 
 - **Develop application logic** before targeting real hardware
 - **CI/CD** — run automated tests on any build server
 
-The host build uses the HAL backend for your operating system. Delays and the tick counter work. There is no simulated board: UART, SPI and I2C calls succeed but transfer nothing (see [How the host build works](#how-the-host-build-works)).
+The host build uses the HAL backend for your operating system. Delays and the tick counter work. There is no simulated board: after `eos_hal_init()`, UART, SPI and I2C reads, writes and transfers return 0 but move no data. The exceptions are `eos_uart_set_rx_callback()`, `eos_i2c_read_reg()` and `eos_i2c_write_reg()`, which always return -1 (see [How the host build works](#how-the-host-build-works)).
 
 ## Prerequisites
 
