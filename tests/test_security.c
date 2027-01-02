@@ -96,6 +96,37 @@ TEST(test_keystore_rejects_overlong_id) {
     ASSERT(eos_keystore_find(&ks, id) == NULL);
 }
 
+TEST(test_keystore_rejects_unknown_type) {
+    EosKeyStore ks;
+    eos_keystore_init(&ks, NULL);
+    uint8_t key_data[16] = {0};
+
+    ASSERT(eos_keystore_add(&ks, "bad", (EosKeyType)(EOS_KEY_ECC_P384 + 1),
+                            key_data, sizeof(key_data)) == -1);
+    ASSERT(eos_keystore_add(&ks, "neg", (EosKeyType)-1,
+                            key_data, sizeof(key_data)) == -1);
+    ASSERT(ks.count == 0);
+    ASSERT(eos_keystore_add(&ks, "p384", EOS_KEY_ECC_P384,
+                            key_data, sizeof(key_data)) == 0);
+    ASSERT(ks.count == 1);
+}
+
+/* keys[] and status are public fields; the dumps must not index their name
+ * tables with an out-of-range value that did not come through the API. */
+TEST(test_dumps_tolerate_out_of_range_enums) {
+    EosKeyStore ks;
+    eos_keystore_init(&ks, NULL);
+    uint8_t key_data[16] = {0};
+    ASSERT(eos_keystore_add(&ks, "k", EOS_KEY_AES128, key_data, 16) == 0);
+    ks.keys[0].type = (EosKeyType)0x7FFFFFF;
+    eos_keystore_dump(&ks);
+
+    EosSecureBoot sb;
+    memset(&sb, 0, sizeof(sb));
+    sb.status = (EosBootStatus)0x7FFFFFF;
+    eos_secureboot_dump(&sb);
+}
+
 TEST(test_keystore_not_found) {
     EosKeyStore ks;
     eos_keystore_init(&ks, NULL);
@@ -214,6 +245,8 @@ int main(void) {
     run_test_secureboot_dump_null();
     run_test_keystore_add_find();
     run_test_keystore_rejects_overlong_id();
+    run_test_keystore_rejects_unknown_type();
+    run_test_dumps_tolerate_out_of_range_enums();
     run_test_keystore_not_found();
     run_test_keystore_multiple_keys();
     run_test_acl_allow_deny();
@@ -222,7 +255,7 @@ int main(void) {
     run_test_acl_last_match_wins();
     run_test_acl_rejects_overlong_fields();
     run_test_acl_overlong_allow_does_not_grant_prefix();
-    tests_run = 13;
+    tests_run = 15;
     printf("\n%d/%d tests passed\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;
 }
